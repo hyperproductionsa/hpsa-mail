@@ -1,0 +1,495 @@
+package za.co.hyperproduction.hpsamail
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.LabelImportant
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.MarkEmailUnread
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+private val HpsaYellow = Color(0xFFE5DE69)
+private val HpsaYellowLightMode = Color(0xFF756D18)
+
+private data class MailMessage(
+    val sender: String,
+    val email: String,
+    val recipient: String,
+    val time: String,
+    val snippet: String,
+    val body: String,
+    val avatar: Color
+)
+
+private data class MailThread(
+    val subject: String,
+    val sender: String,
+    val time: String,
+    val snippet: String,
+    val avatar: Color,
+    val unread: Boolean = false,
+    val starred: Boolean = false,
+    val messages: List<MailMessage>
+)
+
+private val initialThreads = listOf(
+    MailThread(
+        "Your Google Play Order Receipt", "Google Play", "11:45 AM",
+        "Thank you for your purchase on Google Play...", Color(0xFF1A73E8), true,
+        messages = listOf(
+            MailMessage("Google Play", "googleplay@example.com", "you", "11:45 AM",
+                "Thank you for your purchase on Google Play...",
+                "Thank you for your purchase on Google Play. Your receipt is ready.", Color(0xFF1A73E8))
+        )
+    ),
+    MailThread(
+        "Design mockups for the new app", "Sarah Jenkins", "10:12 AM",
+        "Hey! Attached are the updated Figma screens...", Color(0xFF0F9D58), true,
+        messages = listOf(
+            MailMessage("Sarah Jenkins", "sarah@example.com", "you", "Yesterday, 4:18 PM",
+                "Quick heads up — I'm wrapping up the mobile screens tonight.",
+                "Hey,\n\nQuick heads up — I'm wrapping up the mobile screens tonight and will send the final layout links in the morning.\n\nBest,\nSarah", Color(0xFF0F9D58)),
+            MailMessage("Me", "you@yourdomain.com", "Sarah Jenkins", "Yesterday, 5:02 PM",
+                "Sounds good, keep the top bar minimal and drop any extra tabs.",
+                "Sounds good, keep the top bar minimal and drop any extra tabs.\n\nSend them over whenever you're ready.", Color(0xFF1A73E8)),
+            MailMessage("Sarah Jenkins", "sarah@example.com", "you", "10:12 AM",
+                "Hey! Attached are the updated screens with the stripped-down layout.",
+                "Hey!\n\nAttached are the updated screens with the stripped-down layout. Let me know if the spacing on the thread view feels right on mobile or if you want tighter padding around the reply box.\n\nCheers,\nSarah", Color(0xFF0F9D58))
+        )
+    ),
+    MailThread(
+        "New arrival: Season 4 is now streaming", "Netflix", "Yesterday",
+        "Watch the latest episodes now on any device...", Color(0xFFE53935),
+        messages = listOf(
+            MailMessage("Netflix", "updates@netflix.example", "you", "Yesterday",
+                "Watch the latest episodes now on any device...",
+                "A new season is now available to stream.", Color(0xFFE53935))
+        )
+    ),
+    MailThread(
+        "[PR #42] Fix responsive layout on mobile", "GitHub", "Nov 28",
+        "Merged pull request #42 into main branch...", Color(0xFFF4B400),
+        messages = listOf(
+            MailMessage("GitHub", "noreply@github.com", "you", "Nov 28",
+                "Merged pull request #42 into main branch...",
+                "The pull request was merged into the main branch.", Color(0xFFF4B400))
+        )
+    )
+)
+
+private enum class MailScreen { Inbox, Thread, Compose }
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { HpsaMailApp() }
+    }
+}
+
+@Composable
+private fun HpsaMailApp() {
+    val systemDark = isSystemInDarkTheme()
+    var darkMode by remember { mutableStateOf<Boolean?>(null) }
+    val dark = darkMode ?: systemDark
+    val accent = if (dark) HpsaYellow else HpsaYellowLightMode
+    val scheme = if (dark) {
+        darkColorScheme(
+            primary = accent,
+            onPrimary = Color(0xFF292600),
+            secondary = accent,
+            onSecondary = Color(0xFF292600),
+            tertiary = HpsaYellow,
+            surface = Color(0xFF141414),
+            surfaceVariant = Color(0xFF292929),
+            background = Color(0xFF101010)
+        )
+    } else {
+        lightColorScheme(
+            primary = accent,
+            onPrimary = Color.White,
+            secondary = accent,
+            onSecondary = Color.White,
+            tertiary = HpsaYellowLightMode,
+            surface = Color.White,
+            surfaceVariant = Color(0xFFF1F3F4),
+            background = Color.White
+        )
+    }
+
+    MaterialTheme(colorScheme = scheme) {
+        var screen by remember { mutableStateOf(MailScreen.Inbox) }
+        var selectedThread by remember { mutableIntStateOf(1) }
+        var threads by remember { mutableStateOf(initialThreads) }
+        var composeReply by remember { mutableStateOf(false) }
+
+        fun back() {
+            screen = when (screen) {
+                MailScreen.Compose -> if (composeReply) MailScreen.Thread else MailScreen.Inbox
+                MailScreen.Thread -> MailScreen.Inbox
+                MailScreen.Inbox -> MailScreen.Inbox
+            }
+        }
+        BackHandler(enabled = screen != MailScreen.Inbox) { back() }
+
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            when (screen) {
+                MailScreen.Inbox -> InboxScreen(
+                    threads = threads,
+                    onOpen = { selectedThread = it; screen = MailScreen.Thread },
+                    onCompose = { composeReply = false; screen = MailScreen.Compose },
+                    onThemeToggle = { darkMode = !dark }
+                )
+                MailScreen.Thread -> ThreadScreen(
+                    thread = threads[selectedThread],
+                    onBack = { screen = MailScreen.Inbox },
+                    onToggleStar = {
+                        threads = threads.toMutableList().also {
+                            it[selectedThread] = it[selectedThread].copy(starred = !it[selectedThread].starred)
+                        }
+                    },
+                    onReply = { composeReply = true; screen = MailScreen.Compose },
+                    onInlineReply = { body ->
+                        val old = threads[selectedThread]
+                        val reply = MailMessage("Me", "you@yourdomain.com", old.sender, "Just now",
+                            body.take(60), body, Color(0xFF1A73E8))
+                        threads = threads.toMutableList().also {
+                            it[selectedThread] = old.copy(messages = old.messages + reply)
+                        }
+                    },
+                    onDelete = { threads = threads.filterIndexed { index, _ -> index != selectedThread }; screen = MailScreen.Inbox }
+                )
+                MailScreen.Compose -> ComposeScreen(
+                    reply = composeReply,
+                    initialTo = if (composeReply) threads[selectedThread].messages.first().email else "",
+                    initialSubject = if (composeReply) threads[selectedThread].subject else "",
+                    quotedText = if (composeReply) threads[selectedThread].messages.last().body else "",
+                    onBack = { back() },
+                    onSend = { to, subject, body ->
+                        if (composeReply) {
+                            val old = threads[selectedThread]
+                            val sent = MailMessage("Me", "you@yourdomain.com", old.sender, "Just now",
+                                body.take(60), body, Color(0xFF1A73E8))
+                            threads = threads.toMutableList().also {
+                                it[selectedThread] = old.copy(messages = old.messages + sent)
+                            }
+                            screen = MailScreen.Thread
+                        } else {
+                            val newThread = MailThread(subject.ifBlank { "(no subject)" }, to, "Just now",
+                                body.take(60), Color(0xFF756D18), true,
+                                messages = listOf(MailMessage(to, to, "you", "Just now", body.take(60), body, Color(0xFF756D18))))
+                            threads = listOf(newThread) + threads
+                            screen = MailScreen.Inbox
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InboxScreen(
+    threads: List<MailThread>,
+    onOpen: (Int) -> Unit,
+    onCompose: () -> Unit,
+    onThemeToggle: () -> Unit
+) {
+    var search by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Default.Menu, contentDescription = "Menu", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(12.dp))
+            BasicTextField(
+                value = search, onValueChange = { search = it },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                decorationBox = { inner ->
+                    if (search.isEmpty()) Text("Search in mail", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    inner()
+                }
+            )
+            Text("H", Modifier.padding(horizontal = 8.dp).clip(CircleShape)
+                .background(Color(0xFF1A73E8)).padding(7.dp), color = Color.White, fontWeight = FontWeight.Medium)
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("PRIMARY", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 1.sp)
+            TextButton(onClick = onThemeToggle) { Text("Theme") }
+        }
+        LazyColumn(Modifier.weight(1f)) {
+            itemsIndexed(threads.filter {
+                it.sender.contains(search, true) || it.subject.contains(search, true) || it.snippet.contains(search, true)
+            }) { _, thread ->
+                val index = threads.indexOf(thread)
+                Row(
+                    Modifier.fillMaxWidth().clickable { onOpen(index) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Avatar(thread.sender, thread.avatar, 42)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(thread.sender, Modifier.weight(1f), fontSize = 15.sp,
+                                fontWeight = if (thread.unread) FontWeight.Bold else FontWeight.Normal,
+                                color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(thread.time, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(thread.subject, fontSize = 14.sp,
+                            fontWeight = if (thread.unread) FontWeight.Bold else FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(thread.snippet, Modifier.weight(1f), fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Icon(if (thread.starred) Icons.Default.Star else Icons.Default.StarBorder,
+                                contentDescription = "Star", tint = if (thread.starred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Default.Email, contentDescription = "Mail", tint = MaterialTheme.colorScheme.primary)
+                Text("Mail", style = MaterialTheme.typography.labelSmall)
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Default.Videocam, contentDescription = "Meet", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Meet", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+    ExtendedFloatingActionButton(
+        onClick = onCompose,
+        modifier = Modifier.padding(end = 18.dp, bottom = 86.dp),
+        containerColor = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+    ) {
+        Icon(Icons.Default.Edit, contentDescription = null)
+        Spacer(Modifier.width(10.dp))
+        Text("Compose")
+    }
+}
+
+@Composable
+private fun ThreadScreen(
+    thread: MailThread,
+    onBack: () -> Unit,
+    onToggleStar: () -> Unit,
+    onReply: () -> Unit,
+    onInlineReply: (String) -> Unit,
+    onDelete: () -> Unit
+) {
+    var inlineText by remember { mutableStateOf("") }
+    var expanded by remember { mutableStateOf(thread.messages.indices.toSet()) }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = { }) { Icon(Icons.Default.LabelImportant, contentDescription = "Important") }
+            IconButton(onClick = { }) { Icon(Icons.Default.MarkEmailUnread, contentDescription = "Mark unread") }
+            IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "Delete thread") }
+            IconButton(onClick = onReply) { Icon(Icons.Default.MoreVert, contentDescription = "More actions") }
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.Top) {
+            Text(thread.subject, Modifier.weight(1f), fontSize = 21.sp, lineHeight = 27.sp, color = MaterialTheme.colorScheme.onSurface)
+            IconButton(onClick = onToggleStar) {
+                Icon(if (thread.starred) Icons.Default.Star else Icons.Default.StarBorder,
+                    contentDescription = "Star thread",
+                    tint = if (thread.starred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+            itemsIndexed(thread.messages) { index, message ->
+                val isExpanded = index in expanded
+                Column(Modifier.fillMaxWidth().clickable {
+                    expanded = if (isExpanded) expanded - index else expanded + index
+                }.padding(vertical = 14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(message.sender, message.avatar, 38)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(message.sender, Modifier.weight(1f), fontWeight = FontWeight.Medium,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(message.time, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(if (isExpanded) "to ${message.recipient}" else message.snippet,
+                                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (isExpanded) {
+                        Text(message.body, Modifier.padding(start = 50.dp, top = 14.dp, end = 4.dp),
+                            fontSize = 14.sp, lineHeight = 22.sp, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = inlineText, onValueChange = { inlineText = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("Reply to thread...") },
+                shape = RoundedCornerShape(24.dp),
+                maxLines = 3
+            )
+            Spacer(Modifier.width(8.dp))
+            FilledIconButton(
+                onClick = { if (inlineText.isNotBlank()) { onInlineReply(inlineText.trim()); inlineText = "" } },
+                enabled = inlineText.isNotBlank()
+            ) { Icon(Icons.Default.Send, contentDescription = "Send reply") }
+        }
+    }
+}
+
+@Composable
+private fun ComposeScreen(
+    reply: Boolean,
+    initialTo: String,
+    initialSubject: String,
+    quotedText: String,
+    onBack: () -> Unit,
+    onSend: (String, String, String) -> Unit
+) {
+    var to by remember { mutableStateOf(initialTo) }
+    var cc by remember { mutableStateOf("") }
+    var showCc by remember { mutableStateOf(false) }
+    var subject by remember { mutableStateOf(if (reply && !initialSubject.startsWith("Re:", true)) "Re: $initialSubject" else initialSubject) }
+    var body by remember { mutableStateOf("") }
+    var showQuote by remember { mutableStateOf(reply) }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
+            Text(if (reply) "Reply" else "Compose", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Medium)
+            Button(
+                onClick = { onSend(to.trim(), subject.trim(), body.trim()) },
+                enabled = to.isNotBlank() && (body.isNotBlank() || subject.isNotBlank()),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
+            ) {
+                Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Send")
+            }
+            Spacer(Modifier.width(8.dp))
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        ComposeField("To", to, { to = it }, trailing = {
+            TextButton(onClick = { showCc = !showCc }) { Text("Cc") }
+        })
+        if (showCc) ComposeField("Cc", cc, { cc = it })
+        ComposeField("Subject", subject, { subject = it })
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        OutlinedTextField(
+            value = body, onValueChange = { body = it },
+            modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp, vertical = 8.dp),
+            placeholder = { Text("Write your message...") },
+            shape = RoundedCornerShape(8.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                unfocusedBorderColor = Color.Transparent,
+                focusedBorderColor = Color.Transparent
+            )
+        )
+        if (quotedText.isNotBlank() && showQuote) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Box(Modifier.width(3.dp).heightIn(min = 44.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                Text(quotedText, Modifier.weight(1f).padding(start = 12.dp),
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 5, overflow = TextOverflow.Ellipsis)
+                IconButton(onClick = { showQuote = false }) { Icon(Icons.Default.ExpandMore, contentDescription = "Hide quoted message") }
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Ready", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = { to = ""; cc = ""; subject = ""; body = ""; showQuote = false }) {
+                Icon(Icons.Default.Delete, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Discard")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposeField(label: String, value: String, onValueChange: (String) -> Unit, trailing: (@Composable () -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(62.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedTextField(
+            value = value, onValueChange = onValueChange,
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+            keyboardOptions = if (label == "To" || label == "Cc") KeyboardOptions(keyboardType = KeyboardType.Email) else KeyboardOptions.Default,
+            placeholder = { Text(if (label == "To") "Recipient email" else label) },
+            colors = OutlinedTextFieldDefaults.colors(
+                unfocusedBorderColor = Color.Transparent,
+                focusedBorderColor = Color.Transparent
+            )
+        )
+        trailing?.invoke()
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+}
+
+@Composable
+private fun Avatar(name: String, color: Color, size: Int) {
+    Box(
+        Modifier.size(size.dp).clip(CircleShape).background(color),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(name.take(1).uppercase(), color = Color.White, fontSize = (size * 0.4f).sp, fontWeight = FontWeight.Medium)
+    }
+}
