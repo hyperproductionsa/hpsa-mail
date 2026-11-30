@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="640" height="240" viewBox="0 0 640 240" role="img" aria-labelledby="title desc">
   <title id="title">HPSA Mail</title>
-  <desc id="desc">HPSA Mail wordmark in the HyperPixel typeface, with a borderless envelope icon, in Hyper Production yellow on black.</desc>
+  <desc id="desc">HPSA Mail wordmark in the HyperPixel typeface, with the original envelope icon without its outer square frame, in Hyper Production yellow on black.</desc>
   <defs>
     <style>
       @font-face {
@@ -178,8 +178,10 @@ AgAAAAEAAAABAAAAAAABAAAAAOUNt5MAAAAA4xyVKwAAAADm1YqE
   </defs>
   <rect width="640" height="240" fill="#000000"/>
   <g transform="translate(42 42)" fill="none" stroke="#E5DE69" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M18 24h120a18 18 0 0 1 18 18v72a18 18 0 0 1-18 18H18A18 18 0 0 1 0 114V42a18 18 0 0 1 18-18Z"/>
-    <path d="m8 36 70 55 70-55"/>
+    <path d="M18 43 78 91 138 43"/>
+    <path d="M18 117 60 79"/>
+    <path d="m138 117-42-38"/>
+    <path d="M18 43v74M138 43v74"/>
   </g>
   <g fill="#E5DE69" font-family="HyperPixel, sans-serif">
     <text x="238" y="112" font-size="58" font-weight="800" letter-spacing="1.5">HPSA</text>
