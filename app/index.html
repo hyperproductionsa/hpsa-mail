@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#ffffff" />
+  <title>Mail · HPSA</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet" />
+
+  <style>
+    :root {
+      color-scheme: light;
+      --bg-color: #fff;
+      --surface-pill: #eef3fc;
+      --fab-bg: #c2e7ff;
+      --fab-text: #001d35;
+      --nav-active-pill: #c2e7ff;
+      --text-primary: #1f1f1f;
+      --text-secondary: #444746;
+      --border-light: #f1f3f4;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Roboto', sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      min-height: 100vh;
+      background: #e0e0e0;
+      display: flex;
+      justify-content: center;
+      color: var(--text-primary);
+    }
+
+    .app-container {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      max-width: 412px;
+      height: 100vh;
+      min-height: 480px;
+      overflow: hidden;
+      background: var(--bg-color);
+      box-shadow: 0 4px 20px rgba(0, 0, 0, .15);
+    }
+
+    .search-header {
+      flex: 0 0 auto;
+      padding: 12px 16px 8px;
+      background: var(--bg-color);
+    }
+
+    .search-bar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 12px;
+      border-radius: 28px;
+      background: var(--surface-pill);
+    }
+
+    .material-symbols-outlined {
+      font-family: 'Material Symbols Outlined';
+      font-weight: normal;
+      font-style: normal;
+      font-size: 24px;
+      line-height: 1;
+      letter-spacing: normal;
+      text-transform: none;
+      display: inline-block;
+      white-space: nowrap;
+      word-wrap: normal;
+      direction: ltr;
+      -webkit-font-feature-settings: 'liga';
+      -webkit-font-smoothing: antialiased;
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+      user-select: none;
+    }
+
+    .search-bar .material-symbols-outlined {
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+
+    .search-bar input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: var(--text-primary);
+      font-size: 16px;
+    }
+
+    .search-bar input::placeholder {
+      color: var(--text-secondary);
+      opacity: 1;
+    }
+
+    .profile-avatar {
+      display: flex;
+      flex: 0 0 30px;
+      align-items: center;
+      justify-content: center;
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: #1a73e8;
+      color: #fff;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .inbox-label {
+      flex: 0 0 auto;
+      padding: 10px 16px 6px;
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      letter-spacing: .8px;
+      text-transform: uppercase;
+    }
+
+    .email-list {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      padding-bottom: 16px;
+      overscroll-behavior: contain;
+    }
+
+    .email-item {
+      display: flex;
+      gap: 14px;
+      padding: 12px 16px;
+      cursor: pointer;
+      transition: background .15s ease;
+    }
+
+    .email-item:active {
+      background: #f5f5f5;
+    }
+
+    .sender-avatar {
+      display: flex;
+      flex: 0 0 40px;
+      align-items: center;
+      justify-content: center;
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      color: #fff;
+      font-size: 18px;
+      font-weight: 500;
+    }
+
+    .email-content {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .email-top-row,
+    .email-bottom-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .email-top-row {
+      margin-bottom: 2px;
+    }
+
+    .sender-name {
+      overflow: hidden;
+      color: var(--text-primary);
+      font-size: 16px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .email-time {
+      flex: 0 0 auto;
+      margin-left: 8px;
+      color: var(--text-secondary);
+      font-size: 12px;
+    }
+
+    .email-subject {
+      overflow: hidden;
+      margin-bottom: 2px;
+      color: var(--text-primary);
+      font-size: 14px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .email-snippet {
+      overflow: hidden;
+      color: var(--text-secondary);
+      font-size: 14px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .star-icon {
+      flex: 0 0 auto;
+      margin-left: 8px;
+      color: var(--text-secondary);
+      font-size: 20px;
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
+    }
+
+    .unread .sender-name,
+    .unread .email-subject,
+    .unread .email-time {
+      color: #000;
+      font-weight: 700;
+    }
+
+    .fab-compose {
+      position: absolute;
+      right: 16px;
+      bottom: 84px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 16px 20px;
+      border: 0;
+      border-radius: 16px;
+      background: var(--fab-bg);
+      color: var(--fab-text);
+      box-shadow: 0 3px 8px rgba(0, 0, 0, .18);
+      font-size: 15px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .bottom-nav {
+      display: flex;
+      flex: 0 0 68px;
+      align-items: center;
+      justify-content: space-around;
+      height: 68px;
+      border-top: 1px solid #e1e5ea;
+      background: var(--surface-pill);
+    }
+
+    .nav-item {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      width: 50%;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+
+    .nav-pill {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 4px 20px;
+      border-radius: 16px;
+    }
+
+    .nav-item.active .nav-pill {
+      background: var(--nav-active-pill);
+      color: var(--fab-text);
+    }
+
+    .nav-item.active .nav-label {
+      color: var(--text-primary);
+      font-weight: 700;
+    }
+
+    .nav-label {
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    .badge {
+      position: absolute;
+      top: 0;
+      right: 10px;
+      padding: 1px 5px;
+      border-radius: 10px;
+      background: #b3261e;
+      color: #fff;
+      font-size: 10px;
+      font-weight: 700;
+    }
+
+    @media (min-width: 600px) {
+      body {
+        align-items: center;
+        padding: 24px 0;
+      }
+
+      .app-container {
+        height: min(844px, calc(100vh - 48px));
+        border-radius: 24px;
+      }
+    }
+
+    @media (max-height: 520px) {
+      .app-container {
+        min-height: 0;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-container">
+    <header class="search-header">
+      <div class="search-bar">
+        <span class="material-symbols-outlined" aria-label="Open navigation">menu</span>
+        <input type="search" placeholder="Search in mail" aria-label="Search in mail" />
+        <div class="profile-avatar" aria-label="Account profile">T</div>
+      </div>
+    </header>
+
+    <div class="inbox-label">Primary</div>
+
+    <main class="email-list" aria-label="Primary inbox">
+      <article class="email-item unread">
+        <div class="sender-avatar" style="background-color: #1a73e8;">G</div>
+        <div class="email-content">
+          <div class="email-top-row">
+            <span class="sender-name">Google Play</span>
+            <span class="email-time">11:45 AM</span>
+          </div>
+          <div class="email-subject">Your Google Play Order Receipt</div>
+          <div class="email-bottom-row">
+            <span class="email-snippet">Thank you for your purchase on Google Play...</span>
+            <span class="material-symbols-outlined star-icon" aria-label="Not starred">star</span>
+          </div>
+        </div>
+      </article>
+
+      <article class="email-item unread">
+        <div class="sender-avatar" style="background-color: #0f9d58;">S</div>
+        <div class="email-content">
+          <div class="email-top-row">
+            <span class="sender-name">Sarah Jenkins</span>
+            <span class="email-time">10:12 AM</span>
+          </div>
+          <div class="email-subject">Design mockups for the new app</div>
+          <div class="email-bottom-row">
+            <span class="email-snippet">Hey! Attached are the updated Figma screens...</span>
+            <span class="material-symbols-outlined star-icon" aria-label="Not starred">star</span>
+          </div>
+        </div>
+      </article>
+
+      <article class="email-item">
+        <div class="sender-avatar" style="background-color: #ea4335;">N</div>
+        <div class="email-content">
+          <div class="email-top-row">
+            <span class="sender-name">Netflix</span>
+            <span class="email-time">Yesterday</span>
+          </div>
+          <div class="email-subject">New arrival: Season 4 is now streaming</div>
+          <div class="email-bottom-row">
+            <span class="email-snippet">Watch the latest episodes now on any device...</span>
+            <span class="material-symbols-outlined star-icon" aria-label="Not starred">star</span>
+          </div>
+        </div>
+      </article>
+
+      <article class="email-item">
+        <div class="sender-avatar" style="background-color: #f4b400;">G</div>
+        <div class="email-content">
+          <div class="email-top-row">
+            <span class="sender-name">GitHub</span>
+            <span class="email-time">Nov 28</span>
+          </div>
+          <div class="email-subject">[PR #42] Fix responsive layout on mobile</div>
+          <div class="email-bottom-row">
+            <span class="email-snippet">Merged pull request #42 into main branch...</span>
+            <span class="material-symbols-outlined star-icon" aria-label="Not starred">star</span>
+          </div>
+        </div>
+      </article>
+    </main>
+
+    <button class="fab-compose" type="button">
+      <span class="material-symbols-outlined" aria-hidden="true">edit</span>
+      <span>Compose</span>
+    </button>
+
+    <nav class="bottom-nav" aria-label="Main navigation">
+      <div class="nav-item active" aria-current="page">
+        <div class="nav-pill">
+          <span class="material-symbols-outlined" aria-hidden="true">mail</span>
+          <span class="badge">2</span>
+        </div>
+        <span class="nav-label">Mail</span>
+      </div>
+      <div class="nav-item">
+        <div class="nav-pill">
+          <span class="material-symbols-outlined" aria-hidden="true">videocam</span>
+        </div>
+        <span class="nav-label">Meet</span>
+      </div>
+    </nav>
+  </div>
+</body>
+</html>
