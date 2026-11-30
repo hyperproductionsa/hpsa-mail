@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
@@ -113,6 +114,7 @@ private enum class MailScreen { Inbox, Thread, Compose }
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContent { HpsaMailApp() }
     }
 }
@@ -162,6 +164,7 @@ private fun HpsaMailApp() {
         BackHandler(enabled = screen != MailScreen.Inbox) { back() }
 
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             when (screen) {
                 MailScreen.Inbox -> InboxScreen(
                     threads = threads,
@@ -216,6 +219,7 @@ private fun HpsaMailApp() {
                     }
                 )
             }
+            }
         }
     }
 }
@@ -255,34 +259,50 @@ private fun InboxScreen(
             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("PRIMARY", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 1.sp)
         }
-        LazyColumn(Modifier.weight(1f)) {
-            itemsIndexed(threads.filter {
-                it.sender.contains(search, true) || it.subject.contains(search, true) || it.snippet.contains(search, true)
-            }) { _, thread ->
+        val visibleThreads = threads.filter {
+            it.sender.contains(search, true) || it.subject.contains(search, true) || it.snippet.contains(search, true)
+        }
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+            itemsIndexed(visibleThreads) { itemIndex, thread ->
                 val index = threads.indexOf(thread)
-                Row(
-                    Modifier.fillMaxWidth().clickable { onOpen(index) }.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Avatar(thread.sender, thread.avatar, 42)
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(thread.sender, Modifier.weight(1f), fontSize = 15.sp,
+                val tileShape = when {
+                    visibleThreads.size == 1 -> RoundedCornerShape(16.dp)
+                    itemIndex == 0 -> RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+                    itemIndex == visibleThreads.lastIndex -> RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
+                    else -> RoundedCornerShape(0.dp)
+                }
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clip(tileShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable { onOpen(index) }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Avatar(thread.sender, thread.avatar, 42)
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(thread.sender, Modifier.weight(1f), fontSize = 15.sp,
+                                    fontWeight = if (thread.unread) FontWeight.Bold else FontWeight.Normal,
+                                    color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(thread.time, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(thread.subject, fontSize = 14.sp,
                                 fontWeight = if (thread.unread) FontWeight.Bold else FontWeight.Normal,
                                 color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(thread.time, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(thread.snippet, Modifier.weight(1f), fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Icon(if (thread.starred) Icons.Default.Star else Icons.Default.StarBorder,
+                                    contentDescription = "Star", tint = if (thread.starred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp))
+                            }
                         }
-                        Text(thread.subject, fontSize = 14.sp,
-                            fontWeight = if (thread.unread) FontWeight.Bold else FontWeight.Normal,
-                            color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(thread.snippet, Modifier.weight(1f), fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Icon(if (thread.starred) Icons.Default.Star else Icons.Default.StarBorder,
-                                contentDescription = "Star", tint = if (thread.starred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp))
-                        }
+                    }
+                    if (itemIndex < visibleThreads.lastIndex) {
+                        Spacer(Modifier.height(4.dp))
                     }
                 }
             }
