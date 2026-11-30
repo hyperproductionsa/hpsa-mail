@@ -14,7 +14,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -22,7 +21,6 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LabelImportant
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
@@ -121,8 +119,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun HpsaMailApp() {
     val systemDark = isSystemInDarkTheme()
-    var darkMode by remember { mutableStateOf<Boolean?>(null) }
-    val dark = darkMode ?: systemDark
+    val dark = systemDark
     val accent = if (dark) HpsaYellow else HpsaYellowLightMode
     val scheme = if (dark) {
         darkColorScheme(
@@ -168,8 +165,7 @@ private fun HpsaMailApp() {
                 MailScreen.Inbox -> InboxScreen(
                     threads = threads,
                     onOpen = { selectedThread = it; screen = MailScreen.Thread },
-                    onCompose = { composeReply = false; screen = MailScreen.Compose },
-                    onThemeToggle = { darkMode = !dark }
+                    onCompose = { composeReply = false; screen = MailScreen.Compose }
                 )
                 MailScreen.Thread -> ThreadScreen(
                     thread = threads[selectedThread],
@@ -188,7 +184,11 @@ private fun HpsaMailApp() {
                             it[selectedThread] = old.copy(messages = old.messages + reply)
                         }
                     },
-                    onDelete = { threads = threads.filterIndexed { index, _ -> index != selectedThread }; screen = MailScreen.Inbox }
+                    onDelete = { threads = threads.filterIndexed { index, _ -> index != selectedThread }; screen = MailScreen.Inbox },
+                    onMarkUnread = {
+                        threads = threads.toMutableList().also { it[selectedThread] = it[selectedThread].copy(unread = true) }
+                        screen = MailScreen.Inbox
+                    }
                 )
                 MailScreen.Compose -> ComposeScreen(
                     reply = composeReply,
@@ -223,11 +223,11 @@ private fun HpsaMailApp() {
 private fun InboxScreen(
     threads: List<MailThread>,
     onOpen: (Int) -> Unit,
-    onCompose: () -> Unit,
-    onThemeToggle: () -> Unit
+    onCompose: () -> Unit
 ) {
     var search by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize()) {
+      Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
                 .clip(RoundedCornerShape(28.dp))
@@ -253,7 +253,6 @@ private fun InboxScreen(
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("PRIMARY", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 1.sp)
-            TextButton(onClick = onThemeToggle) { Text("Theme") }
         }
         LazyColumn(Modifier.weight(1f)) {
             itemsIndexed(threads.filter {
@@ -300,16 +299,17 @@ private fun InboxScreen(
                 Text("Meet", style = MaterialTheme.typography.labelSmall)
             }
         }
-    }
-    ExtendedFloatingActionButton(
+      }
+      ExtendedFloatingActionButton(
         onClick = onCompose,
-        modifier = Modifier.padding(end = 18.dp, bottom = 86.dp),
-        containerColor = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-    ) {
+        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 86.dp),
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary
+      ) {
         Icon(Icons.Default.Edit, contentDescription = null)
         Spacer(Modifier.width(10.dp))
         Text("Compose")
+      }
     }
 }
 
@@ -320,9 +320,11 @@ private fun ThreadScreen(
     onToggleStar: () -> Unit,
     onReply: () -> Unit,
     onInlineReply: (String) -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onMarkUnread: () -> Unit
 ) {
     var inlineText by remember { mutableStateOf("") }
+    var important by remember { mutableStateOf(true) }
     var expanded by remember { mutableStateOf(thread.messages.indices.toSet()) }
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -331,10 +333,12 @@ private fun ThreadScreen(
         ) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = { }) { Icon(Icons.Default.LabelImportant, contentDescription = "Important") }
-            IconButton(onClick = { }) { Icon(Icons.Default.MarkEmailUnread, contentDescription = "Mark unread") }
+            IconButton(onClick = { important = !important }) {
+                Icon(Icons.Default.LabelImportant, contentDescription = "Important",
+                    tint = if (important) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton(onClick = onMarkUnread) { Icon(Icons.Default.MarkEmailUnread, contentDescription = "Mark unread") }
             IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "Delete thread") }
-            IconButton(onClick = onReply) { Icon(Icons.Default.MoreVert, contentDescription = "More actions") }
         }
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.Top) {
