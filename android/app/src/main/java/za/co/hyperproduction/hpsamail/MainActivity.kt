@@ -762,32 +762,34 @@ private fun ComposeScreen(
 @Composable
 private fun NestedQuote(node: QuoteNode, depth: Int = 0) {
     Column(
-        Modifier.fillMaxWidth().padding(start = if (depth == 0) 0.dp else 12.dp)
+        Modifier.fillMaxWidth().padding(start = if (depth == 0) 0.dp else 8.dp)
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        val senderLabel = node.message.sender.takeIf { it.isNotBlank() }
+            ?: node.message.email
+        Text(
+            "On ${node.message.time}, ${senderLabel} wrote:",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+                .padding(top = 5.dp)
+        ) {
             Box(
-                Modifier.width(3.dp).heightIn(min = 48.dp)
+                Modifier.width(1.dp).fillMaxHeight()
                     .background(MaterialTheme.colorScheme.outlineVariant)
             )
-            Column(Modifier.weight(1f).padding(start = 10.dp, bottom = 8.dp)) {
-                val senderLabel = node.message.sender.takeIf { it.isNotBlank() }
-                    ?: node.message.email
-                Text(
-                    "On ${node.message.time}, ${senderLabel} wrote:",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Column(Modifier.weight(1f).padding(start = 8.dp, bottom = 8.dp)) {
                 Text(
                     node.message.body,
-                    modifier = Modifier.padding(top = 5.dp),
                     fontSize = 12.sp,
                     lineHeight = 18.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                node.previous?.let { NestedQuote(it, depth + 1) }
             }
         }
-        node.previous?.let { NestedQuote(it, depth + 1) }
     }
 }
 
