@@ -474,7 +474,7 @@ private fun ThreadScreen(
     var expanded by remember(thread) { mutableStateOf(initiallyExpanded) }
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
@@ -562,7 +562,7 @@ private fun ComposeScreen(
     var body by remember { mutableStateOf("") }
     var showQuote by remember { mutableStateOf(reply) }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
             Text(if (reply) "Reply" else "Compose", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Medium)
@@ -575,7 +575,6 @@ private fun ComposeScreen(
                 Spacer(Modifier.width(6.dp))
                 Text("Send")
             }
-            Spacer(Modifier.width(8.dp))
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         ComposeField("To", to, { to = it }, trailing = {
