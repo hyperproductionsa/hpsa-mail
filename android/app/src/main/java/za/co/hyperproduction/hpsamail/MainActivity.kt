@@ -6,6 +6,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -201,6 +203,7 @@ private fun HpsaMailApp() {
         var threads by remember { mutableStateOf(initialThreads) }
         var composeMode by remember { mutableStateOf(ComposeMode.New) }
         var selectedFolder by remember { mutableStateOf("Inbox") }
+        var composeHeaderScrolled by remember { mutableStateOf(false) }
 
         fun back() {
             screen = when (screen) {
@@ -211,7 +214,12 @@ private fun HpsaMailApp() {
         }
         BackHandler(enabled = screen != MailScreen.Inbox) { back() }
 
-        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = if (screen == MailScreen.Compose && !composeHeaderScrolled)
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+            else MaterialTheme.colorScheme.background
+        ) {
             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
             when (screen) {
                 MailScreen.Inbox -> InboxScreen(
@@ -247,6 +255,7 @@ private fun HpsaMailApp() {
                         QuoteNode(latest, latest.quoted)
                     } else null,
                     onModeChange = { composeMode = it },
+                    onHeaderScrolledChange = { composeHeaderScrolled = it },
                     onBack = { back() },
                     onSend = { to, subject, body, quote ->
                         if (composeMode != ComposeMode.New) {
@@ -498,7 +507,7 @@ private fun ThreadScreen(
     val quotedLabelColor = if (isSystemInDarkTheme()) Color(0xFFC4C7C5) else Color(0xFF444746)
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         Row(
-            Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 12.dp),
+            Modifier.fillMaxWidth().height(72.dp).background(headerBackground).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
@@ -625,6 +634,7 @@ private fun ComposeScreen(
     quote: QuoteNode?,
     onBack: () -> Unit,
     onModeChange: (ComposeMode) -> Unit,
+    onHeaderScrolledChange: (Boolean) -> Unit,
     onSend: (String, String, String, QuoteNode?) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -675,6 +685,14 @@ private fun ComposeScreen(
         showQuote = false
     }
 
+    val composeScrollState = rememberScrollState()
+    val headerBackground = if (composeScrollState.value > 0)
+        MaterialTheme.colorScheme.background
+    else MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+    LaunchedEffect(composeScrollState.value > 0) {
+        onHeaderScrolledChange(composeScrollState.value > 0)
+    }
+
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)).imePadding()) {
         // Fixed composer header.
         Row(
@@ -714,7 +732,8 @@ private fun ComposeScreen(
             }
         }
 
-        // Address and subject fields remain fixed while the message body scrolls.
+        // Address fields and message body scroll together beneath the fixed header.
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(composeScrollState)) {
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("From:", Modifier.width(52.dp), fontSize = 14.sp,
@@ -825,13 +844,12 @@ private fun ComposeScreen(
             }
         }
         HorizontalDivider(modifier = Modifier.fillMaxWidth().height(1.dp), thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-
-        // Only the message area takes the remaining height; typing cannot push the footer away.
-        Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp)) {
+        // Message content follows the address fields and scrolls beneath the pinned header.
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             BasicTextField(
                 value = body,
                 onValueChange = { body = it },
-                modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp)
+                modifier = Modifier.fillMaxWidth().heightIn(min = 280.dp).padding(top = 12.dp)
                     .onFocusChanged { bodyFocused = it.isFocused },
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = MaterialTheme.colorScheme.onSurface, lineHeight = 24.sp
@@ -872,6 +890,7 @@ private fun ComposeScreen(
                     }
                 }
             }
+        }
         }
 
         // Pinned formatting footer: stays at the bottom edge of the available (IME-adjusted) window.
