@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -59,6 +60,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +73,38 @@ import androidx.compose.ui.unit.sp
 
 private val HpsaYellow = Color(0xFFE5DE69)
 private val HpsaYellowLightMode = Color(0xFF756D18)
+
+@Composable
+private fun ReplyActionIcon(all: Boolean, modifier: Modifier = Modifier) {
+    val iconColor = androidx.compose.material3.LocalContentColor.current
+    Canvas(modifier.size(24.dp)) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val strokeWidth = 2.dp.toPx()
+        val firstArrow = Path().apply {
+            if (all) { moveTo(12f, 17f); lineTo(7f, 12f); lineTo(12f, 7f) }
+            else { moveTo(10f, 17f); lineTo(5f, 12f); lineTo(10f, 7f) }
+        }
+        val returnPath = Path().apply {
+            if (all) {
+                moveTo(22f, 18f); lineTo(22f, 16f)
+                cubicTo(22f, 13.79f, 20.21f, 12f, 18f, 12f); lineTo(7f, 12f)
+            } else {
+                moveTo(20f, 18f); lineTo(20f, 16f)
+                cubicTo(20f, 13.79f, 18.21f, 12f, 16f, 12f); lineTo(5f, 12f)
+            }
+        }
+        val secondArrow = if (all) Path().apply {
+            moveTo(7f, 17f); lineTo(2f, 12f); lineTo(7f, 7f)
+        } else null
+        drawContext.transform.scale(sx, sy, pivot = androidx.compose.ui.geometry.Offset.Zero)
+        val style = Stroke(strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawPath(firstArrow, iconColor, style = style)
+        drawPath(returnPath, iconColor, style = style)
+        if (secondArrow != null) drawPath(secondArrow, iconColor, style = style)
+        drawContext.transform.scale(1f / sx, 1f / sy, pivot = androidx.compose.ui.geometry.Offset.Zero)
+    }
+}
 
 private data class MailMessage(
     val sender: String,
@@ -573,7 +610,7 @@ private fun ThreadScreen(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
                             verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = onReply) {
-                                Icon(Icons.Default.ArrowBack, contentDescription = "Reply")
+                                ReplyActionIcon(all = false)
                             }
                             var messageMenuExpanded by remember(message) { mutableStateOf(false) }
                             Box {
@@ -610,7 +647,7 @@ private fun ThreadScreen(
         ) {
             OutlinedButton(onClick = onReply, modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(28.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
-                Icon(Icons.Default.Reply, contentDescription = null)
+                ReplyActionIcon(all = false)
                 Spacer(Modifier.width(8.dp))
                 Text("Reply")
             }
@@ -768,11 +805,11 @@ private fun ComposeScreen(
                         ) {
                             Row(Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    if (currentMode == ComposeMode.Forward) Icons.Default.Forward else Icons.Default.Reply,
-                                    contentDescription = currentMode.name,
-                                    modifier = Modifier.size(19.dp)
-                                )
+                                if (currentMode == ComposeMode.Forward) {
+                                    Icon(Icons.Default.Forward, contentDescription = "Forward", modifier = Modifier.size(19.dp))
+                                } else {
+                                    ReplyActionIcon(all = currentMode == ComposeMode.ReplyAll, modifier = Modifier.size(19.dp))
+                                }
                                 Icon(Icons.Default.ExpandMore, contentDescription = "Change composer mode",
                                     modifier = Modifier.padding(start = 4.dp).size(18.dp))
                             }
