@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Forward
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Check
@@ -75,7 +74,7 @@ private val HpsaYellow = Color(0xFFE5DE69)
 private val HpsaYellowLightMode = Color(0xFF756D18)
 
 @Composable
-private fun ReplyActionIcon(all: Boolean, modifier: Modifier = Modifier) {
+private fun ReplyActionIcon(all: Boolean, modifier: Modifier = Modifier, mirrored: Boolean = false) {
     val iconColor = androidx.compose.material3.LocalContentColor.current
     Canvas(modifier.size(24.dp)) {
         val sx = size.width / 24f
@@ -98,10 +97,12 @@ private fun ReplyActionIcon(all: Boolean, modifier: Modifier = Modifier) {
             moveTo(7f, 17f); lineTo(2f, 12f); lineTo(7f, 7f)
         } else null
         drawContext.transform.scale(sx, sy, pivot = androidx.compose.ui.geometry.Offset.Zero)
+        if (mirrored) drawContext.transform.scale(-1f, 1f, pivot = androidx.compose.ui.geometry.Offset(12f, 12f))
         val style = Stroke(strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
         drawPath(firstArrow, iconColor, style = style)
         drawPath(returnPath, iconColor, style = style)
         if (secondArrow != null) drawPath(secondArrow, iconColor, style = style)
+        if (mirrored) drawContext.transform.scale(-1f, 1f, pivot = androidx.compose.ui.geometry.Offset(12f, 12f))
         drawContext.transform.scale(1f / sx, 1f / sy, pivot = androidx.compose.ui.geometry.Offset.Zero)
     }
 }
@@ -628,7 +629,7 @@ private fun ThreadScreen(
                                     )
                                     DropdownMenuItem(
                                         text = { Text("Forward") },
-                                        leadingIcon = { Icon(Icons.Default.Forward, contentDescription = null) },
+                                        leadingIcon = { ReplyActionIcon(all = false, mirrored = true) },
                                         onClick = { messageMenuExpanded = false; onForward() }
                                     )
                                 }
@@ -806,7 +807,7 @@ private fun ComposeScreen(
                             Row(Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 if (currentMode == ComposeMode.Forward) {
-                                    Icon(Icons.Default.Forward, contentDescription = "Forward", modifier = Modifier.size(19.dp))
+                                    ReplyActionIcon(all = false, mirrored = true, modifier = Modifier.size(19.dp))
                                 } else {
                                     ReplyActionIcon(all = currentMode == ComposeMode.ReplyAll, modifier = Modifier.size(19.dp))
                                 }
