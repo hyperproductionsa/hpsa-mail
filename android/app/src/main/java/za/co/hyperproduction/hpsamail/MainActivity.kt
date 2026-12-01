@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.MarkEmailUnread
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -220,6 +221,7 @@ private fun HpsaMailApp() {
                         }
                     },
                     onReply = { composeMode = ComposeMode.Reply; screen = MailScreen.Compose },
+                    onReplyAll = { composeMode = ComposeMode.ReplyAll; screen = MailScreen.Compose },
                     onForward = { composeMode = ComposeMode.Forward; screen = MailScreen.Compose },
                     onDelete = { threads = threads.filterIndexed { index, _ -> index != selectedThread }; screen = MailScreen.Inbox },
                     onMarkUnread = {
@@ -473,6 +475,7 @@ private fun ThreadScreen(
     onBack: () -> Unit,
     onToggleStar: () -> Unit,
     onReply: () -> Unit,
+    onReplyAll: () -> Unit,
     onForward: () -> Unit,
     onDelete: () -> Unit,
     onMarkUnread: () -> Unit
@@ -483,6 +486,7 @@ private fun ThreadScreen(
         setOf(if (lastSent >= 0) lastSent else thread.messages.lastIndex)
     }
     var expanded by remember(thread) { mutableStateOf(initiallyExpanded) }
+    val quotedLabelColor = if (isSystemInDarkTheme()) Color(0xFFC4C7C5) else Color(0xFF444746)
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 12.dp),
@@ -542,14 +546,39 @@ private fun ThreadScreen(
                             var showQuotedText by remember(message) { mutableStateOf(false) }
                             TextButton(
                                 onClick = { showQuotedText = !showQuotedText },
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
                                 modifier = Modifier.padding(start = 4.dp)
                             ) {
-                                Text(if (showQuotedText) "Hide quoted text" else "...",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(if (showQuotedText) "Hide quoted text" else "Show quoted text",
+                                    color = quotedLabelColor, fontSize = 13.sp)
                             }
-                            if (showQuotedText) {
-                                NestedQuote(message.quoted)
+                            if (showQuotedText) NestedQuote(message.quoted)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onReply) {
+                                Icon(Icons.Default.Reply, contentDescription = "Reply")
+                            }
+                            var messageMenuExpanded by remember(message) { mutableStateOf(false) }
+                            Box {
+                                IconButton(onClick = { messageMenuExpanded = true }) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = "More message actions")
+                                }
+                                DropdownMenu(
+                                    expanded = messageMenuExpanded,
+                                    onDismissRequest = { messageMenuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Reply all") },
+                                        leadingIcon = { Icon(Icons.Default.Group, contentDescription = null) },
+                                        onClick = { messageMenuExpanded = false; onReplyAll() }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Forward") },
+                                        leadingIcon = { Icon(Icons.Default.Forward, contentDescription = null) },
+                                        onClick = { messageMenuExpanded = false; onForward() }
+                                    )
+                                }
                             }
                         }
                     }
