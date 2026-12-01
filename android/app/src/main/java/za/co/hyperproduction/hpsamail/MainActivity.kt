@@ -538,6 +538,20 @@ private fun ThreadScreen(
                     if (isExpanded) {
                         Text(message.body, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
                             fontSize = 14.sp, lineHeight = 22.sp, color = MaterialTheme.colorScheme.onSurface)
+                        if (message.quoted != null) {
+                            var showQuotedText by remember(message) { mutableStateOf(false) }
+                            TextButton(
+                                onClick = { showQuotedText = !showQuotedText },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                modifier = Modifier.padding(start = 4.dp)
+                            ) {
+                                Text(if (showQuotedText) "Hide quoted text" else "...",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (showQuotedText) {
+                                NestedQuote(message.quoted)
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.height(4.dp))
@@ -673,15 +687,10 @@ private fun ComposeScreen(
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 TextButton(
                     onClick = { showQuote = !showQuote },
-                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
                 ) {
-                    Text(if (showQuote) "Hide quoted history" else "Show quoted history")
-                    Spacer(Modifier.width(6.dp))
-                    Icon(
-                        if (showQuote) Icons.Default.ExpandMore else Icons.Default.ChevronRight,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Text(if (showQuote) "Hide quoted text" else "...",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (showQuote) NestedQuote(quote)
             }
@@ -732,8 +741,10 @@ private fun NestedQuote(node: QuoteNode, depth: Int = 0) {
                     .background(MaterialTheme.colorScheme.outlineVariant)
             )
             Column(Modifier.weight(1f).padding(start = 10.dp, bottom = 8.dp)) {
+                val senderLabel = node.message.sender.takeIf { it.isNotBlank() }
+                    ?: node.message.email
                 Text(
-                    "On ${node.message.time}, ${node.message.sender} wrote:",
+                    "On ${node.message.time}, ${senderLabel} wrote:",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
