@@ -675,7 +675,7 @@ private fun ComposeScreen(
         showQuote = false
     }
 
-    Column(Modifier.fillMaxSize().imePadding()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)).imePadding()) {
         // Fixed composer header.
         Row(
             Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 12.dp),
@@ -715,8 +715,8 @@ private fun ComposeScreen(
         }
 
         // Address and subject fields remain fixed while the message body scrolls.
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            Row(Modifier.fillMaxWidth().height(72.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("From:", Modifier.width(52.dp), fontSize = 14.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("you@yourdomain.com", Modifier.weight(1f), fontSize = 15.sp,
@@ -731,8 +731,8 @@ private fun ComposeScreen(
                     }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            Row(Modifier.fillMaxWidth().height(72.dp), verticalAlignment = Alignment.CenterVertically) {
+            HorizontalDivider(modifier = Modifier.fillMaxWidth().height(1.dp), thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (currentMode == ComposeMode.New) {
                     Text("To:", Modifier.width(52.dp), fontSize = 14.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -808,7 +808,7 @@ private fun ComposeScreen(
                 RecipientField("Bcc:", bcc, { bcc = it })
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            Row(Modifier.fillMaxWidth().height(72.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 BasicTextField(
                     value = subject,
                     onValueChange = { subject = it },
@@ -824,7 +824,7 @@ private fun ComposeScreen(
                 )
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        HorizontalDivider(modifier = Modifier.fillMaxWidth().height(1.dp), thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
         // Only the message area takes the remaining height; typing cannot push the footer away.
         Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp)) {
@@ -927,7 +927,7 @@ private fun ComposeScreen(
 
 @Composable
 private fun RecipientField(label: String, value: String, onValueChange: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().height(72.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.width(52.dp), fontSize = 14.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         androidx.compose.foundation.text.BasicTextField(
