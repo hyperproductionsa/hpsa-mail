@@ -212,7 +212,7 @@ private fun HpsaMailApp() {
         BackHandler(enabled = screen != MailScreen.Inbox) { back() }
 
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
             when (screen) {
                 MailScreen.Inbox -> InboxScreen(
                     threads = threads,
@@ -331,7 +331,7 @@ private fun InboxScreen(
             }
         }
     ) {
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().navigationBarsPadding()) {
             Column(Modifier.fillMaxSize()) {
                 Row(
                     Modifier.fillMaxWidth().widthIn(max = 720.dp)
@@ -496,7 +496,7 @@ private fun ThreadScreen(
     }
     var expanded by remember(thread) { mutableStateOf(initiallyExpanded) }
     val quotedLabelColor = if (isSystemInDarkTheme()) Color(0xFFC4C7C5) else Color(0xFF444746)
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
