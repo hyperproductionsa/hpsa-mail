@@ -1,16 +1,6 @@
 name: Build HPSA Mail Android
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "android/**"
-      - ".github/workflows/android.yml"
-  pull_request:
-    paths:
-      - "android/**"
-      - ".github/workflows/android.yml"
   workflow_dispatch:
 
 permissions:
@@ -36,9 +26,9 @@ jobs:
       - name: Install Android SDK packages
         run: |
           yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses
-          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" \
-            "platform-tools" \
-            "platforms;android-36" \
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" \\
+            "platform-tools" \\
+            "platforms;android-36" \\
             "build-tools;36.0.0"
 
       - name: Set up Gradle
