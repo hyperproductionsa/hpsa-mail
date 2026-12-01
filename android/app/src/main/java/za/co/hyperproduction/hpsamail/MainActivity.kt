@@ -8,6 +8,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -17,6 +23,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
@@ -61,6 +72,7 @@ private data class MailThread(
     val avatar: Color,
     val unread: Boolean = false,
     val starred: Boolean = false,
+    val important: Boolean = false,
     val messages: List<MailMessage>
 )
 
@@ -153,6 +165,7 @@ private fun HpsaMailApp() {
         var selectedThread by remember { mutableIntStateOf(1) }
         var threads by remember { mutableStateOf(initialThreads) }
         var composeReply by remember { mutableStateOf(false) }
+        var selectedFolder by remember { mutableStateOf("Inbox") }
 
         fun back() {
             screen = when (screen) {
@@ -168,6 +181,8 @@ private fun HpsaMailApp() {
             when (screen) {
                 MailScreen.Inbox -> InboxScreen(
                     threads = threads,
+                    selectedFolder = selectedFolder,
+                    onFolderChange = { selectedFolder = it },
                     onOpen = { selectedThread = it; screen = MailScreen.Thread },
                     onCompose = { composeReply = false; screen = MailScreen.Compose }
                 )
@@ -224,116 +239,220 @@ private fun HpsaMailApp() {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun InboxScreen(
     threads: List<MailThread>,
+    selectedFolder: String,
+    onFolderChange: (String) -> Unit,
     onOpen: (Int) -> Unit,
     onCompose: () -> Unit
 ) {
     var search by remember { mutableStateOf("") }
-    Box(Modifier.fillMaxSize()) {
-      Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Icons.Default.Menu, contentDescription = "Menu", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(12.dp))
-            BasicTextField(
-                value = search, onValueChange = { search = it },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                decorationBox = { inner ->
-                    if (search.isEmpty()) Text("Search in mail", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    inner()
+    var selected by remember { mutableStateOf(setOf<Int>()) }
+    var profileExpanded by remember { mutableStateOf(false) }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val folders = listOf("Inbox", "Starred", "Important", "Sent", "Trash")
+
+    val visibleThreads = threads.mapIndexed { index, thread -> index to thread }.filter { (_, thread) ->
+        val inFolder = when (selectedFolder) {
+            "Starred" -> thread.starred
+            "Important" -> thread.important
+            "Sent" -> thread.messages.any { it.sender == "Me" }
+            "Trash" -> false
+            else -> true
+        }
+        inFolder && (thread.sender.contains(search, true) ||
+            thread.subject.contains(search, true) || thread.snippet.contains(search, true))
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet {
+                Text("Mail", modifier = Modifier.padding(start = 24.dp, top = 28.dp, bottom = 18.dp),
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                folders.forEach { folder ->
+                    val icon = when (folder) {
+                        "Starred" -> Icons.Default.Star
+                        "Important" -> Icons.Default.LabelImportant
+                        "Sent" -> Icons.Default.Send
+                        "Trash" -> Icons.Default.DeleteOutline
+                        else -> Icons.Default.Inbox
+                    }
+                    NavigationDrawerItem(
+                        icon = { Icon(icon, contentDescription = null) },
+                        label = { Text(folder) },
+                        selected = selectedFolder == folder,
+                        onClick = {
+                            onFolderChange(folder)
+                            selected = emptySet()
+                            scope.launch { drawerState.close() }
+                        },
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                    )
                 }
-            )
-            Text("H", Modifier.padding(horizontal = 8.dp).clip(CircleShape)
-                .background(Color(0xFF1A73E8)).padding(7.dp), color = Color.White, fontWeight = FontWeight.Medium)
+            }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("PRIMARY", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 1.sp)
-        }
-        val visibleThreads = threads.filter {
-            it.sender.contains(search, true) || it.subject.contains(search, true) || it.snippet.contains(search, true)
-        }
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
-            itemsIndexed(visibleThreads) { itemIndex, thread ->
-                val index = threads.indexOf(thread)
-                val tileShape = when {
-                    visibleThreads.size == 1 -> RoundedCornerShape(16.dp)
-                    itemIndex == 0 -> RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
-                    itemIndex == visibleThreads.lastIndex -> RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
-                    else -> RoundedCornerShape(0.dp)
-                }
-                Column(Modifier.fillMaxWidth()) {
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                        Icon(Icons.Default.Menu, contentDescription = "Open folders")
+                    }
                     Row(
-                        Modifier.fillMaxWidth()
-                            .clip(tileShape)
+                        Modifier.weight(1f).height(48.dp).clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable { onOpen(index) }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.Top
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Avatar(thread.sender, thread.avatar, 42)
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(thread.sender, Modifier.weight(1f), fontSize = 15.sp,
-                                    fontWeight = if (thread.unread) FontWeight.Bold else FontWeight.Normal,
-                                    color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(thread.time, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Default.Search, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.width(10.dp))
+                        BasicTextField(
+                            value = search,
+                            onValueChange = { search = it },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            decorationBox = { inner ->
+                                if (search.isEmpty()) Text(
+                                    "Search in mail",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                inner()
                             }
-                            Text(thread.subject, fontSize = 14.sp,
-                                fontWeight = if (thread.unread) FontWeight.Bold else FontWeight.Normal,
-                                color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(thread.snippet, Modifier.weight(1f), fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Icon(if (thread.starred) Icons.Default.Star else Icons.Default.StarBorder,
-                                    contentDescription = "Star", tint = if (thread.starred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp))
-                            }
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { profileExpanded = true }) {
+                            Icon(Icons.Default.AccountCircle, contentDescription = "Account",
+                                modifier = Modifier.size(30.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        DropdownMenu(expanded = profileExpanded, onDismissRequest = { profileExpanded = false }) {
+                            DropdownMenuItem(
+                                text = { Text("HPSA Mail") },
+                                onClick = { profileExpanded = false }
+                            )
                         }
                     }
-                    if (itemIndex < visibleThreads.lastIndex) {
-                        Spacer(Modifier.height(4.dp))
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(selectedFolder.uppercase(), style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 1.sp)
+                    if (selected.isNotEmpty()) {
+                        Spacer(Modifier.weight(1f))
+                        Text("${selected.size} selected", style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary)
+                        TextButton(onClick = { selected = emptySet() }) { Text("Clear") }
+                    }
+                }
+                LazyColumn(
+                    Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    itemsIndexed(visibleThreads) { itemIndex, indexedThread ->
+                        val index = indexedThread.first
+                        val thread = indexedThread.second
+                        val isSelected = index in selected
+                        val tileShape = when {
+                            visibleThreads.size == 1 -> RoundedCornerShape(16.dp)
+                            itemIndex == 0 -> RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+                            itemIndex == visibleThreads.lastIndex -> RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
+                            else -> RoundedCornerShape(0.dp)
+                        }
+                        val tileColor by animateColorAsState(
+                            targetValue = MaterialTheme.colorScheme.primary.copy(alpha = if (isSelected) 0.30f else 0.10f),
+                            label = "mailTileSelection"
+                        )
+                        Column(Modifier.fillMaxWidth()) {
+                            Row(
+                                Modifier.fillMaxWidth().clip(tileShape).background(tileColor)
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (selected.isNotEmpty()) {
+                                                selected = if (isSelected) selected - index else selected + index
+                                            } else onOpen(index)
+                                        },
+                                        onLongClick = {
+                                            selected = if (isSelected) selected - index else selected + index
+                                        }
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Avatar(thread.sender, thread.avatar, 42, isSelected)
+                                Spacer(Modifier.width(14.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(thread.sender, Modifier.weight(1f), fontSize = 15.sp,
+                                            fontWeight = if (thread.unread) FontWeight.Bold else FontWeight.Normal,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(thread.time, fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Text(thread.subject, fontSize = 14.sp,
+                                        fontWeight = if (thread.unread) FontWeight.Bold else FontWeight.Normal,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(thread.snippet, Modifier.weight(1f), fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Icon(
+                                            if (thread.starred) Icons.Default.Star else Icons.Default.StarBorder,
+                                            contentDescription = "Star",
+                                            tint = if (thread.starred) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (itemIndex < visibleThreads.lastIndex) Spacer(Modifier.height(4.dp))
+                        }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.Email, contentDescription = "Mail", tint = MaterialTheme.colorScheme.primary)
+                        Text("Mail", style = MaterialTheme.typography.labelSmall)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.Videocam, contentDescription = "Meet", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Meet", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
-        }
-        Row(
-            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Default.Email, contentDescription = "Mail", tint = MaterialTheme.colorScheme.primary)
-                Text("Mail", style = MaterialTheme.typography.labelSmall)
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Default.Videocam, contentDescription = "Meet", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Meet", style = MaterialTheme.typography.labelSmall)
+            ExtendedFloatingActionButton(
+                onClick = onCompose,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 86.dp),
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ) {
+                Icon(Icons.Default.Edit, contentDescription = null)
+                Spacer(Modifier.width(10.dp))
+                Text("Compose")
             }
         }
-      }
-      ExtendedFloatingActionButton(
-        onClick = onCompose,
-        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 86.dp),
-        containerColor = MaterialTheme.colorScheme.primary,
-        contentColor = MaterialTheme.colorScheme.onPrimary
-      ) {
-        Icon(Icons.Default.Edit, contentDescription = null)
-        Spacer(Modifier.width(10.dp))
-        Text("Compose")
-      }
     }
 }
-
 @Composable
 private fun ThreadScreen(
     thread: MailThread,
@@ -346,7 +465,11 @@ private fun ThreadScreen(
 ) {
     var inlineText by remember { mutableStateOf("") }
     var important by remember { mutableStateOf(true) }
-    var expanded by remember { mutableStateOf(thread.messages.indices.toSet()) }
+    val initiallyExpanded = remember(thread) {
+        val lastSent = thread.messages.indexOfLast { it.sender == "Me" }
+        setOf(if (lastSent >= 0) lastSent else thread.messages.lastIndex)
+    }
+    var expanded by remember(thread) { mutableStateOf(initiallyExpanded) }
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
@@ -373,9 +496,12 @@ private fun ThreadScreen(
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp)) {
             itemsIndexed(thread.messages) { index, message ->
                 val isExpanded = index in expanded
-                Column(Modifier.fillMaxWidth().clickable {
-                    expanded = if (isExpanded) expanded - index else expanded + index
-                }.padding(vertical = 14.dp)) {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+                        .clickable { expanded = if (isExpanded) expanded - index else expanded + index }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Avatar(message.sender, message.avatar, 38)
                         Spacer(Modifier.width(12.dp))
@@ -395,7 +521,7 @@ private fun ThreadScreen(
                             fontSize = 14.sp, lineHeight = 22.sp, color = MaterialTheme.colorScheme.onSurface)
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                Spacer(Modifier.height(4.dp))
             }
         }
         Row(
@@ -510,11 +636,24 @@ private fun ComposeField(label: String, value: String, onValueChange: (String) -
 }
 
 @Composable
-private fun Avatar(name: String, color: Color, size: Int) {
+private fun Avatar(name: String, color: Color, size: Int, selected: Boolean = false) {
+    val rotation by animateFloatAsState(
+        targetValue = if (selected) 180f else 0f,
+        label = "avatarSelectionFlip"
+    )
     Box(
-        Modifier.size(size.dp).clip(CircleShape).background(color),
+        Modifier.size(size.dp).graphicsLayer {
+            rotationY = if (rotation > 90f) rotation - 180f else rotation
+        }.clip(CircleShape)
+            .background(if (rotation > 90f) MaterialTheme.colorScheme.background else color),
         contentAlignment = Alignment.Center
     ) {
-        Text(name.take(1).uppercase(), color = Color.White, fontSize = (size * 0.4f).sp, fontWeight = FontWeight.Medium)
+        if (rotation > 90f) {
+            Icon(Icons.Default.Check, contentDescription = "Selected",
+                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size((size * 0.55f).dp))
+        } else {
+            Text(name.take(1).uppercase(), color = Color.White,
+                fontSize = (size * 0.4f).sp, fontWeight = FontWeight.Medium)
+        }
     }
 }
