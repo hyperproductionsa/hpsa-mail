@@ -623,7 +623,7 @@ private fun ThreadScreen(
                                 ) {
                                     DropdownMenuItem(
                                         text = { Text("Reply all") },
-                                        leadingIcon = { Icon(Icons.Default.ArrowBack, contentDescription = null) },
+                                        leadingIcon = { ReplyActionIcon(all = true) },
                                         onClick = { messageMenuExpanded = false; onReplyAll() }
                                     )
                                     DropdownMenuItem(
@@ -817,12 +817,12 @@ private fun ComposeScreen(
                         DropdownMenu(expanded = recipientMenu, onDismissRequest = { recipientMenu = false }) {
                             DropdownMenuItem(
                                 text = { Text("Reply") },
-                                leadingIcon = { Icon(Icons.Default.Reply, contentDescription = null) },
+                                leadingIcon = { ReplyActionIcon(all = false) },
                                 onClick = { recipientMenu = false; changeMode(ComposeMode.Reply) }
                             )
                             DropdownMenuItem(
                                 text = { Text("Reply all") },
-                                leadingIcon = { Icon(Icons.Default.Reply, contentDescription = null) },
+                                leadingIcon = { ReplyActionIcon(all = true) },
                                 onClick = { recipientMenu = false; changeMode(ComposeMode.ReplyAll) }
                             )
                             DropdownMenuItem(
