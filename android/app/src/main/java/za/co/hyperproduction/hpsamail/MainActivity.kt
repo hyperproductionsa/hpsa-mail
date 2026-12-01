@@ -270,7 +270,9 @@ private fun InboxScreen(
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet {
+            ModalDrawerSheet(
+                modifier = Modifier.fillMaxHeight().fillMaxWidth(0.75f)
+            ) {
                 Text("Mail", modifier = Modifier.padding(start = 24.dp, top = 28.dp, bottom = 18.dp),
                     style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 folders.forEach { folder ->
