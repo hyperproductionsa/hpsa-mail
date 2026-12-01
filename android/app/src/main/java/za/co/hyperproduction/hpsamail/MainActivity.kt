@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -650,7 +651,6 @@ private fun ComposeScreen(
     var recipientMenu by remember { mutableStateOf(false) }
     var composeMenu by remember { mutableStateOf(false) }
     var quoteMenu by remember { mutableStateOf(false) }
-    var subjectFocused by remember { mutableStateOf(false) }
     var bodyFocused by remember { mutableStateOf(false) }
     var boldActive by remember { mutableStateOf(false) }
     var italicActive by remember { mutableStateOf(false) }
@@ -676,6 +676,7 @@ private fun ComposeScreen(
     }
 
     Column(Modifier.fillMaxSize().imePadding()) {
+        // Fixed composer header.
         Row(
             Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -685,9 +686,7 @@ private fun ComposeScreen(
             }
             Spacer(Modifier.weight(1f))
             IconButton(onClick = {
-                val intent = android.content.Intent(android.content.Intent.ACTION_GET_CONTENT).apply {
-                    type = "*/*"
-                }
+                val intent = android.content.Intent(android.content.Intent.ACTION_GET_CONTENT).apply { type = "*/*" }
                 context.startActivity(android.content.Intent.createChooser(intent, "Attach file"))
             }) {
                 Icon(Icons.Default.AttachFile, contentDescription = "Attach file")
@@ -703,12 +702,6 @@ private fun ComposeScreen(
                     Icon(Icons.Default.MoreVert, contentDescription = "More options")
                 }
                 DropdownMenu(expanded = composeMenu, onDismissRequest = { composeMenu = false }) {
-                    if (quote != null) {
-                        DropdownMenuItem(
-                            text = { Text(if (showQuote) "Hide quoted text" else "Show quoted text") },
-                            onClick = { showQuote = !showQuote; composeMenu = false }
-                        )
-                    }
                     DropdownMenuItem(
                         text = { Text("Discard") },
                         leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
@@ -721,39 +714,34 @@ private fun ComposeScreen(
             }
         }
 
+        // Address and subject fields remain fixed while the message body scrolls.
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            Row(
-                Modifier.fillMaxWidth().height(72.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(Modifier.fillMaxWidth().height(72.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("From:", Modifier.width(52.dp), fontSize = 14.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    "you@yourdomain.com",
-                    Modifier.weight(1f),
-                    fontSize = 15.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text("you@yourdomain.com", Modifier.weight(1f), fontSize = 15.sp,
+                    color = MaterialTheme.colorScheme.onSurface, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
                 Box {
                     IconButton(onClick = { fromMenu = true }) {
                         Icon(Icons.Default.ExpandMore, contentDescription = "Choose sending account")
                     }
                     DropdownMenu(expanded = fromMenu, onDismissRequest = { fromMenu = false }) {
-                        DropdownMenuItem(
-                            text = { Text("you@yourdomain.com") },
-                            onClick = { fromMenu = false }
-                        )
+                        DropdownMenuItem(text = { Text("you@yourdomain.com") }, onClick = { fromMenu = false })
                     }
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            Row(
-                Modifier.fillMaxWidth().height(72.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (currentMode == ComposeMode.Reply || currentMode == ComposeMode.ReplyAll) {
+            Row(Modifier.fillMaxWidth().height(72.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (currentMode == ComposeMode.New) {
+                    Text("To:", Modifier.width(52.dp), fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    BasicTextField(
+                        value = to, onValueChange = { to = it }, modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface)
+                    )
+                } else {
                     Box {
                         Surface(
                             onClick = { recipientMenu = true },
@@ -761,16 +749,23 @@ private fun ComposeScreen(
                             color = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         ) {
-                            Row(
-                                Modifier.padding(start = 13.dp, end = 9.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("To:", fontSize = 14.sp)
-                                Icon(Icons.Default.ExpandMore, contentDescription = null,
+                            Row(Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    if (currentMode == ComposeMode.Forward) Icons.Default.Forward else Icons.Default.Reply,
+                                    contentDescription = currentMode.name,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Icon(Icons.Default.ExpandMore, contentDescription = "Change composer mode",
                                     modifier = Modifier.padding(start = 4.dp).size(18.dp))
                             }
                         }
                         DropdownMenu(expanded = recipientMenu, onDismissRequest = { recipientMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Reply") },
+                                leadingIcon = { Icon(Icons.Default.Reply, contentDescription = null) },
+                                onClick = { recipientMenu = false; changeMode(ComposeMode.Reply) }
+                            )
                             DropdownMenuItem(
                                 text = { Text("Reply all") },
                                 leadingIcon = { Icon(Icons.Default.Reply, contentDescription = null) },
@@ -783,25 +778,14 @@ private fun ComposeScreen(
                             )
                         }
                     }
-                    Text(to, Modifier.weight(1f).padding(start = 12.dp), fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurface, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
-                } else {
-                    Text("To:", Modifier.width(52.dp), fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    androidx.compose.foundation.text.BasicTextField(
-                        value = to,
-                        onValueChange = { to = it },
-                        modifier = Modifier.weight(1f),
+                    BasicTextField(
+                        value = to, onValueChange = { to = it },
+                        modifier = Modifier.weight(1f).padding(start = 12.dp),
                         singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                        decorationBox = { inner ->
-                            Box {
-                                if (to.isEmpty()) Text(" ", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                inner()
-                            }
-                        }
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface)
                     )
+                }
+                if (currentMode == ComposeMode.New) {
                     Box {
                         IconButton(onClick = { recipientMenu = true }) {
                             Icon(Icons.Default.ExpandMore, contentDescription = "Cc and Bcc options")
@@ -824,23 +808,16 @@ private fun ComposeScreen(
                 RecipientField("Bcc:", bcc, { bcc = it })
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            Row(
-                Modifier.fillMaxWidth().height(72.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Subject:", Modifier.width(72.dp), fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                androidx.compose.foundation.text.BasicTextField(
+            Row(Modifier.fillMaxWidth().height(72.dp), verticalAlignment = Alignment.CenterVertically) {
+                BasicTextField(
                     value = subject,
                     onValueChange = { subject = it },
-                    modifier = Modifier.weight(1f).onFocusChanged { subjectFocused = it.isFocused },
+                    modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
                     decorationBox = { inner ->
                         Box {
-                            if (subject.isEmpty() && !subjectFocused) {
-                                Text("Subject", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                            if (subject.isEmpty()) Text("Subject", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             inner()
                         }
                     }
@@ -848,65 +825,63 @@ private fun ComposeScreen(
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Box(Modifier.fillMaxWidth().weight(1f)) {
-            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                androidx.compose.foundation.text.BasicTextField(
-                    value = body,
-                    onValueChange = { body = it },
-                    modifier = Modifier.fillMaxWidth().weight(1f)
-                        .onFocusChanged { bodyFocused = it.isFocused },
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                        color = MaterialTheme.colorScheme.onSurface,
-                        lineHeight = 24.sp
-                    ),
-                    decorationBox = { inner ->
-                        Box(Modifier.fillMaxSize()) {
-                            if (body.isEmpty() && !bodyFocused) {
-                                Text("Compose email", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            inner()
+
+        // Only the message area takes the remaining height; typing cannot push the footer away.
+        Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp)) {
+            BasicTextField(
+                value = body,
+                onValueChange = { body = it },
+                modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp)
+                    .onFocusChanged { bodyFocused = it.isFocused },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                    color = MaterialTheme.colorScheme.onSurface, lineHeight = 24.sp
+                ),
+                decorationBox = { inner ->
+                    Box(Modifier.fillMaxSize()) {
+                        if (body.isEmpty() && !bodyFocused) {
+                            Text("Compose email", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        inner()
                     }
-                )
-                if (showQuote && quote != null) {
+                }
+            )
+            if (showQuote && quote != null) {
+                Box(Modifier.fillMaxWidth().weight(1f, fill = false)) {
                     NestedQuote(quote)
                 }
             }
-            Box(Modifier.align(Alignment.TopEnd).padding(end = 8.dp, top = 4.dp)) {
-                IconButton(onClick = { quoteMenu = true }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "Quoted text options",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                DropdownMenu(expanded = quoteMenu, onDismissRequest = { quoteMenu = false }) {
-                    if (quote != null) {
-                        DropdownMenuItem(
-                            text = { Text(if (showQuote) "Hide quoted text" else "Show quoted text") },
-                            onClick = { showQuote = !showQuote; quoteMenu = false }
-                        )
-                    } else {
-                        DropdownMenuItem(
-                            text = { Text("No quoted message") },
-                            enabled = false,
-                            onClick = { quoteMenu = false }
-                        )
+            Box {
+                Row(
+                    Modifier.fillMaxWidth().height(44.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { quoteMenu = true }, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Default.MoreHoriz, contentDescription = "Quoted text options",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    DropdownMenu(expanded = quoteMenu, onDismissRequest = { quoteMenu = false }) {
+                        if (quote != null) {
+                            DropdownMenuItem(
+                                text = { Text(if (showQuote) "Hide quoted text" else "Show quoted text") },
+                                onClick = { showQuote = !showQuote; quoteMenu = false }
+                            )
+                        } else {
+                            DropdownMenuItem(text = { Text("No quoted message") }, enabled = false,
+                                onClick = { quoteMenu = false })
+                        }
                     }
                 }
             }
         }
 
+        // Pinned formatting footer: stays at the bottom edge of the available (IME-adjusted) window.
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant
-            ) {
-                Row(
-                    Modifier.height(48.dp).padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                Row(Modifier.height(48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { boldActive = !boldActive }) {
                         Icon(Icons.Default.FormatBold, contentDescription = "Bold",
                             tint = if (boldActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
