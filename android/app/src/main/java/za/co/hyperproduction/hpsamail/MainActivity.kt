@@ -507,7 +507,7 @@ private fun ThreadScreen(
     val quotedLabelColor = if (isSystemInDarkTheme()) Color(0xFFC4C7C5) else Color(0xFF444746)
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         Row(
-            Modifier.fillMaxWidth().height(72.dp).background(headerBackground).padding(horizontal = 12.dp),
+            Modifier.fillMaxWidth().height(72.dp).background(MaterialTheme.colorScheme.surface).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
