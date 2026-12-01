@@ -530,7 +530,7 @@ private fun ThreadScreen(
                         }
                     }
                     if (isExpanded) {
-                        Text(message.body, Modifier.padding(start = 50.dp, top = 14.dp, end = 4.dp),
+                        Text(message.body, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
                             fontSize = 14.sp, lineHeight = 22.sp, color = MaterialTheme.colorScheme.onSurface)
                     }
                 }
