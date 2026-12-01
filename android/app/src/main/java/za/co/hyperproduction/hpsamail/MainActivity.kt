@@ -216,9 +216,9 @@ private fun HpsaMailApp() {
             secondary = accent,
             onSecondary = Color(0xFF292600),
             tertiary = HpsaYellow,
-            surface = Color(0xFF141414),
-            surfaceVariant = Color(0xFF292929),
-            background = Color(0xFF101010)
+            surface = Color(0xFF000000),
+            surfaceVariant = Color(0xFF1C1C1C),
+            background = Color(0xFF000000)
         )
     } else {
         lightColorScheme(
@@ -252,7 +252,7 @@ private fun HpsaMailApp() {
 
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = if (screen == MailScreen.Compose && !composeHeaderScrolled)
+            color = if (screen == MailScreen.Compose && !systemDark && !composeHeaderScrolled)
                 MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
             else MaterialTheme.colorScheme.background
         ) {
@@ -696,7 +696,6 @@ private fun ComposeScreen(
     var fromMenu by remember { mutableStateOf(false) }
     var recipientMenu by remember { mutableStateOf(false) }
     var composeMenu by remember { mutableStateOf(false) }
-    var quoteMenu by remember { mutableStateOf(false) }
     var bodyFocused by remember { mutableStateOf(false) }
     var boldActive by remember { mutableStateOf(false) }
     var italicActive by remember { mutableStateOf(false) }
@@ -722,9 +721,12 @@ private fun ComposeScreen(
     }
 
     val composeScrollState = rememberScrollState()
+    val dark = isSystemInDarkTheme()
+    val composeTint = if (dark) MaterialTheme.colorScheme.background
+        else MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
     val headerBackground = if (composeScrollState.value > 0)
         MaterialTheme.colorScheme.background
-    else MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+    else composeTint
     LaunchedEffect(composeScrollState.value > 0) {
         onHeaderScrolledChange(composeScrollState.value > 0)
     }
@@ -769,7 +771,7 @@ private fun ComposeScreen(
         }
 
         // Address fields and message body scroll together beneath the fixed header.
-        Column(Modifier.fillMaxWidth().weight(1f).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)).verticalScroll(composeScrollState)) {
+        Column(Modifier.fillMaxWidth().weight(1f).background(composeTint).verticalScroll(composeScrollState)) {
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("From:", Modifier.width(52.dp), fontSize = 14.sp,
@@ -909,20 +911,16 @@ private fun ComposeScreen(
                     Modifier.fillMaxWidth().height(44.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { quoteMenu = true }, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Default.MoreHoriz, contentDescription = "Quoted text options",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    DropdownMenu(expanded = quoteMenu, onDismissRequest = { quoteMenu = false }) {
-                        if (quote != null) {
-                            DropdownMenuItem(
-                                text = { Text(if (showQuote) "Hide quoted text" else "Show quoted text") },
-                                onClick = { showQuote = !showQuote; quoteMenu = false }
-                            )
-                        } else {
-                            DropdownMenuItem(text = { Text("No quoted message") }, enabled = false,
-                                onClick = { quoteMenu = false })
-                        }
+                    IconButton(
+                        onClick = { if (quote != null) showQuote = !showQuote },
+                        enabled = quote != null,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.MoreHoriz,
+                            contentDescription = if (showQuote) "Hide quoted text" else "Show quoted text",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
