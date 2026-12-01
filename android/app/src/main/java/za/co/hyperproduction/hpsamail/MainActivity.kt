@@ -66,7 +66,13 @@ private data class MailMessage(
     val time: String,
     val snippet: String,
     val body: String,
-    val avatar: Color
+    val avatar: Color,
+    val quoted: QuoteNode? = null
+)
+
+private data class QuoteNode(
+    val message: MailMessage,
+    val previous: QuoteNode? = null
 )
 
 private data class MailThread(
@@ -212,14 +218,17 @@ private fun HpsaMailApp() {
                     mode = composeMode,
                     initialTo = if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll) threads[selectedThread].messages.first().email else "",
                     initialSubject = if (composeMode != ComposeMode.New) threads[selectedThread].subject else "",
-                    quotedText = if (composeMode != ComposeMode.New) threads[selectedThread].messages.last().body else "",
+                    quote = if (composeMode != ComposeMode.New) {
+                        val latest = threads[selectedThread].messages.last()
+                        QuoteNode(latest, latest.quoted)
+                    } else null,
                     onModeChange = { composeMode = it },
                     onBack = { back() },
-                    onSend = { to, subject, body ->
+                    onSend = { to, subject, body, quote ->
                         if (composeMode != ComposeMode.New) {
                             val old = threads[selectedThread]
-                            val sent = MailMessage("Me", "you@yourdomain.com", old.sender, "Just now",
-                                body.take(60), body, Color(0xFF1A73E8))
+                            val sent = MailMessage("Me", "you@yourdomain.com", to, "Just now",
+                                body.take(60), body, Color(0xFF1A73E8), quote)
                             threads = threads.toMutableList().also {
                                 it[selectedThread] = old.copy(messages = old.messages + sent)
                             }
@@ -542,10 +551,10 @@ private fun ComposeScreen(
     mode: ComposeMode,
     initialTo: String,
     initialSubject: String,
-    quotedText: String,
+    quote: QuoteNode?,
     onBack: () -> Unit,
     onModeChange: (ComposeMode) -> Unit,
-    onSend: (String, String, String) -> Unit
+    onSend: (String, String, String, QuoteNode?) -> Unit
 ) {
     var currentMode by remember { mutableStateOf(mode) }
     var to by remember { mutableStateOf(initialTo) }
@@ -585,7 +594,7 @@ private fun ComposeScreen(
                 ComposeMode.New -> "Compose"
             }, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Medium)
             Button(
-                onClick = { onSend(to.trim(), subject.trim(), body.trim()) },
+                onClick = { onSend(to.trim(), subject.trim(), body.trim(), if (showQuote) quote else null) },
                 enabled = to.isNotBlank() && (body.isNotBlank() || subject.isNotBlank()),
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
             ) {
@@ -641,12 +650,21 @@ private fun ComposeScreen(
             shape = RoundedCornerShape(8.dp),
             colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = Color.Transparent, focusedBorderColor = Color.Transparent)
         )
-        if (quotedText.isNotBlank() && showQuote) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                Box(Modifier.width(3.dp).heightIn(min = 44.dp).background(MaterialTheme.colorScheme.outlineVariant))
-                Text(quotedText, Modifier.weight(1f).padding(start = 12.dp),
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 5, overflow = TextOverflow.Ellipsis)
+        if (quote != null) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                TextButton(
+                    onClick = { showQuote = !showQuote },
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)
+                ) {
+                    Text(if (showQuote) "Hide quoted history" else "Show quoted history")
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        if (showQuote) Icons.Default.ExpandMore else Icons.Default.ChevronRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                if (showQuote) NestedQuote(quote)
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -681,6 +699,36 @@ private fun ComposeScreen(
             },
             confirmButton = { TextButton(onClick = { showRecipientOptions = false }) { Text("Cancel") } }
         )
+    }
+}
+
+@Composable
+private fun NestedQuote(node: QuoteNode, depth: Int = 0) {
+    Column(
+        Modifier.fillMaxWidth().padding(start = if (depth == 0) 0.dp else 12.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            Box(
+                Modifier.width(3.dp).heightIn(min = 48.dp)
+                    .background(MaterialTheme.colorScheme.outlineVariant)
+            )
+            Column(Modifier.weight(1f).padding(start = 10.dp, bottom = 8.dp)) {
+                Text(
+                    "On ${node.message.time}, ${node.message.sender} wrote:",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    node.message.body,
+                    modifier = Modifier.padding(top = 5.dp),
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        node.previous?.let { NestedQuote(it, depth + 1) }
     }
 }
 
