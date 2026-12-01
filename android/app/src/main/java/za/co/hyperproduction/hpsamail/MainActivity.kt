@@ -649,6 +649,7 @@ private fun ComposeScreen(
     var fromMenu by remember { mutableStateOf(false) }
     var recipientMenu by remember { mutableStateOf(false) }
     var composeMenu by remember { mutableStateOf(false) }
+    var quoteMenu by remember { mutableStateOf(false) }
     var subjectFocused by remember { mutableStateOf(false) }
     var bodyFocused by remember { mutableStateOf(false) }
     var boldActive by remember { mutableStateOf(false) }
@@ -872,9 +873,23 @@ private fun ComposeScreen(
                 }
             }
             Box(Modifier.align(Alignment.TopEnd).padding(end = 8.dp, top = 4.dp)) {
-                IconButton(onClick = { composeMenu = true }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "More compose options",
+                IconButton(onClick = { quoteMenu = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "Quoted text options",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                DropdownMenu(expanded = quoteMenu, onDismissRequest = { quoteMenu = false }) {
+                    if (quote != null) {
+                        DropdownMenuItem(
+                            text = { Text(if (showQuote) "Hide quoted text" else "Show quoted text") },
+                            onClick = { showQuote = !showQuote; quoteMenu = false }
+                        )
+                    } else {
+                        DropdownMenuItem(
+                            text = { Text("No quoted message") },
+                            enabled = false,
+                            onClick = { quoteMenu = false }
+                        )
+                    }
                 }
             }
         }
@@ -912,7 +927,7 @@ private fun ComposeScreen(
                         Icon(Icons.Default.FormatListBulleted, contentDescription = "Bulleted list",
                             tint = if (listActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    IconButton(onClick = { body += "\\n" }) {
+                    IconButton(onClick = { body += "https://" }) {
                         Icon(Icons.Default.Link, contentDescription = "Insert link",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
