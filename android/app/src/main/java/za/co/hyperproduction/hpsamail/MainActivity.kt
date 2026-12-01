@@ -677,7 +677,7 @@ private fun ComposeScreen(
 
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(
-            Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 8.dp),
+            Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
@@ -773,7 +773,7 @@ private fun ComposeScreen(
                         DropdownMenu(expanded = recipientMenu, onDismissRequest = { recipientMenu = false }) {
                             DropdownMenuItem(
                                 text = { Text("Reply all") },
-                                leadingIcon = { Icon(Icons.Default.Group, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Default.Reply, contentDescription = null) },
                                 onClick = { recipientMenu = false; changeMode(ComposeMode.ReplyAll) }
                             )
                             DropdownMenuItem(
