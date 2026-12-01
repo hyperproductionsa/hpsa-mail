@@ -693,10 +693,10 @@ private fun ComposeScreen(
         onHeaderScrolledChange(composeScrollState.value > 0)
     }
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)).imePadding()) {
+    Column(Modifier.fillMaxSize().imePadding()) {
         // Fixed composer header.
         Row(
-            Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 12.dp),
+            Modifier.fillMaxWidth().height(72.dp).background(headerBackground).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
@@ -733,7 +733,7 @@ private fun ComposeScreen(
         }
 
         // Address fields and message body scroll together beneath the fixed header.
-        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(composeScrollState)) {
+        Column(Modifier.fillMaxWidth().weight(1f).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)).verticalScroll(composeScrollState)) {
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("From:", Modifier.width(52.dp), fontSize = 14.sp,
