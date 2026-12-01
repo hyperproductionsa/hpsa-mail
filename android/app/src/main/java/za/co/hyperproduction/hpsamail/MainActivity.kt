@@ -509,8 +509,14 @@ private fun ThreadScreen(
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp)) {
             itemsIndexed(thread.messages) { index, message ->
                 val isExpanded = index in expanded
+                val tileShape = when {
+                    thread.messages.size == 1 -> RoundedCornerShape(16.dp)
+                    index == 0 -> RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+                    index == thread.messages.lastIndex -> RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
+                    else -> RoundedCornerShape(0.dp)
+                }
                 Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    Modifier.fillMaxWidth().clip(tileShape)
                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
                         .clickable { expanded = if (isExpanded) expanded - index else expanded + index }
                         .padding(horizontal = 14.dp, vertical = 12.dp)
