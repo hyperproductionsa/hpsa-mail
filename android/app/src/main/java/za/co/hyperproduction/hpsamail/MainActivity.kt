@@ -87,6 +87,29 @@ private data class MailThread(
     val messages: List<MailMessage>
 )
 
+private val designOriginal = MailMessage(
+    "Sarah Jenkins", "sarah@example.com", "you", "Yesterday, 4:18 PM",
+    "Quick heads up — I'm wrapping up the mobile screens tonight.",
+    "Hey,\n\nQuick heads up — I'm wrapping up the mobile screens tonight and will send the final layout links in the morning.\n\nBest,\nSarah",
+    Color(0xFF0F9D58)
+)
+
+private val designReply = MailMessage(
+    "Me", "you@yourdomain.com", "Sarah Jenkins", "Yesterday, 5:02 PM",
+    "Sounds good, keep the top bar minimal and drop any extra tabs.",
+    "Sounds good, keep the top bar minimal and drop any extra tabs.\n\nSend them over whenever you're ready.",
+    Color(0xFF1A73E8),
+    QuoteNode(designOriginal)
+)
+
+private val designLatest = MailMessage(
+    "Sarah Jenkins", "sarah@example.com", "you", "10:12 AM",
+    "Hey! Attached are the updated screens with the stripped-down layout.",
+    "Hey!\n\nAttached are the updated screens with the stripped-down layout. Let me know if the spacing on the thread view feels right on mobile or if you want tighter padding around the reply box.\n\nCheers,\nSarah",
+    Color(0xFF0F9D58),
+    QuoteNode(designReply, QuoteNode(designOriginal))
+)
+
 private val initialThreads = listOf(
     MailThread(
         "Your Google Play Order Receipt", "Google Play", "11:45 AM",
@@ -100,17 +123,7 @@ private val initialThreads = listOf(
     MailThread(
         "Design mockups for the new app", "Sarah Jenkins", "10:12 AM",
         "Hey! Attached are the updated Figma screens...", Color(0xFF0F9D58), true,
-        messages = listOf(
-            MailMessage("Sarah Jenkins", "sarah@example.com", "you", "Yesterday, 4:18 PM",
-                "Quick heads up — I'm wrapping up the mobile screens tonight.",
-                "Hey,\n\nQuick heads up — I'm wrapping up the mobile screens tonight and will send the final layout links in the morning.\n\nBest,\nSarah", Color(0xFF0F9D58)),
-            MailMessage("Me", "you@yourdomain.com", "Sarah Jenkins", "Yesterday, 5:02 PM",
-                "Sounds good, keep the top bar minimal and drop any extra tabs.",
-                "Sounds good, keep the top bar minimal and drop any extra tabs.\n\nSend them over whenever you're ready.", Color(0xFF1A73E8)),
-            MailMessage("Sarah Jenkins", "sarah@example.com", "you", "10:12 AM",
-                "Hey! Attached are the updated screens with the stripped-down layout.",
-                "Hey!\n\nAttached are the updated screens with the stripped-down layout. Let me know if the spacing on the thread view feels right on mobile or if you want tighter padding around the reply box.\n\nCheers,\nSarah", Color(0xFF0F9D58))
-        )
+        messages = listOf(designOriginal, designReply, designLatest)
     ),
     MailThread(
         "New arrival: Season 4 is now streaming", "Netflix", "Yesterday",
@@ -568,7 +581,7 @@ private fun ComposeScreen(
         }
     ) }
     var body by remember { mutableStateOf("") }
-    var showQuote by remember { mutableStateOf(mode != ComposeMode.New) }
+    var showQuote by remember { mutableStateOf(false) }
     var showRecipientOptions by remember { mutableStateOf(false) }
 
     fun changeMode(next: ComposeMode) {
@@ -580,7 +593,7 @@ private fun ComposeScreen(
             ComposeMode.Forward -> { to = ""; subject = if (initialSubject.startsWith("Fwd:", true)) initialSubject else "Fwd: $initialSubject" }
             ComposeMode.New -> Unit
         }
-        showQuote = next != ComposeMode.New
+        showQuote = false
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -594,7 +607,7 @@ private fun ComposeScreen(
                 ComposeMode.New -> "Compose"
             }, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Medium)
             Button(
-                onClick = { onSend(to.trim(), subject.trim(), body.trim(), if (showQuote) quote else null) },
+                onClick = { onSend(to.trim(), subject.trim(), body.trim(), quote) },
                 enabled = to.isNotBlank() && (body.isNotBlank() || subject.isNotBlank()),
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
             ) {
