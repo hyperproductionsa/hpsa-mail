@@ -33,9 +33,7 @@ import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Reply
 import androidx.compose.material.icons.filled.Forward
-import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Check
@@ -575,7 +573,7 @@ private fun ThreadScreen(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
                             verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = onReply) {
-                                Icon(Icons.Default.Reply, contentDescription = "Reply")
+                                Icon(Icons.Default.ArrowBack, contentDescription = "Reply")
                             }
                             var messageMenuExpanded by remember(message) { mutableStateOf(false) }
                             Box {
@@ -588,7 +586,7 @@ private fun ThreadScreen(
                                 ) {
                                     DropdownMenuItem(
                                         text = { Text("Reply all") },
-                                        leadingIcon = { Icon(Icons.Default.Group, contentDescription = null) },
+                                        leadingIcon = { Icon(Icons.Default.ArrowBack, contentDescription = null) },
                                         onClick = { messageMenuExpanded = false; onReplyAll() }
                                     )
                                     DropdownMenuItem(
