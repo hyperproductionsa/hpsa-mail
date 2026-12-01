@@ -325,7 +325,7 @@ private fun InboxScreen(
                 Row(
                     Modifier.fillMaxWidth().widthIn(max = 720.dp)
                         .align(Alignment.CenterHorizontally)
-                        .height(88.dp).padding(horizontal = 16.dp),
+                        .height(72.dp).padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { scope.launch { drawerState.open() } }) {
@@ -485,7 +485,7 @@ private fun ThreadScreen(
     var expanded by remember(thread) { mutableStateOf(initiallyExpanded) }
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().height(88.dp).padding(horizontal = 12.dp),
+            Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
@@ -597,7 +597,7 @@ private fun ComposeScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().height(88.dp).padding(horizontal = 12.dp),
+        Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
             Text(if (currentMode == ComposeMode.New) "Compose" else when(currentMode) {
