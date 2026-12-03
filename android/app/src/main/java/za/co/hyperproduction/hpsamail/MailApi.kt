@@ -140,8 +140,6 @@ object MailApi {
             .put("bodyHtml", bodyHtml).put("attachments", JSONArray(attachments))
         if (!id.isNullOrBlank()) payload.put("id", id)
         if (!threadId.isNullOrBlank()) payload.put("threadId", threadId)
-        if (attachmentIds.isNotEmpty()) payload.put("attachmentIds", JSONArray(attachmentIds))
-        if (!draftId.isNullOrBlank()) payload.put("draftId", draftId)
         return requestObject(context, "POST", "/api/drafts", payload)
     }
 
