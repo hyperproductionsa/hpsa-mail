@@ -78,14 +78,17 @@ function routeId(path: string, prefix: string): string | null {
   const rest = path.slice(prefix.length).split("/")[0];
   return rest && rest !== " " ? decodeURIComponent(rest) : null;
 }
-async function sendViaBrevo(env: Env, senderEmail: string, senderName: string, to: string[], subject: string, html: string, textBody: string) {
+async function sendViaBrevo(env: Env, senderEmail: string, senderName: string, to: string[], cc: string[], bcc: string[], subject: string, html: string, textBody: string) {
   if (!env.BREVO_API_KEY) throw new Error("Outbound email provider is not configured");
   const response = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
     headers: { "api-key": env.BREVO_API_KEY, "content-type": "application/json" },
     body: JSON.stringify({
       sender: { email: senderEmail, name: senderName || env.BREVO_SENDER_NAME || "HPSA Mail" },
-      to: to.map(email => ({ email })), subject, htmlContent: html, textContent: textBody
+      to: to.map(email => ({ email })),
+      ...(cc.length ? { cc: cc.map(email => ({ email })) } : {}),
+      ...(bcc.length ? { bcc: bcc.map(email => ({ email })) } : {}),
+      subject, htmlContent: html, textContent: textBody
     })
   });
   if (!response.ok) throw new Error("Email provider rejected the message (" + response.status + ")");
@@ -237,9 +240,12 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (!input.to?.length || !input.subject?.trim() && !input.bodyText?.trim()) return fail("Recipients and message content are required");
     const mailbox = await env.DB.prepare("SELECT email,name FROM mailboxes WHERE id=? AND user_id=?").bind(input.mailboxId,userId).first<{email:string;name:string}>();
     if (!mailbox) return fail("Mailbox not found",404);
-    const allRecipients = [...input.to,...(input.cc||[]),...(input.bcc||[])];
+    const to = input.to || [];
+    const cc = input.cc || [];
+    const bcc = input.bcc || [];
+    const allRecipients = [...to,...cc,...bcc];
     if (allRecipients.some(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return fail("One or more recipient addresses are invalid");
-    const delivery = await sendViaBrevo(env, mailbox.email, mailbox.name, allRecipients, input.subject || "(no subject)", input.bodyHtml || input.bodyText.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/\n/g,"<br>"), input.bodyText || "");
+    const delivery = await sendViaBrevo(env, mailbox.email, mailbox.name, to, cc, bcc, input.subject || "(no subject)", input.bodyHtml || input.bodyText.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/\n/g,"<br>"), input.bodyText || "");
     const now = new Date().toISOString();
     const threadId = input.threadId || id();
     const messageId = id();
