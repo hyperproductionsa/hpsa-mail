@@ -99,7 +99,8 @@ async function sendViaBrevoSmtp(
   subject: string,
   html: string,
   textBody: string,
-  rfcMessageId: string
+  rfcMessageId: string,
+  threadingHeaders: { inReplyTo?: string; references?: string[] } = {}
 ): Promise<void> {
   if (!env.BREVO_SMTP_USERNAME || !env.BREVO_SMTP_KEY) {
     throw new Error("Brevo SMTP credentials are not configured");
@@ -133,6 +134,8 @@ async function sendViaBrevoSmtp(
       text: textBody || undefined,
       headers: {
         "Message-ID": rfcMessageId,
+        ...(threadingHeaders.inReplyTo ? { "In-Reply-To": threadingHeaders.inReplyTo } : {}),
+        ...(threadingHeaders.references?.length ? { "References": threadingHeaders.references.join(" ") } : {}),
         ...(bcc.length ? { "BCC": "undisclosed-recipients:;" } : {})
       }
     });
@@ -257,7 +260,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     const threadId = routeId(path, "/api/threads/");
     const thread = await env.DB.prepare("SELECT * FROM threads WHERE id=? AND user_id=?").bind(threadId, userId).first();
     if (!thread) return fail("Thread not found", 404);
-    const messages = await env.DB.prepare("SELECT id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,received_at,sent_at,is_read,headers_json,attachment_json FROM messages WHERE thread_id=? AND user_id=? ORDER BY COALESCE(sent_at,received_at)")
+    const messages = await env.DB.prepare("SELECT id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,received_at,sent_at,is_read,headers_json,attachment_json,provider_message_id FROM messages WHERE thread_id=? AND user_id=? ORDER BY COALESCE(sent_at,received_at)")
       .bind(threadId, userId).all();
     return json({ thread, messages: messages.results });
   }
@@ -324,10 +327,23 @@ async function api(request: Request, env: Env): Promise<Response> {
     const allRecipients = [...to,...cc,...bcc];
     if (allRecipients.some(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return fail("One or more recipient addresses are invalid");
     const now = new Date().toISOString();
+    let threadingHeaders: { inReplyTo?: string; references: string[] } = { references: [] };
     if (input.threadId) {
       const ownedThread = await env.DB.prepare("SELECT id FROM threads WHERE id=? AND user_id=? AND mailbox_id=?")
         .bind(input.threadId, userId, input.mailboxId).first();
       if (!ownedThread) return fail("Thread not found", 404);
+      const parent = await env.DB.prepare("SELECT headers_json,provider_message_id FROM messages WHERE thread_id=? AND user_id=? ORDER BY COALESCE(sent_at,received_at) DESC LIMIT 1")
+        .bind(input.threadId, userId).first<{headers_json:string;provider_message_id:string|null}>();
+      if (parent) {
+        const parentHeaders = (() => { try { return JSON.parse(parent.headers_json || "{}") as {messageId?:string;references?:string[];inReplyTo?:string}; } catch { return {}; } })();
+        const parentMessageId = parentHeaders.messageId || parent.provider_message_id || "";
+        const previousReferences = Array.isArray(parentHeaders.references) ? parentHeaders.references : [];
+        const chain = [...previousReferences, ...(parentMessageId ? [parentMessageId] : [])];
+        threadingHeaders = {
+          ...(parentMessageId ? { inReplyTo: parentMessageId } : {}),
+          references: [...new Set(chain)].slice(-50)
+        };
+      }
     }
     const threadId = input.threadId || id();
     const messageId = id();
@@ -336,12 +352,13 @@ async function api(request: Request, env: Env): Promise<Response> {
       input.subject || "(no subject)",
       input.bodyHtml || input.bodyText.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/\n/g,"<br>"),
       input.bodyText || "",
-      rfcMessageId);
+      rfcMessageId,
+      threadingHeaders);
     await env.DB.batch([
       env.DB.prepare("INSERT INTO threads (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key) VALUES (?,?,?,?,?,?,1,1,'sent') ON CONFLICT(id) DO UPDATE SET snippet=excluded.snippet,last_message_at=excluded.last_message_at,message_count=threads.message_count+1")
         .bind(threadId,userId,input.mailboxId,input.subject || "(no subject)",(input.bodyText || "").slice(0,180),now),
       env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,provider_message_id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,sent_at,is_read,headers_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)")
-        .bind(messageId,userId,threadId,input.mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(input.to),JSON.stringify(input.cc||[]),JSON.stringify(input.bcc||[]),input.subject || "",input.bodyText || "",input.bodyHtml || "",now,JSON.stringify({messageId:rfcMessageId,inReplyTo:"",references:[]})),
+        .bind(messageId,userId,threadId,input.mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(input.to),JSON.stringify(input.cc||[]),JSON.stringify(input.bcc||[]),input.subject || "",input.bodyText || "",input.bodyHtml || "",now,JSON.stringify({messageId:rfcMessageId,inReplyTo:threadingHeaders.inReplyTo || "",references:threadingHeaders.references})),
       ...(input.draftId ? [env.DB.prepare("DELETE FROM drafts WHERE id=? AND user_id=?").bind(input.draftId,userId)] : [])
     ]);
     return json({ ok: true, threadId, messageId, rfcMessageId }, 202);
