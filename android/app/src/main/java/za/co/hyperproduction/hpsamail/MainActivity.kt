@@ -424,7 +424,7 @@ private fun HpsaMailApp() {
                                         threads = threads.toMutableList().also { list ->
                                             if (index in list.indices) list[index] = mailThreadFromDetail(data).copy(unread = false)
                                         }
-                                        MailApi.updateThread(context, threadId, isRead = true)
+                                        withContext(Dispatchers.IO) { MailApi.updateThread(context, threadId, isRead = true) }
                                         screen = MailScreen.Thread
                                     }
                                     .onFailure { authError = it.message ?: "Unable to open message" }
