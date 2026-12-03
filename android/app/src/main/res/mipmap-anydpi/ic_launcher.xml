@@ -4,6 +4,14 @@
     android:height="512dp"
     android:viewportWidth="512"
     android:viewportHeight="512">
+    <group android:pivotX="256" android:pivotY="256" android:scaleX="0.8" android:scaleY="0.8">
+    
+    </group>ion="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="512dp"
+    android:height="512dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
     <path android:fillColor="#000000" android:pathData="M0,0h512v512h-512z" />
     <path
         android:fillColor="@android:color/transparent"
