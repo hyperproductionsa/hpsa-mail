@@ -637,7 +637,7 @@ private fun HpsaMailApp() {
                                     MailApi.send(context, selectedMailboxId, recipients, subject, body + (quote?.let { "\n\n" + quoteAsPlainText(it) } ?: ""),
                                         if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.id else null,
                                         ccRecipients, bccRecipients,
-                                        "${escapeMailHtml(body).replace("\n", "<br>")}" + (quote?.let { quoteAsHtml(it) } ?: ""),
+                                        "<div>${escapeMailHtml(body).replace("\n", "<br>")}</div>" + (quote?.let { quoteAsHtml(it) } ?: ""),
                                         attachmentIds, draftId)
                                 }
                             }.onSuccess {
