@@ -912,7 +912,7 @@ private fun ComposeScreen(
             BasicTextField(
                 value = body,
                 onValueChange = { body = it },
-                modifier = Modifier.fillMaxWidth().heightIn(min = if (quote != null) 40.dp else 280.dp)
+                modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)
                     .padding(top = 12.dp)
                     .bringIntoViewRequester(bodyBringIntoViewRequester)
                     .onFocusChanged { bodyFocused = it.isFocused },
