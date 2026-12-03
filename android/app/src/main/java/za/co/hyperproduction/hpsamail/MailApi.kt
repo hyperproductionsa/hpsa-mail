@@ -69,6 +69,9 @@ object MailApi {
         return value
     }
 
+    fun authSetupAvailable(context: Context): Boolean =
+        requestObject(context, "GET", "/api/auth/status").optBoolean("initialized").not()
+
     fun me(context: Context): JSONObject = requestObject(context, "GET", "/api/me")
 
     fun mailboxes(context: Context): List<ApiMailbox> {
