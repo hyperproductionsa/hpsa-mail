@@ -9,6 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -59,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
@@ -266,7 +269,7 @@ private fun HpsaMailApp() {
                     selectedFolder = selectedFolder,
                     onFolderChange = { selectedFolder = it },
                     onOpen = { selectedThread = it; screen = MailScreen.Thread },
-                    onCompose = { composeMode = ComposeMode.New; screen = MailScreen.Compose }
+                    onCompose = { composeHeaderScrolled = false; composeMode = ComposeMode.New; screen = MailScreen.Compose }
                 )
                 MailScreen.Thread -> ThreadScreen(
                     thread = threads[selectedThread],
@@ -276,9 +279,9 @@ private fun HpsaMailApp() {
                             it[selectedThread] = it[selectedThread].copy(starred = !it[selectedThread].starred)
                         }
                     },
-                    onReply = { composeMode = ComposeMode.Reply; screen = MailScreen.Compose },
-                    onReplyAll = { composeMode = ComposeMode.ReplyAll; screen = MailScreen.Compose },
-                    onForward = { composeMode = ComposeMode.Forward; screen = MailScreen.Compose },
+                    onReply = { composeHeaderScrolled = false; composeMode = ComposeMode.Reply; screen = MailScreen.Compose },
+                    onReplyAll = { composeHeaderScrolled = false; composeMode = ComposeMode.ReplyAll; screen = MailScreen.Compose },
+                    onForward = { composeHeaderScrolled = false; composeMode = ComposeMode.Forward; screen = MailScreen.Compose },
                     onDelete = { threads = threads.filterIndexed { index, _ -> index != selectedThread }; screen = MailScreen.Inbox },
                     onMarkUnread = {
                         threads = threads.toMutableList().also { it[selectedThread] = it[selectedThread].copy(unread = true) }
@@ -726,6 +729,7 @@ private fun ComposeScreen(
     val composeScrollState = rememberScrollState()
     val dark = isSystemInDarkTheme()
     val composeTint = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+        .compositeOver(MaterialTheme.colorScheme.background)
     val headerBackground = if (composeScrollState.value > 0)
         MaterialTheme.colorScheme.background
     else composeTint
@@ -904,64 +908,73 @@ private fun ComposeScreen(
                     }
                 }
             )
-            if (showQuote && quote != null) {
-                Box(Modifier.fillMaxWidth().weight(1f, fill = false)) {
-                    NestedQuote(quote)
-                }
-            }
-            Box {
+            if (quote != null) {
                 Row(
-                    Modifier.fillMaxWidth().height(44.dp),
+                    Modifier.fillMaxWidth().height(32.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
-                        onClick = { if (quote != null) showQuote = !showQuote },
-                        enabled = quote != null,
-                        modifier = Modifier.size(40.dp)
+                        onClick = { showQuote = !showQuote },
+                        modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
                             Icons.Default.MoreHoriz,
                             contentDescription = if (showQuote) "Hide quoted text" else "Show quoted text",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
                         )
+                    }
+                }
+                if (showQuote) {
+                    Box(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                        NestedQuote(quote)
                     }
                 }
             }
         }
         }
 
-        // Pinned formatting footer: stays at the bottom edge of the available (IME-adjusted) window.
+        // Docked formatting tray follows the LPNews mobile composer layout.
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.Center,
+            Modifier.fillMaxWidth()
+                .heightIn(min = 58.dp)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                Row(Modifier.height(48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { boldActive = !boldActive }) {
-                        Icon(Icons.Default.FormatBold, contentDescription = "Bold",
-                            tint = if (boldActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = { italicActive = !italicActive }) {
-                        Icon(Icons.Default.FormatItalic, contentDescription = "Italic",
-                            tint = if (italicActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = { underlineActive = !underlineActive }) {
-                        Icon(Icons.Default.FormatUnderlined, contentDescription = "Underline",
-                            tint = if (underlineActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = { strikeActive = !strikeActive }) {
-                        Icon(Icons.Default.FormatStrikethrough, contentDescription = "Strikethrough",
-                            tint = if (strikeActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = { listActive = !listActive }) {
-                        Icon(Icons.Default.FormatListBulleted, contentDescription = "Bulleted list",
-                            tint = if (listActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = { body += "https://" }) {
-                        Icon(Icons.Default.Link, contentDescription = "Insert link",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+            Row(
+                Modifier.weight(1f)
+                    .horizontalScroll(rememberScrollState())
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(999.dp)),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { boldActive = !boldActive }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.FormatBold, contentDescription = "Bold",
+                        tint = if (boldActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = { italicActive = !italicActive }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.FormatItalic, contentDescription = "Italic",
+                        tint = if (italicActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = { underlineActive = !underlineActive }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.FormatUnderlined, contentDescription = "Underline",
+                        tint = if (underlineActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = { strikeActive = !strikeActive }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.FormatStrikethrough, contentDescription = "Strikethrough",
+                        tint = if (strikeActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = { listActive = !listActive }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.FormatListBulleted, contentDescription = "Bulleted list",
+                        tint = if (listActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = { body += "https://" }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.Link, contentDescription = "Insert link",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
