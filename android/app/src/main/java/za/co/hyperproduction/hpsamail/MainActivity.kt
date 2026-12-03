@@ -447,7 +447,12 @@ private fun HpsaMailApp() {
                 if (syncPreferences.getString("last_sync_at", null).isNullOrBlank()) {
                     syncPreferences.edit().putString("last_sync_at", java.time.Instant.now().toString()).apply()
                 }
-                val syncRequest = androidx.work.PeriodicWorkRequestBuilder<MailSyncWorker>(15, java.util.concurrent.TimeUnit.MINUTES).build()
+                        val syncConstraints = androidx.work.Constraints.Builder()
+                    .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
+                    .build()
+                val syncRequest = androidx.work.PeriodicWorkRequestBuilder<MailSyncWorker>(15, java.util.concurrent.TimeUnit.MINUTES)
+                    .setConstraints(syncConstraints)
+                    .build()
                 workManager.enqueueUniquePeriodicWork(
                     "hpsa-mail-background-sync",
                     androidx.work.ExistingPeriodicWorkPolicy.KEEP,
