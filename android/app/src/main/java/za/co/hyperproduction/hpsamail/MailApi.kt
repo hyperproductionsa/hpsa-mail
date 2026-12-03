@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 private const val API_BASE_URL = "https://hpsa-mail.hyperproductionsa.workers.dev"
 private const val PREFS = "hpsa_mail_session"
@@ -25,7 +26,7 @@ object MailApi {
 
     fun hasSession(context: Context): Boolean = !token(context).isNullOrBlank()
 
-    private fun request(context: Context, method: String, path: String, payload: JSONObject? = null): JSONObject {
+    private fun requestText(context: Context, method: String, path: String, payload: JSONObject? = null): String {
         val connection = (URL(API_BASE_URL + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 15000
@@ -41,60 +42,78 @@ object MailApi {
             if (payload != null) connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            val result = if (text.isBlank()) JSONObject() else JSONObject(text)
-            if (code !in 200..299) throw IllegalStateException(result.optString("error", "Request failed ($code)"))
-            return result
+            val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                val error = runCatching { JSONObject(response).optString("error") }.getOrNull().orEmpty()
+                throw IllegalStateException(error.ifBlank { "Request failed ($code)" })
+            }
+            return response
         } finally {
             connection.disconnect()
         }
     }
 
+    private fun requestObject(context: Context, method: String, path: String, payload: JSONObject? = null): JSONObject =
+        JSONObject(requestText(context, method, path, payload))
+
+    private fun requestArray(context: Context, method: String, path: String): JSONArray =
+        JSONArray(requestText(context, method, path))
+
     fun authenticate(context: Context, email: String, password: String, register: Boolean, displayName: String = ""): String {
-        val body = JSONObject().put("email", email.trim()).put("password", password)
-        if (register) body.put("displayName", displayName.ifBlank { email.substringBefore("@") })
-        val result = request(context, "POST", if (register) "/api/auth/register" else "/api/auth/login", body)
+        val payload = JSONObject().put("email", email.trim()).put("password", password)
+        if (register) payload.put("displayName", displayName.ifBlank { email.substringBefore("@") })
+        val result = requestObject(context, "POST", if (register) "/api/auth/register" else "/api/auth/login", payload)
         val value = result.optString("token")
         if (value.isBlank()) throw IllegalStateException("The server did not return a session token")
         saveSession(context, value)
         return value
     }
 
+    fun me(context: Context): JSONObject = requestObject(context, "GET", "/api/me")
+
     fun mailboxes(context: Context): List<ApiMailbox> {
-        val result = request(context, "GET", "/api/mailboxes")
+        val rows = requestArray(context, "GET", "/api/mailboxes")
         return buildList {
-            for (i in 0 until result.length()) {
-                val row = result.optJSONObject(i) ?: continue
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
                 add(ApiMailbox(row.optString("id"), row.optString("email"), row.optString("name"), row.optInt("is_primary") == 1))
             }
         }
     }
 
-    fun threads(context: Context, folder: String = "inbox", query: String = ""): JSONArray {
-        val encodedFolder = java.net.URLEncoder.encode(folder.lowercase(), "UTF-8")
-        val encodedQuery = java.net.URLEncoder.encode(query, "UTF-8")
-        return request(context, "GET", "/api/threads?folder=$encodedFolder&q=$encodedQuery").optJSONArray("threads") ?: JSONArray()
+    fun folders(context: Context): JSONArray = requestArray(context, "GET", "/api/folders")
+
+    fun threads(context: Context, folder: String = "inbox", query: String = ""): JSONObject {
+        val f = URLEncoder.encode(folder.lowercase(), "UTF-8")
+        val q = URLEncoder.encode(query, "UTF-8")
+        return requestObject(context, "GET", "/api/threads?folder=$f&q=$q")
     }
 
     fun thread(context: Context, id: String): JSONObject =
-        request(context, "GET", "/api/threads/${java.net.URLEncoder.encode(id, "UTF-8")}")
+        requestObject(context, "GET", "/api/threads/${URLEncoder.encode(id, "UTF-8")}")
 
     fun contacts(context: Context, query: String): JSONArray {
-        val q = java.net.URLEncoder.encode(query, "UTF-8")
-        return request(context, "GET", "/api/contacts?q=$q").let { result ->
-            if (result.has("contacts")) result.optJSONArray("contacts") ?: JSONArray() else JSONArray().apply {
-                // The contacts endpoint currently returns an array; this fallback is kept for API envelope compatibility.
-            }
-        }
+        val q = URLEncoder.encode(query, "UTF-8")
+        return requestArray(context, "GET", "/api/contacts?q=$q")
     }
 
-    fun send(context: Context, mailboxId: String, recipients: List<String>, subject: String, bodyText: String, threadId: String? = null): JSONObject {
+    fun saveContact(context: Context, name: String, email: String): JSONObject =
+        requestObject(context, "POST", "/api/contacts", JSONObject().put("name", name).put("email", email))
+
+    fun send(
+        context: Context,
+        mailboxId: String,
+        recipients: List<String>,
+        subject: String,
+        bodyText: String,
+        threadId: String? = null
+    ): JSONObject {
         val payload = JSONObject()
             .put("mailboxId", mailboxId)
             .put("to", JSONArray(recipients))
             .put("subject", subject)
             .put("bodyText", bodyText)
         if (!threadId.isNullOrBlank()) payload.put("threadId", threadId)
-        return request(context, "POST", "/api/send", payload)
+        return requestObject(context, "POST", "/api/send", payload)
     }
 }
