@@ -728,7 +728,6 @@ private fun ComposeScreen(
     }
 
     val composeScrollState = rememberScrollState()
-    val dark = isSystemInDarkTheme()
     val composeTint = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
         .compositeOver(MaterialTheme.colorScheme.background)
     val headerBackground = if (composeScrollState.value > 0)
@@ -738,7 +737,7 @@ private fun ComposeScreen(
         onHeaderScrolledChange(composeScrollState.value > 0)
     }
 
-    Column(Modifier.fillMaxSize().imePadding()) {
+    Column(Modifier.fillMaxSize()) {
         // Fixed composer header.
         Row(
             Modifier.fillMaxWidth().background(headerBackground)
@@ -906,51 +905,50 @@ private fun ComposeScreen(
                             Text("Compose email", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         inner()
+                        if (quote != null) {
+                            Row(
+                                Modifier.align(Alignment.TopStart).padding(top = 28.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
+                                    onClick = { showQuote = !showQuote },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.MoreHoriz,
+                                        contentDescription = if (showQuote) "Hide quoted text" else "Show quoted text",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             )
-            if (quote != null) {
-                Row(
-                    Modifier.fillMaxWidth().height(32.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = { showQuote = !showQuote },
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.MoreHoriz,
-                            contentDescription = if (showQuote) "Hide quoted text" else "Show quoted text",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-                if (showQuote) {
-                    Box(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-                        NestedQuote(quote)
-                    }
+            if (quote != null && showQuote) {
+                Box(Modifier.fillMaxWidth().padding(top = 40.dp, bottom = 12.dp)) {
+                    NestedQuote(quote)
                 }
             }
         }
         }
 
-        // Docked formatting tray follows the LPNews mobile composer layout.
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        // Centered formatting pill, aligned with the thread reply/forward controls.
         Row(
             Modifier.fillMaxWidth()
-                .heightIn(min = 58.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .background(composeTint)
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                Modifier.weight(1f)
-                    .horizontalScroll(rememberScrollState())
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(999.dp))
+                Modifier.height(48.dp)
+                    .clip(RoundedCornerShape(28.dp))
                     .background(MaterialTheme.colorScheme.surface)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(999.dp)),
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(28.dp)),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = { boldActive = !boldActive }, modifier = Modifier.size(40.dp)) {
