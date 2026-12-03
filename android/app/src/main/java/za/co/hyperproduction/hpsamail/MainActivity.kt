@@ -229,6 +229,12 @@ private fun mailThreadFromSummary(row: JSONObject): MailThread {
         messages = listOf(preview), id = row.optString("id"))
 }
 
+private fun quoteAsPlainText(node: QuoteNode): String {
+    val sender = node.message.sender.ifBlank { node.message.email }
+    val current = "On ${node.message.time}, ${sender} wrote:\n${node.message.body.trim()}"
+    return current + (node.previous?.let { "\n\n" + quoteAsPlainText(it) } ?: "")
+}
+
 private fun formatMailDate(raw: String): String {
     val instant = runCatching { Instant.parse(raw) }.getOrNull() ?: return raw
     val zone = ZoneId.systemDefault()
@@ -573,7 +579,7 @@ private fun HpsaMailApp() {
                                     val recipients = to.split(",").map { it.trim() }.filter { it.isNotBlank() }
                                     val ccRecipients = cc.split(",").map { it.trim() }.filter { it.isNotBlank() }
                                     val bccRecipients = bcc.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                                    MailApi.send(context, selectedMailboxId, recipients, subject, body,
+                                    MailApi.send(context, selectedMailboxId, recipients, subject, body + (quote?.let { "\n\n" + quoteAsPlainText(it) } ?: ""),
                                         if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.id else null,
                                         ccRecipients, bccRecipients)
                                 }
