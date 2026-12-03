@@ -53,16 +53,20 @@ async function issueToken(userId: string, secret: string): Promise<string> {
   return input + "." + b64url(await hmac(secret, input));
 }
 async function verifyToken(token: string, secret: string): Promise<string | null> {
-  const parts = token.split(".");
-  if (parts.length !== 3) return null;
-  const expected = await hmac(secret, parts[0] + "." + parts[1]);
-  const actual = fromB64url(parts[2]);
-  if (expected.length !== actual.length) return null;
-  let mismatch = 0;
-  for (let i = 0; i < expected.length; i++) mismatch |= expected[i] ^ actual[i];
-  if (mismatch) return null;
-  const payload = JSON.parse(new TextDecoder().decode(fromB64url(parts[1]))) as { sub?: string; exp?: number };
-  return payload.sub && payload.exp && payload.exp > Date.now() / 1000 ? payload.sub : null;
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return null;
+    const expected = await hmac(secret, parts[0] + "." + parts[1]);
+    const actual = fromB64url(parts[2]);
+    if (expected.length !== actual.length) return null;
+    let mismatch = 0;
+    for (let i = 0; i < expected.length; i++) mismatch |= expected[i] ^ actual[i];
+    if (mismatch) return null;
+    const payload = JSON.parse(new TextDecoder().decode(fromB64url(parts[1]))) as { sub?: string; exp?: number };
+    return payload.sub && payload.exp && payload.exp > Date.now() / 1000 ? payload.sub : null;
+  } catch {
+    return null;
+  }
 }
 async function passwordHash(password: string, salt = crypto.getRandomValues(new Uint8Array(16))): Promise<{ salt: string; hash: string }> {
   const material = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
@@ -144,6 +148,11 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   if (method === "GET" && path === "/health") return json({ ok: true, service: "hpsa-mail-api", version: 1 });
 
+  if (method === "GET" && path === "/api/auth/status") {
+    const row = await env.DB.prepare("SELECT COUNT(*) AS count FROM users").first<{ count: number }>();
+    return json({ initialized: (row?.count || 0) > 0 });
+  }
+
   if (method === "POST" && path === "/api/auth/register") {
     // One-time owner bootstrap only. There is no public account registration.
     const input = await body<{ email: string; password: string; setupKey: string }>(request);
@@ -200,7 +209,7 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   if (method === "POST" && path === "/api/auth/login") {
     const input = await body<{ email: string; password: string }>(request);
-    const user = await env.DB.prepare("SELECT id,password_salt,password_hash,email,display_name FROM users WHERE email=?")
+    const user = await env.DB.prepare("SELECT id,password_salt,password_hash,email,display_name FROM users WHERE email=? AND status='active'")
       .bind(input.email?.trim().toLowerCase()).first<{ id: string; password_salt: string; password_hash: string; email: string; display_name: string }>();
     if (!user) return fail("Invalid email or password", 401);
     const computed = await passwordHash(input.password || "", fromB64url(user.password_salt));
@@ -278,6 +287,14 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   if (method === "POST" && path === "/api/drafts") {
     const input = await body<{ id?: string; mailboxId: string; threadId?: string; to: string[]; cc?: string[]; bcc?: string[]; subject?: string; bodyText?: string; bodyHtml?: string; attachments?: string[] }>(request);
+    const ownedMailbox = await env.DB.prepare("SELECT id FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1")
+      .bind(input.mailboxId, userId).first();
+    if (!ownedMailbox) return fail("Mailbox not found", 404);
+    if (input.threadId) {
+      const ownedThread = await env.DB.prepare("SELECT id FROM threads WHERE id=? AND user_id=? AND mailbox_id=?")
+        .bind(input.threadId, userId, input.mailboxId).first();
+      if (!ownedThread) return fail("Thread not found", 404);
+    }
     const draftId = input.id || id();
     const now = new Date().toISOString();
     await env.DB.prepare(`INSERT INTO drafts (id,user_id,mailbox_id,thread_id,to_json,cc_json,bcc_json,subject,body_text,body_html,attachment_ids_json,updated_at)
@@ -299,7 +316,7 @@ async function api(request: Request, env: Env): Promise<Response> {
   if (method === "POST" && path === "/api/send") {
     const input = await body<{ mailboxId: string; threadId?: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; bodyText: string; bodyHtml?: string; draftId?: string }>(request);
     if (!input.to?.length || !input.subject?.trim() && !input.bodyText?.trim()) return fail("Recipients and message content are required");
-    const mailbox = await env.DB.prepare("SELECT email,name FROM mailboxes WHERE id=? AND user_id=?").bind(input.mailboxId,userId).first<{email:string;name:string}>();
+    const mailbox = await env.DB.prepare("SELECT email,name FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(input.mailboxId,userId).first<{email:string;name:string}>();
     if (!mailbox) return fail("Mailbox not found",404);
     const to = input.to || [];
     const cc = input.cc || [];
@@ -307,6 +324,11 @@ async function api(request: Request, env: Env): Promise<Response> {
     const allRecipients = [...to,...cc,...bcc];
     if (allRecipients.some(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return fail("One or more recipient addresses are invalid");
     const now = new Date().toISOString();
+    if (input.threadId) {
+      const ownedThread = await env.DB.prepare("SELECT id FROM threads WHERE id=? AND user_id=? AND mailbox_id=?")
+        .bind(input.threadId, userId, input.mailboxId).first();
+      if (!ownedThread) return fail("Thread not found", 404);
+    }
     const threadId = input.threadId || id();
     const messageId = id();
     const rfcMessageId = "<" + messageId + "@hyperproduction.co.za>";
