@@ -1077,7 +1077,7 @@ private fun ComposeScreen(
     onBack: () -> Unit,
     onModeChange: (ComposeMode) -> Unit,
     onHeaderScrolledChange: (Boolean) -> Unit,
-    onSend: (String, String, String, String, String, QuoteNode?) -> Unit
+    onSend: (String, String, String, String, String, QuoteNode?, List<String>) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val composeScope = rememberCoroutineScope()
@@ -1124,6 +1124,21 @@ private fun ComposeScreen(
         )
     }
     var body by remember { mutableStateOf("") }
+    var uploadedAttachments by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var attachmentBusy by remember { mutableStateOf(false) }
+    val attachmentPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            attachmentBusy = true
+            composeScope.launch {
+                runCatching { withContext(Dispatchers.IO) { MailApi.uploadAttachment(context, uri) } }
+                    .onSuccess { uploadedAttachments = uploadedAttachments + (it.optString("id") to it.optString("name")) }
+                    .onFailure { android.widget.Toast.makeText(context, it.message ?: "Attachment upload failed", android.widget.Toast.LENGTH_LONG).show() }
+                attachmentBusy = false
+            }
+        }
+    }
     var showQuote by remember { mutableStateOf(false) }
     var fromMenu by remember { mutableStateOf(false) }
     var recipientMenu by remember { mutableStateOf(false) }
@@ -1190,14 +1205,11 @@ private fun ComposeScreen(
                 Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onSurface)
             }
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = {
-                val intent = android.content.Intent(android.content.Intent.ACTION_GET_CONTENT).apply { type = "*/*" }
-                context.startActivity(android.content.Intent.createChooser(intent, "Attach file"))
-            }) {
+            IconButton(onClick = { attachmentPicker.launch(arrayOf("*/*")) }, enabled = !attachmentBusy) {
                 Icon(Icons.Default.AttachFile, contentDescription = "Attach file", tint = MaterialTheme.colorScheme.onSurface)
             }
             IconButton(
-                onClick = { onSend(selectedRecipients.joinToString(", ") { it.first }.trim(), cc, bcc, subject.trim(), body.trim(), quote) },
+                onClick = { onSend(selectedRecipients.joinToString(", ") { it.first }.trim(), cc, bcc, subject.trim(), body.trim(), quote, uploadedAttachments.map { it.first }) },
                 enabled = selectedRecipients.isNotEmpty() && (body.isNotBlank() || subject.isNotBlank())
             ) {
                 Icon(Icons.Default.Send, contentDescription = "Send", tint = MaterialTheme.colorScheme.onSurface)
@@ -1426,6 +1438,20 @@ private fun ComposeScreen(
         HorizontalDivider(modifier = Modifier.fillMaxWidth().height(1.dp), thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
         // Message content follows the address fields and scrolls beneath the pinned header.
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            if (uploadedAttachments.isNotEmpty()) {
+                uploadedAttachments.forEach { attachment ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(attachment.second, Modifier.weight(1f).padding(start = 8.dp), fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        IconButton(onClick = { uploadedAttachments = uploadedAttachments.filterNot { it.first == attachment.first } },
+                            modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Remove attachment", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
             BasicTextField(
                 value = body,
                 onValueChange = { body = it },
