@@ -256,11 +256,10 @@ private fun HpsaMailApp() {
                 MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
             else MaterialTheme.colorScheme.background
         ) {
-            Box(Modifier.fillMaxSize().then(
-                if (screen == MailScreen.Compose)
-                    Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            )) {
+            Box(
+                Modifier.fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            ) {
             when (screen) {
                 MailScreen.Inbox -> InboxScreen(
                     threads = threads,
@@ -738,7 +737,7 @@ private fun ComposeScreen(
         // Fixed composer header.
         Row(
             Modifier.fillMaxWidth().background(headerBackground)
-                .windowInsetsPadding(WindowInsets.statusBars).height(72.dp).padding(horizontal = 12.dp),
+                .height(72.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
