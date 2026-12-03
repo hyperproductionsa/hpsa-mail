@@ -876,6 +876,7 @@ private fun ComposeScreen(
     onSend: (String, String, String, String, String, QuoteNode?) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val composeScope = rememberCoroutineScope()
     var currentMode by remember { mutableStateOf(mode) }
     val selectedRecipients = remember(mode, initialTo) { mutableStateListOf<Pair<String, String>>().apply {
         if (initialTo.isNotBlank()) add(initialTo to initialTo)
@@ -1150,6 +1151,11 @@ private fun ComposeScreen(
                                         val email = recipientQuery.trim().lowercase()
                                         if (!selectedRecipients.any { it.first.equals(email, true) }) {
                                             selectedRecipients.add(email to email)
+                                            composeScope.launch {
+                                                runCatching {
+                                                    withContext(Dispatchers.IO) { MailApi.saveContact(context, email, email) }
+                                                }
+                                            }
                                         }
                                     }
                                     recipientQuery = ""
