@@ -1,0 +1,321 @@
+export interface Env {
+  DB: D1Database;
+  ATTACHMENTS: R2Bucket;
+  AUTH_SECRET: string;
+  BREVO_API_KEY?: string;
+  BREVO_SENDER_EMAIL?: string;
+  BREVO_SENDER_NAME?: string;
+  APP_ORIGIN?: string;
+}
+
+type AuthedRequest = Request & { userId?: string };
+const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
+const encoder = new TextEncoder();
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
+}
+function fail(message: string, status = 400): Response {
+  return json({ error: message }, status);
+}
+function cors(request: Request, response: Response, env: Env): Response {
+  const origin = request.headers.get("Origin") || "";
+  const allowed = env.APP_ORIGIN ? origin === env.APP_ORIGIN : origin.length === 0;
+  const headers = new Headers(response.headers);
+  if (allowed && origin) headers.set("Access-Control-Allow-Origin", origin);
+  headers.set("Access-Control-Allow-Methods", "GET,POST,PATCH,DELETE,OPTIONS");
+  headers.set("Access-Control-Allow-Headers", "Authorization,Content-Type");
+  headers.set("Vary", "Origin");
+  return new Response(response.body, { status: response.status, headers });
+}
+function id(): string { return crypto.randomUUID(); }
+function b64url(bytes: Uint8Array): string {
+  let binary = "";
+  bytes.forEach(byte => binary += String.fromCharCode(byte));
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+function fromB64url(value: string): Uint8Array {
+  const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((value.length + 3) % 4);
+  return Uint8Array.from(atob(padded), c => c.charCodeAt(0));
+}
+async function hmac(secret: string, value: string): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(value)));
+}
+async function issueToken(userId: string, secret: string): Promise<string> {
+  const header = b64url(encoder.encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
+  const payload = b64url(encoder.encode(JSON.stringify({ sub: userId, exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30 })));
+  const input = header + "." + payload;
+  return input + "." + b64url(await hmac(secret, input));
+}
+async function verifyToken(token: string, secret: string): Promise<string | null> {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const expected = await hmac(secret, parts[0] + "." + parts[1]);
+  const actual = fromB64url(parts[2]);
+  if (expected.length !== actual.length || !crypto.subtle.timingSafeEqual) {
+    if (expected.length !== actual.length) return null;
+  }
+  let mismatch = 0;
+  for (let i = 0; i < expected.length; i++) mismatch |= expected[i] ^ actual[i];
+  if (mismatch) return null;
+  const payload = JSON.parse(new TextDecoder().decode(fromB64url(parts[1]))) as { sub?: string; exp?: number };
+  return payload.sub && payload.exp && payload.exp > Date.now() / 1000 ? payload.sub : null;
+}
+async function passwordHash(password: string, salt = crypto.getRandomValues(new Uint8Array(16))): Promise<{ salt: string; hash: string }> {
+  const material = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 210000, hash: "SHA-256" }, material, 256);
+  return { salt: b64url(salt), hash: b64url(new Uint8Array(bits)) };
+}
+async function authenticate(request: Request, env: Env): Promise<string | null> {
+  const value = request.headers.get("Authorization") || "";
+  if (!value.startsWith("Bearer ")) return null;
+  return verifyToken(value.slice(7), env.AUTH_SECRET);
+}
+async function body<T>(request: Request): Promise<T> {
+  return await request.json() as T;
+}
+function routeId(path: string, prefix: string): string | null {
+  const rest = path.slice(prefix.length).split("/")[0];
+  return rest && rest !== " " ? decodeURIComponent(rest) : null;
+}
+async function sendViaBrevo(env: Env, to: string[], subject: string, html: string, textBody: string, replyTo?: string) {
+  if (!env.BREVO_API_KEY || !env.BREVO_SENDER_EMAIL) throw new Error("Outbound email provider is not configured");
+  const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+    method: "POST",
+    headers: { "api-key": env.BREVO_API_KEY, "content-type": "application/json" },
+    body: JSON.stringify({
+      sender: { email: env.BREVO_SENDER_EMAIL, name: env.BREVO_SENDER_NAME || "HPSA Mail" },
+      to: to.map(email => ({ email })), subject, htmlContent: html, textContent: textBody,
+      ...(replyTo ? { replyTo: { email: replyTo } } : {})
+    })
+  });
+  if (!response.ok) throw new Error("Email provider rejected the message (" + response.status + ")");
+  return await response.json() as { messageId?: string };
+}
+
+async function api(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/$/, "") || "/";
+  const method = request.method;
+
+  if (method === "GET" && path === "/health") return json({ ok: true, service: "hpsa-mail-api", version: 1 });
+
+  if (method === "POST" && path === "/api/auth/register") {
+    const input = await body<{ email: string; password: string; displayName: string }>(request);
+    const email = input.email?.trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail("A valid email address is required");
+    if (!input.password || input.password.length < 12) return fail("Password must be at least 12 characters");
+    const userId = id();
+    const credential = await passwordHash(input.password);
+    try {
+      await env.DB.prepare("INSERT INTO users (id,email,display_name,password_salt,password_hash,created_at) VALUES (?,?,?,?,?,?)")
+        .bind(userId, email, input.displayName?.trim() || email, credential.salt, credential.hash, new Date().toISOString()).run();
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO mailboxes (id,user_id,email,name,is_primary,created_at) VALUES (?,?,?,?,1,?)").bind(id(), userId, email, input.displayName?.trim() || email, new Date().toISOString()),
+        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Inbox", "inbox", new Date().toISOString()),
+        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Sent", "sent", new Date().toISOString()),
+        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Drafts", "drafts", new Date().toISOString()),
+        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Trash", "trash", new Date().toISOString()),
+        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Spam", "spam", new Date().toISOString())
+      ]);
+    } catch { return fail("An account with that email may already exist", 409); }
+    return json({ token: await issueToken(userId, env.AUTH_SECRET), user: { id: userId, email, displayName: input.displayName || email } }, 201);
+  }
+
+  if (method === "POST" && path === "/api/auth/login") {
+    const input = await body<{ email: string; password: string }>(request);
+    const user = await env.DB.prepare("SELECT id,password_salt,password_hash,email,display_name FROM users WHERE email=?")
+      .bind(input.email?.trim().toLowerCase()).first<{ id: string; password_salt: string; password_hash: string; email: string; display_name: string }>();
+    if (!user) return fail("Invalid email or password", 401);
+    const computed = await passwordHash(input.password || "", fromB64url(user.password_salt));
+    if (computed.hash !== user.password_hash) return fail("Invalid email or password", 401);
+    return json({ token: await issueToken(user.id, env.AUTH_SECRET), user: { id: user.id, email: user.email, displayName: user.display_name } });
+  }
+
+  const userId = await authenticate(request, env);
+  if (!userId) return fail("Authentication required", 401);
+
+  if (method === "GET" && path === "/api/me") {
+    const user = await env.DB.prepare("SELECT id,email,display_name,created_at FROM users WHERE id=?").bind(userId).first();
+    return user ? json(user) : fail("Account not found", 404);
+  }
+
+  if (method === "GET" && path === "/api/mailboxes") {
+    const rows = await env.DB.prepare("SELECT id,email,name,is_primary,created_at FROM mailboxes WHERE user_id=? ORDER BY is_primary DESC").bind(userId).all();
+    return json(rows.results);
+  }
+
+  if (method === "GET" && path === "/api/folders") {
+    const rows = await env.DB.prepare("SELECT id,name,system_key FROM folders WHERE user_id=? ORDER BY created_at").bind(userId).all();
+    return json(rows.results);
+  }
+
+  if (method === "GET" && path === "/api/threads") {
+    const folder = url.searchParams.get("folder") || "inbox";
+    const query = url.searchParams.get("q")?.trim() || "";
+    const limit = Math.min(Math.max(Number(url.searchParams.get("limit") || 40), 1), 100);
+    const before = url.searchParams.get("before") || "";
+    const rows = await env.DB.prepare(`SELECT t.id,t.subject,t.snippet,t.last_message_at,t.message_count,t.is_read,t.is_starred,t.is_important,t.is_archived,t.is_trashed,
+      (SELECT GROUP_CONCAT(DISTINCT m.from_name) FROM messages m WHERE m.thread_id=t.id) AS participants
+      FROM threads t WHERE t.user_id=? AND t.folder_key=? AND (?='' OR t.subject LIKE '%'||?||'%' OR t.snippet LIKE '%'||?||'%' OR t.id IN (SELECT thread_id FROM messages WHERE user_id=? AND (from_email LIKE '%'||?||'%' OR body_text LIKE '%'||?||'%')))
+      AND (?='' OR t.last_message_at<?) ORDER BY t.last_message_at DESC LIMIT ?`)
+      .bind(userId, folder, query, query, query, userId, query, query, before, before, limit).all();
+    return json({ threads: rows.results, nextBefore: rows.results.length === limit ? (rows.results[rows.results.length - 1] as {last_message_at:string}).last_message_at : null });
+  }
+
+  if (method === "GET" && path.startsWith("/api/threads/")) {
+    const threadId = routeId(path, "/api/threads/");
+    const thread = await env.DB.prepare("SELECT * FROM threads WHERE id=? AND user_id=?").bind(threadId, userId).first();
+    if (!thread) return fail("Thread not found", 404);
+    const messages = await env.DB.prepare("SELECT id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,received_at,sent_at,is_read,headers_json,attachment_json FROM messages WHERE thread_id=? AND user_id=? ORDER BY COALESCE(sent_at,received_at)")
+      .bind(threadId, userId).all();
+    return json({ thread, messages: messages.results });
+  }
+
+  if (method === "GET" && path === "/api/contacts") {
+    const q = url.searchParams.get("q")?.trim() || "";
+    const rows = await env.DB.prepare("SELECT id,name,email,company,last_used_at FROM contacts WHERE user_id=? AND (?='' OR name LIKE '%'||?||'%' OR email LIKE '%'||?||'%') ORDER BY last_used_at DESC LIMIT 30")
+      .bind(userId, q, q, q).all();
+    return json(rows.results);
+  }
+
+  if (path === "/api/contacts" && method === "POST") {
+    const input = await body<{ name: string; email: string; company?: string }>(request);
+    const email = input.email?.trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail("Valid email is required");
+    const contactId = id();
+    await env.DB.prepare("INSERT INTO contacts (id,user_id,name,email,company,created_at,last_used_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(user_id,email) DO UPDATE SET name=excluded.name,company=excluded.company")
+      .bind(contactId, userId, input.name?.trim() || email, email, input.company || null, new Date().toISOString(), new Date().toISOString()).run();
+    return json(await env.DB.prepare("SELECT id,name,email,company FROM contacts WHERE user_id=? AND email=?").bind(userId,email).first(), 201);
+  }
+
+  if (path.startsWith("/api/contacts/") && method === "DELETE") {
+    const contactId = routeId(path, "/api/contacts/");
+    await env.DB.prepare("DELETE FROM contacts WHERE id=? AND user_id=?").bind(contactId,userId).run();
+    return json({ ok: true });
+  }
+
+  if (method === "POST" && path === "/api/drafts") {
+    const input = await body<{ id?: string; mailboxId: string; threadId?: string; to: string[]; cc?: string[]; bcc?: string[]; subject?: string; bodyText?: string; bodyHtml?: string; attachments?: string[] }>(request);
+    const draftId = input.id || id();
+    const now = new Date().toISOString();
+    await env.DB.prepare(`INSERT INTO drafts (id,user_id,mailbox_id,thread_id,to_json,cc_json,bcc_json,subject,body_text,body_html,attachment_ids_json,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET to_json=excluded.to_json,cc_json=excluded.cc_json,bcc_json=excluded.bcc_json,subject=excluded.subject,body_text=excluded.body_text,body_html=excluded.body_html,attachment_ids_json=excluded.attachment_ids_json,updated_at=excluded.updated_at WHERE drafts.user_id=excluded.user_id`)
+      .bind(draftId,userId,input.mailboxId,input.threadId || null,JSON.stringify(input.to || []),JSON.stringify(input.cc || []),JSON.stringify(input.bcc || []),input.subject || "",input.bodyText || "",input.bodyHtml || "",JSON.stringify(input.attachments || []),now).run();
+    return json({ id: draftId, updatedAt: now }, 201);
+  }
+
+  if (method === "GET" && path === "/api/drafts") {
+    const rows = await env.DB.prepare("SELECT * FROM drafts WHERE user_id=? ORDER BY updated_at DESC").bind(userId).all();
+    return json(rows.results);
+  }
+
+  if (path.startsWith("/api/drafts/") && method === "DELETE") {
+    await env.DB.prepare("DELETE FROM drafts WHERE id=? AND user_id=?").bind(routeId(path,"/api/drafts/"),userId).run();
+    return json({ ok: true });
+  }
+
+  if (method === "POST" && path === "/api/send") {
+    const input = await body<{ mailboxId: string; threadId?: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; bodyText: string; bodyHtml?: string; draftId?: string }>(request);
+    if (!input.to?.length || !input.subject?.trim() && !input.bodyText?.trim()) return fail("Recipients and message content are required");
+    const mailbox = await env.DB.prepare("SELECT email,name FROM mailboxes WHERE id=? AND user_id=?").bind(input.mailboxId,userId).first<{email:string;name:string}>();
+    if (!mailbox) return fail("Mailbox not found",404);
+    const allRecipients = [...input.to,...(input.cc||[]),...(input.bcc||[])];
+    if (allRecipients.some(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return fail("One or more recipient addresses are invalid");
+    const delivery = await sendViaBrevo(env, allRecipients, input.subject || "(no subject)", input.bodyHtml || input.bodyText.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/\n/g,"<br>"), input.bodyText || "");
+    const now = new Date().toISOString();
+    const threadId = input.threadId || id();
+    const messageId = id();
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO threads (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key) VALUES (?,?,?,?,?,?,1,1,'sent') ON CONFLICT(id) DO UPDATE SET snippet=excluded.snippet,last_message_at=excluded.last_message_at,message_count=threads.message_count+1")
+        .bind(threadId,userId,input.mailboxId,input.subject || "(no subject)",(input.bodyText || "").slice(0,180),now),
+      env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,provider_message_id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,sent_at,is_read) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)")
+        .bind(messageId,userId,threadId,input.mailboxId,delivery.messageId || null,mailbox.name,mailbox.email,JSON.stringify(input.to),JSON.stringify(input.cc||[]),JSON.stringify(input.bcc||[]),input.subject || "",input.bodyText || "",input.bodyHtml || "",now),
+      ...(input.draftId ? [env.DB.prepare("DELETE FROM drafts WHERE id=? AND user_id=?").bind(input.draftId,userId)] : [])
+    ]);
+    return json({ ok: true, threadId, messageId, providerMessageId: delivery.messageId || null }, 202);
+  }
+
+  if (method === "PATCH" && path.startsWith("/api/threads/")) {
+    const threadId = routeId(path,"/api/threads/");
+    const input = await body<{ isRead?: boolean; isStarred?: boolean; isImportant?: boolean; isArchived?: boolean; isTrashed?: boolean; folderKey?: string }>(request);
+    const current = await env.DB.prepare("SELECT id FROM threads WHERE id=? AND user_id=?").bind(threadId,userId).first();
+    if (!current) return fail("Thread not found",404);
+    const fields: string[] = []; const values: unknown[] = [];
+    for (const [key,column] of Object.entries({isRead:"is_read",isStarred:"is_starred",isImportant:"is_important",isArchived:"is_archived",isTrashed:"is_trashed",folderKey:"folder_key"})) {
+      if (input[key as keyof typeof input] !== undefined) { fields.push(column+"=?"); values.push(input[key as keyof typeof input]); }
+    }
+    if (!fields.length) return fail("No supported changes supplied");
+    await env.DB.prepare("UPDATE threads SET "+fields.join(",")+" WHERE id=? AND user_id=?").bind(...values,threadId,userId).run();
+    return json({ ok: true });
+  }
+
+  if (method === "POST" && path === "/api/device-tokens") {
+    const input = await body<{ token: string; platform: string }>(request);
+    if (!input.token) return fail("Device token required");
+    await env.DB.prepare("INSERT INTO device_tokens (id,user_id,token,platform,created_at,last_seen_at) VALUES (?,?,?,?,?,?) ON CONFLICT(user_id,token) DO UPDATE SET last_seen_at=excluded.last_seen_at")
+      .bind(id(),userId,input.token,input.platform || "android",new Date().toISOString(),new Date().toISOString()).run();
+    return json({ ok: true },201);
+  }
+
+  if (method === "POST" && path === "/api/attachments") {
+    const form = await request.formData();
+    const file = form.get("file");
+    if (!(file instanceof File)) return fail("File field is required");
+    if (file.size > 20 * 1024 * 1024) return fail("Attachment exceeds 20 MB",413);
+    const attachmentId = id();
+    const key = userId + "/" + attachmentId;
+    await env.ATTACHMENTS.put(key,file.stream(),{ httpMetadata: { contentType: file.type || "application/octet-stream" }, customMetadata: { userId, fileName: file.name } });
+    await env.DB.prepare("INSERT INTO attachments (id,user_id,object_key,file_name,content_type,size_bytes,created_at) VALUES (?,?,?,?,?,?,?)")
+      .bind(attachmentId,userId,key,file.name,file.type || "application/octet-stream",file.size,new Date().toISOString()).run();
+    return json({ id: attachmentId, name: file.name, contentType: file.type, size: file.size },201);
+  }
+
+  if (method === "GET" && path.startsWith("/api/attachments/")) {
+    const attachmentId = routeId(path,"/api/attachments/");
+    const row = await env.DB.prepare("SELECT object_key,file_name,content_type FROM attachments WHERE id=? AND user_id=?").bind(attachmentId,userId).first<{object_key:string;file_name:string;content_type:string}>();
+    if (!row) return fail("Attachment not found",404);
+    const object = await env.ATTACHMENTS.get(row.object_key);
+    if (!object) return fail("Attachment content not found",404);
+    return new Response(object.body,{headers:{"content-type":row.content_type,"content-disposition":'attachment; filename="'+row.file_name.replace(/["\r\n]/g,"")+'"',"cache-control":"private, no-store"}});
+  }
+
+  if (method === "GET" && path === "/api/sync") {
+    const since = url.searchParams.get("since") || "1970-01-01T00:00:00.000Z";
+    const rows = await env.DB.prepare("SELECT id,subject,snippet,last_message_at,message_count,is_read,is_starred,is_important,folder_key FROM threads WHERE user_id=? AND last_message_at>? ORDER BY last_message_at LIMIT 200")
+      .bind(userId,since).all();
+    return json({ changes: rows.results, serverTime: new Date().toISOString() });
+  }
+
+  return fail("Route not found",404);
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    if (request.method === "OPTIONS") return cors(request,new Response(null,{status:204}),env);
+    try { return cors(request,await api(request,env),env); }
+    catch (error) {
+      console.error(JSON.stringify({ event:"request_failed", message:error instanceof Error ? error.message : "unknown" }));
+      return cors(request,fail("Internal server error",500),env);
+    }
+  },
+  async email(message: ForwardableEmailMessage, env: Env): Promise<void> {
+    const recipient = message.to.toLowerCase();
+    const mailbox = await env.DB.prepare("SELECT id,user_id FROM mailboxes WHERE lower(email)=?").bind(recipient).first<{id:string;user_id:string}>();
+    if (!mailbox) { message.setReject("Unknown mailbox"); return; }
+    const messageId = id();
+    const threadId = id();
+    const now = new Date().toISOString();
+    const rawKey = mailbox.user_id + "/inbound/" + messageId + ".eml";
+    await env.ATTACHMENTS.put(rawKey,message.raw,{httpMetadata:{contentType:"message/rfc822"}});
+    const subject = message.headers.get("subject") || "(no subject)";
+    const from = message.from;
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO threads (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key) VALUES (?,?,?,?,?,?,1,0,'inbox')")
+        .bind(threadId,mailbox.user_id,mailbox.id,subject,"Incoming message",now),
+      env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,from_email,to_json,subject,body_text,received_at,is_read,raw_object_key) VALUES (?,?,?,?,?,?,?,?,?,0,?)")
+        .bind(messageId,mailbox.user_id,threadId,mailbox.id,from,JSON.stringify([recipient]),subject,"",now,rawKey)
+    ]);
+  }
+};
