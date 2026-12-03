@@ -434,15 +434,34 @@ private fun HpsaMailApp() {
                     thread = threads[selectedThread],
                     onBack = { screen = MailScreen.Inbox },
                     onToggleStar = {
+                        val next = !threads[selectedThread].starred
+                        val threadId = threads[selectedThread].id
                         threads = threads.toMutableList().also {
-                            it[selectedThread] = it[selectedThread].copy(starred = !it[selectedThread].starred)
+                            it[selectedThread] = it[selectedThread].copy(starred = next)
+                        }
+                        if (threadId != null) scope.launch {
+                            runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, threadId, isStarred = next) } }
+                                .onFailure { authError = it.message ?: "Unable to update star" }
                         }
                     },
                     onReply = { composeHeaderScrolled = false; composeMode = ComposeMode.Reply; screen = MailScreen.Compose },
                     onReplyAll = { composeHeaderScrolled = false; composeMode = ComposeMode.ReplyAll; screen = MailScreen.Compose },
                     onForward = { composeHeaderScrolled = false; composeMode = ComposeMode.Forward; screen = MailScreen.Compose },
-                    onDelete = { threads = threads.filterIndexed { index, _ -> index != selectedThread }; screen = MailScreen.Inbox },
+                    onDelete = {
+                        val threadId = threads.getOrNull(selectedThread)?.id
+                        if (threadId != null) scope.launch {
+                            runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, threadId, isTrashed = true) } }
+                                .onFailure { authError = it.message ?: "Unable to delete thread" }
+                        }
+                        threads = threads.filterIndexed { index, _ -> index != selectedThread }
+                        screen = MailScreen.Inbox
+                    },
                     onMarkUnread = {
+                        val threadId = threads.getOrNull(selectedThread)?.id
+                        if (threadId != null) scope.launch {
+                            runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, threadId, isRead = false) } }
+                                .onFailure { authError = it.message ?: "Unable to mark unread" }
+                        }
                         threads = threads.toMutableList().also { it[selectedThread] = it[selectedThread].copy(unread = true) }
                         screen = MailScreen.Inbox
                     }
