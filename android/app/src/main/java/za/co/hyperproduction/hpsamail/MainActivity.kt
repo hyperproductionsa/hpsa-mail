@@ -1349,7 +1349,9 @@ private fun ComposeScreen(
                         text = { Text("Discard") },
                         leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
                         onClick = {
+                            composeScope.launch { runCatching { withContext(Dispatchers.IO) { MailApi.deleteDraft(context, draftId) } } }
                             selectedRecipients.clear(); recipientQuery = ""; recipientPicking = false
+                            uploadedAttachments = emptyList()
                             cc = ""; bcc = ""; subject = ""; body = ""
                             showQuote = false; composeMenu = false
                         }
