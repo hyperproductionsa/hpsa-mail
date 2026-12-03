@@ -654,7 +654,7 @@ private fun ThreadScreen(
             }
             OutlinedButton(onClick = onForward, modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(28.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
-                Icon(Icons.Default.Forward, contentDescription = null)
+                ReplyActionIcon(all = false, mirrored = true)
                 Spacer(Modifier.width(8.dp))
                 Text("Forward")
             }
@@ -830,7 +830,7 @@ private fun ComposeScreen(
                             )
                             DropdownMenuItem(
                                 text = { Text("Forward") },
-                                leadingIcon = { Icon(Icons.Default.Forward, contentDescription = null) },
+                                leadingIcon = { ReplyActionIcon(all = false, mirrored = true) },
                                 onClick = { recipientMenu = false; changeMode(ComposeMode.Forward) }
                             )
                         }
