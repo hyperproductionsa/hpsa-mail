@@ -53,9 +53,7 @@ async function verifyToken(token: string, secret: string): Promise<string | null
   if (parts.length !== 3) return null;
   const expected = await hmac(secret, parts[0] + "." + parts[1]);
   const actual = fromB64url(parts[2]);
-  if (expected.length !== actual.length || !crypto.subtle.timingSafeEqual) {
-    if (expected.length !== actual.length) return null;
-  }
+  if (expected.length !== actual.length) return null;
   let mismatch = 0;
   for (let i = 0; i < expected.length; i++) mismatch |= expected[i] ^ actual[i];
   if (mismatch) return null;
