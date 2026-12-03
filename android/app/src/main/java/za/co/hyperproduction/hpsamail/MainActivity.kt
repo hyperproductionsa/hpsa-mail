@@ -229,6 +229,10 @@ private fun mailThreadFromSummary(row: JSONObject): MailThread {
         messages = listOf(preview), id = row.optString("id"))
 }
 
+private fun jsonArrayStrings(value: String): List<String> {
+    val array = runCatching { JSONArray(value) }.getOrDefault(JSONArray())
+    return buildList { for (i in 0 until array.length()) array.optString(i).takeIf { it.isNotBlank() }?.let { add(it) } }
+}
 private fun mailThreadFromDraft(row: JSONObject): MailThread {
     val subject = row.optString("subject").ifBlank { "(no subject)" }
     val snippet = row.optString("body_text").replace("\\s+".toRegex(), " ").take(180).ifBlank { "Draft" }
@@ -1150,10 +1154,10 @@ private fun ComposeScreen(
     val selectedMailbox = mailboxes.firstOrNull { it.id == selectedMailboxId }
     val queryIsEmail = android.util.Patterns.EMAIL_ADDRESS.matcher(recipientQuery.trim()).matches()
     val canAddTypedAddress = recipientQuery.isNotBlank() && !matchingContacts.any { it.email.equals(recipientQuery.trim(), true) } && !selectedRecipients.any { it.first.equals(recipientQuery.trim(), true) }
-    var cc by remember { mutableStateOf("") }
-    var bcc by remember { mutableStateOf("") }
-    var showCc by remember { mutableStateOf(false) }
-    var showBcc by remember { mutableStateOf(false) }
+    var cc by remember(draft) { mutableStateOf(jsonArrayStrings(draft?.optString("cc_json").orEmpty()).joinToString(", ")) }
+    var bcc by remember(draft) { mutableStateOf(jsonArrayStrings(draft?.optString("bcc_json").orEmpty()).joinToString(", ")) }
+    var showCc by remember(draft) { mutableStateOf(cc.isNotBlank()) }
+    var showBcc by remember(draft) { mutableStateOf(bcc.isNotBlank()) }
     var subject by remember(mode, initialSubject, draft) {
         mutableStateOf(
             draft?.optString("subject")?.takeIf { it.isNotBlank() } ?: when (mode) {
@@ -1166,7 +1170,7 @@ private fun ComposeScreen(
         )
     }
     var body by remember(draft) { mutableStateOf(draft?.optString("body_text").orEmpty()) }
-    var uploadedAttachments by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var uploadedAttachments by remember(draft) { mutableStateOf(jsonArrayStrings(draft?.optString("attachment_ids_json").orEmpty()).map { it to it }) }
     var attachmentBusy by remember { mutableStateOf(false) }
     val attachmentPicker = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
