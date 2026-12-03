@@ -480,13 +480,16 @@ private fun HpsaMailApp() {
                     onModeChange = { composeMode = it },
                     onHeaderScrolledChange = { composeHeaderScrolled = it },
                     onBack = { back() },
-                    onSend = { to, subject, body, quote ->
+                    onSend = { to, cc, bcc, subject, body, quote ->
                         scope.launch {
                             runCatching {
                                 withContext(Dispatchers.IO) {
                                     val recipients = to.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                                    val ccRecipients = cc.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                                    val bccRecipients = bcc.split(",").map { it.trim() }.filter { it.isNotBlank() }
                                     MailApi.send(context, selectedMailboxId, recipients, subject, body,
-                                        if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.id else null)
+                                        if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.id else null,
+                                        ccRecipients, bccRecipients)
                                 }
                             }.onSuccess {
                                 val folder = if (composeMode == ComposeMode.New) "inbox" else "sent"
@@ -867,7 +870,7 @@ private fun ComposeScreen(
     onBack: () -> Unit,
     onModeChange: (ComposeMode) -> Unit,
     onHeaderScrolledChange: (Boolean) -> Unit,
-    onSend: (String, String, String, QuoteNode?) -> Unit
+    onSend: (String, String, String, String, String, QuoteNode?) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var currentMode by remember { mutableStateOf(mode) }
@@ -986,7 +989,7 @@ private fun ComposeScreen(
                 Icon(Icons.Default.AttachFile, contentDescription = "Attach file", tint = MaterialTheme.colorScheme.onSurface)
             }
             IconButton(
-                onClick = { onSend(selectedRecipients.joinToString(", ") { it.first }.trim(), subject.trim(), body.trim(), quote) },
+                onClick = { onSend(selectedRecipients.joinToString(", ") { it.first }.trim(), cc, bcc, subject.trim(), body.trim(), quote) },
                 enabled = selectedRecipients.isNotEmpty() && (body.isNotBlank() || subject.isNotBlank())
             ) {
                 Icon(Icons.Default.Send, contentDescription = "Send", tint = MaterialTheme.colorScheme.onSurface)
