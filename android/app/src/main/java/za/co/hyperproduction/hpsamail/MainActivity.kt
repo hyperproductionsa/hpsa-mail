@@ -688,7 +688,7 @@ private fun ComposeScreen(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var currentMode by remember { mutableStateOf(mode) }
-    val selectedRecipients = remember { mutableStateListOf<Pair<String, String>>().apply {
+    val selectedRecipients = remember(mode, initialTo) { mutableStateListOf<Pair<String, String>>().apply {
         if (initialTo.isNotBlank()) add(initialTo to initialTo)
     } }
     var recipientQuery by remember { mutableStateOf("") }
@@ -823,6 +823,7 @@ private fun ComposeScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("you@yourdomain.com", Modifier.weight(1f), fontSize = 15.sp,
                     color = MaterialTheme.colorScheme.onSurface, maxLines = 1,
+                    textAlign = TextAlign.Start,
                     overflow = TextOverflow.Ellipsis)
                 Box {
                     IconButton(onClick = { fromMenu = true }) {
