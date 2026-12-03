@@ -353,6 +353,14 @@ async function api(request: Request, env: Env): Promise<Response> {
         await env.DB.prepare("DELETE FROM attachments WHERE id=? AND user_id=?").bind(attachment.id,userId).run();
       }
     }
+    const previousDraftAttachments = await env.DB.prepare("SELECT id,object_key FROM attachments WHERE user_id=? AND draft_id=?")
+      .bind(userId,draftId).all<{id:string;object_key:string}>();
+    for (const attachment of previousDraftAttachments.results) {
+      if (!attachmentIds.includes(attachment.id)) {
+        await env.ATTACHMENTS.delete(attachment.object_key);
+        await env.DB.prepare("DELETE FROM attachments WHERE id=? AND user_id=?").bind(attachment.id,userId).run();
+      }
+    }
     const now = new Date().toISOString();
     await env.DB.prepare(`INSERT INTO drafts (id,user_id,mailbox_id,thread_id,to_json,cc_json,bcc_json,subject,body_text,body_html,attachment_ids_json,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET to_json=excluded.to_json,cc_json=excluded.cc_json,bcc_json=excluded.bcc_json,subject=excluded.subject,body_text=excluded.body_text,body_html=excluded.body_html,attachment_ids_json=excluded.attachment_ids_json,updated_at=excluded.updated_at WHERE drafts.user_id=excluded.user_id AND drafts.mailbox_id=excluded.mailbox_id`)
