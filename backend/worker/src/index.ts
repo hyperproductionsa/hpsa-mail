@@ -7,7 +7,7 @@ export interface Env {
   AUTH_SECRET: string;
   BREVO_SMTP_USERNAME?: string;
   BREVO_SMTP_KEY?: string;
-  BREVO_SENDER_NAME?: string;
+  OWNER_SETUP_SECRET?: string;
   APP_ORIGIN?: string;
 }
 
@@ -140,15 +140,32 @@ async function api(request: Request, env: Env): Promise<Response> {
   if (method === "GET" && path === "/health") return json({ ok: true, service: "hpsa-mail-api", version: 1 });
 
   if (method === "POST" && path === "/api/auth/register") {
-    const input = await body<{ email: string; password: string; displayName: string }>(request);
+    // One-time owner bootstrap only. There is no public account registration.
+    const input = await body<{ email: string; password: string; setupKey: string }>(request);
     const email = input.email?.trim().toLowerCase();
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail("A valid email address is required");
-    if (!input.password || input.password.length < 12) return fail("Password must be at least 12 characters");
+    if (!env.OWNER_SETUP_SECRET || input.setupKey !== env.OWNER_SETUP_SECRET) {
+      return fail("Account setup is not authorised", 403);
+    }
+    if (email !== "contact@hyperproduction.co.za") {
+      return fail("Only the primary HPSA mailbox can initialise this account", 403);
+    }
+    if (!input.password || input.password.length < 12) {
+      return fail("Password must be at least 12 characters", 400);
+    }
+
     const userId = id();
-    const isHpsaPrimary = email === "contact@hyperproduction.co.za";
-    const displayName = isHpsaPrimary ? "Hyper Production (SA)" : (input.displayName?.trim() || email);
+    const displayName = "Hyper Production (SA)";
     const credential = await passwordHash(input.password);
-    const mailboxIdentities = isHpsaPrimary ? [
+    const createdAt = new Date().toISOString();
+    const inserted = await env.DB.prepare(
+      "INSERT INTO users (id,email,display_name,password_salt,password_hash,created_at) SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM users)"
+    ).bind(userId, email, displayName, credential.salt, credential.hash, createdAt).run();
+    if ((inserted.meta?.changes || 0) !== 1) {
+      return fail("The HPSA owner account has already been initialised. Public registration is disabled.", 409);
+    }
+
+    const now = createdAt;
+    const mailboxIdentities = [
       { email: "contact@hyperproduction.co.za", name: "Hyper Production (SA)", primary: true },
       { email: "demo@hyperproduction.co.za", name: "Demo Dept", primary: false },
       { email: "legal@hyperproduction.co.za", name: "Legal Dept", primary: false },
@@ -156,25 +173,21 @@ async function api(request: Request, env: Env): Promise<Response> {
       { email: "shop@hyperproduction.co.za", name: "Mahlogonolo Dinake", primary: false },
       { email: "promo@hyperproduction.co.za", name: "Promo Dept", primary: false },
       { email: "services@hyperproduction.co.za", name: "Service Dept", primary: false }
-    ] : [{ email, name: displayName, primary: true }];
-    try {
-      await env.DB.prepare("INSERT INTO users (id,email,display_name,password_salt,password_hash,created_at) VALUES (?,?,?,?,?,?)")
-        .bind(userId, email, displayName, credential.salt, credential.hash, new Date().toISOString()).run();
-      const now = new Date().toISOString();
-      await env.DB.batch([
-        ...mailboxIdentities.map(mailbox => env.DB.prepare("INSERT INTO mailboxes (id,user_id,email,name,is_primary,created_at) VALUES (?,?,?,?,?,?)")
-          .bind(id(), userId, mailbox.email, mailbox.name, mailbox.primary ? 1 : 0, now)),
-        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Inbox", "inbox", now),
-        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Sent", "sent", now),
-        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Drafts", "drafts", now),
-        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Trash", "trash", now),
-        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Spam", "spam", now)
-      ]);
-    } catch { return fail("An account with that email may already exist", 409); }
+    ];
+    await env.DB.batch([
+      ...mailboxIdentities.map(mailbox => env.DB.prepare(
+        "INSERT INTO mailboxes (id,user_id,email,name,is_primary,created_at) VALUES (?,?,?,?,?,?)"
+      ).bind(id(), userId, mailbox.email, mailbox.name, mailbox.primary ? 1 : 0, now)),
+      env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Inbox", "inbox", now),
+      env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Sent", "sent", now),
+      env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Drafts", "drafts", now),
+      env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Trash", "trash", now),
+      env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Spam", "spam", now)
+    ]);
     return json({ token: await issueToken(userId, env.AUTH_SECRET), user: { id: userId, email, displayName } }, 201);
   }
 
-  if (method === "POST" && path === "/api/auth/login") {
+    if (method === "POST" && path === "/api/auth/login") {
     const input = await body<{ email: string; password: string }>(request);
     const user = await env.DB.prepare("SELECT id,password_salt,password_hash,email,display_name FROM users WHERE email=?")
       .bind(input.email?.trim().toLowerCase()).first<{ id: string; password_salt: string; password_hash: string; email: string; display_name: string }>();
