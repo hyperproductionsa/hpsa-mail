@@ -1,10 +1,12 @@
 import PostalMime from "postal-mime";
+import { WorkerMailer } from "@workermailer/smtp";
 
 export interface Env {
   DB: D1Database;
   ATTACHMENTS: R2Bucket;
   AUTH_SECRET: string;
-  BREVO_API_KEY?: string;
+  BREVO_SMTP_USERNAME?: string;
+  BREVO_SMTP_KEY?: string;
   BREVO_SENDER_NAME?: string;
   APP_ORIGIN?: string;
 }
@@ -78,21 +80,53 @@ function routeId(path: string, prefix: string): string | null {
   const rest = path.slice(prefix.length).split("/")[0];
   return rest && rest !== " " ? decodeURIComponent(rest) : null;
 }
-async function sendViaBrevo(env: Env, senderEmail: string, senderName: string, to: string[], cc: string[], bcc: string[], subject: string, html: string, textBody: string) {
-  if (!env.BREVO_API_KEY) throw new Error("Outbound email provider is not configured");
-  const response = await fetch("https://api.brevo.com/v3/smtp/email", {
-    method: "POST",
-    headers: { "api-key": env.BREVO_API_KEY, "content-type": "application/json" },
-    body: JSON.stringify({
-      sender: { email: senderEmail, name: senderName || env.BREVO_SENDER_NAME || "HPSA Mail" },
-      to: to.map(email => ({ email })),
-      ...(cc.length ? { cc: cc.map(email => ({ email })) } : {}),
-      ...(bcc.length ? { bcc: bcc.map(email => ({ email })) } : {}),
-      subject, htmlContent: html, textContent: textBody
-    })
-  });
-  if (!response.ok) throw new Error("Email provider rejected the message (" + response.status + ")");
-  return await response.json() as { messageId?: string };
+async function sendViaBrevoSmtp(
+  env: Env,
+  senderEmail: string,
+  senderName: string,
+  to: string[],
+  cc: string[],
+  bcc: string[],
+  subject: string,
+  html: string,
+  textBody: string,
+  rfcMessageId: string
+): Promise<void> {
+  if (!env.BREVO_SMTP_USERNAME || !env.BREVO_SMTP_KEY) {
+    throw new Error("Brevo SMTP credentials are not configured");
+  }
+
+  // Port 587 uses STARTTLS. BCC recipients are delivered through SMTP RCPT TO,
+  // but the library also creates a BCC header unless one is supplied. Keep the
+  // header generic so blind-copy addresses never appear in the message headers.
+  await WorkerMailer.send(
+    {
+      host: "smtp-relay.brevo.com",
+      port: 587,
+      secure: false,
+      startTls: true,
+      authType: "plain",
+      credentials: {
+        username: env.BREVO_SMTP_USERNAME,
+        password: env.BREVO_SMTP_KEY
+      },
+      socketTimeoutMs: 20000,
+      responseTimeoutMs: 30000
+    },
+    {
+      from: { email: senderEmail, name: senderName || env.BREVO_SENDER_NAME || "HPSA Mail" },
+      to,
+      ...(cc.length ? { cc } : {}),
+      ...(bcc.length ? { bcc } : {}),
+      subject,
+      html,
+      text: textBody || undefined,
+      headers: {
+        "Message-ID": rfcMessageId,
+        ...(bcc.length ? { "BCC": "undisclosed-recipients:;" } : {})
+      }
+    }
+  );
 }
 
 async function api(request: Request, env: Env): Promise<Response> {
@@ -245,18 +279,23 @@ async function api(request: Request, env: Env): Promise<Response> {
     const bcc = input.bcc || [];
     const allRecipients = [...to,...cc,...bcc];
     if (allRecipients.some(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return fail("One or more recipient addresses are invalid");
-    const delivery = await sendViaBrevo(env, mailbox.email, mailbox.name, to, cc, bcc, input.subject || "(no subject)", input.bodyHtml || input.bodyText.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/\n/g,"<br>"), input.bodyText || "");
     const now = new Date().toISOString();
     const threadId = input.threadId || id();
     const messageId = id();
+    const rfcMessageId = "<" + messageId + "@hyperproduction.co.za>";
+    await sendViaBrevoSmtp(env, mailbox.email, mailbox.name, to, cc, bcc,
+      input.subject || "(no subject)",
+      input.bodyHtml || input.bodyText.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/\n/g,"<br>"),
+      input.bodyText || "",
+      rfcMessageId);
     await env.DB.batch([
       env.DB.prepare("INSERT INTO threads (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key) VALUES (?,?,?,?,?,?,1,1,'sent') ON CONFLICT(id) DO UPDATE SET snippet=excluded.snippet,last_message_at=excluded.last_message_at,message_count=threads.message_count+1")
         .bind(threadId,userId,input.mailboxId,input.subject || "(no subject)",(input.bodyText || "").slice(0,180),now),
       env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,provider_message_id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,sent_at,is_read) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)")
-        .bind(messageId,userId,threadId,input.mailboxId,delivery.messageId || null,mailbox.name,mailbox.email,JSON.stringify(input.to),JSON.stringify(input.cc||[]),JSON.stringify(input.bcc||[]),input.subject || "",input.bodyText || "",input.bodyHtml || "",now),
+        .bind(messageId,userId,threadId,input.mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(input.to),JSON.stringify(input.cc||[]),JSON.stringify(input.bcc||[]),input.subject || "",input.bodyText || "",input.bodyHtml || "",now),
       ...(input.draftId ? [env.DB.prepare("DELETE FROM drafts WHERE id=? AND user_id=?").bind(input.draftId,userId)] : [])
     ]);
-    return json({ ok: true, threadId, messageId, providerMessageId: delivery.messageId || null }, 202);
+    return json({ ok: true, threadId, messageId, rfcMessageId }, 202);
   }
 
   if (method === "PATCH" && path.startsWith("/api/threads/")) {
