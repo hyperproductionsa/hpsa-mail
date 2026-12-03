@@ -450,9 +450,10 @@ private fun HpsaMailApp() {
                         val parsed = buildList {
                             for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { add(mailThreadFromSummary(it)) }
                         }
-                        Triple(profile, boxes, parsed, activeMailboxId)
+                        Pair(Triple(profile, boxes, parsed), activeMailboxId)
                     }
-                }.onSuccess { (profile, boxes, parsed, activeMailboxId) ->
+                }.onSuccess { (loaded, activeMailboxId) ->
+                    val (profile, boxes, parsed) = loaded
                     accountProfile = profile
                     mailboxes = boxes
                     if (selectedMailboxId != activeMailboxId) selectedMailboxId = activeMailboxId
