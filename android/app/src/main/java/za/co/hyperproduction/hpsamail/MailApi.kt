@@ -110,7 +110,8 @@ object MailApi {
         isStarred: Boolean? = null,
         isImportant: Boolean? = null,
         isArchived: Boolean? = null,
-        isTrashed: Boolean? = null
+        isTrashed: Boolean? = null,
+        folderKey: String? = null
     ): JSONObject {
         val payload = JSONObject()
         isRead?.let { payload.put("isRead", it) }
@@ -118,6 +119,7 @@ object MailApi {
         isImportant?.let { payload.put("isImportant", it) }
         isArchived?.let { payload.put("isArchived", it) }
         isTrashed?.let { payload.put("isTrashed", it) }
+        folderKey?.let { payload.put("folderKey", it) }
         return requestObject(context, "PATCH", "/api/threads/${URLEncoder.encode(id, "UTF-8")}", payload)
     }
 
