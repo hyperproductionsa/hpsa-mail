@@ -1,0 +1,21 @@
+name = "hpsa-mail-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-03"
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "hpsa-mail"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[[r2_buckets]]
+binding = "ATTACHMENTS"
+bucket_name = "hpsa-mail-attachments"
+
+[vars]
+BREVO_SENDER_NAME = "HPSA Mail"
