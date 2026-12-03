@@ -25,6 +25,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
@@ -704,6 +707,8 @@ private fun ComposeScreen(
     var recipientMenu by remember { mutableStateOf(false) }
     var composeMenu by remember { mutableStateOf(false) }
     var bodyFocused by remember { mutableStateOf(false) }
+    val bodyBringIntoViewRequester = remember { BringIntoViewRequester() }
+    var bodyTextLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var boldActive by remember { mutableStateOf(false) }
     var italicActive by remember { mutableStateOf(false) }
     var underlineActive by remember { mutableStateOf(false) }
@@ -730,11 +735,24 @@ private fun ComposeScreen(
     val composeScrollState = rememberScrollState()
     val composeTint = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
         .compositeOver(MaterialTheme.colorScheme.background)
-    val headerBackground = if (composeScrollState.value > 0)
-        MaterialTheme.colorScheme.background
-    else composeTint
-    LaunchedEffect(composeScrollState.value > 0) {
-        onHeaderScrolledChange(composeScrollState.value > 0)
+    // Keep the header fixed and only switch its surface once the From row
+    // has scrolled beneath it, matching the intended scroll transition.
+    val headerHasScrolled = composeScrollState.value >= with(androidx.compose.ui.platform.LocalDensity.current) { 72.dp.roundToPx() }
+    val headerBackground = if (headerHasScrolled) MaterialTheme.colorScheme.background else composeTint
+    LaunchedEffect(headerHasScrolled) {
+        onHeaderScrolledChange(headerHasScrolled)
+    }
+
+    // Bring the insertion point into view as the message grows, so typing
+    // never continues underneath the formatting bar or keyboard.
+    LaunchedEffect(body, bodyFocused, bodyTextLayout) {
+        if (bodyFocused && body.isNotEmpty()) {
+            val layout = bodyTextLayout
+            if (layout != null) {
+                val cursor = layout.getCursorRect(body.length)
+                bodyBringIntoViewRequester.bringIntoView(cursor)
+            }
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -894,8 +912,11 @@ private fun ComposeScreen(
             BasicTextField(
                 value = body,
                 onValueChange = { body = it },
-                modifier = Modifier.fillMaxWidth().heightIn(min = if (quote != null) 40.dp else 280.dp).padding(top = 12.dp)
+                modifier = Modifier.fillMaxWidth().heightIn(min = if (quote != null) 40.dp else 280.dp)
+                    .padding(top = 12.dp)
+                    .bringIntoViewRequester(bodyBringIntoViewRequester)
                     .onFocusChanged { bodyFocused = it.isFocused },
+                onTextLayout = { bodyTextLayout = it },
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = MaterialTheme.colorScheme.onSurface, lineHeight = 24.sp
                 ),
