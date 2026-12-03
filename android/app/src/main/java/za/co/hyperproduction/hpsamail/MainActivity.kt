@@ -252,7 +252,7 @@ private fun HpsaMailApp() {
 
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = if (screen == MailScreen.Compose && !systemDark && !composeHeaderScrolled)
+            color = if (screen == MailScreen.Compose && !composeHeaderScrolled)
                 MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
             else MaterialTheme.colorScheme.background
         ) {
@@ -726,8 +726,7 @@ private fun ComposeScreen(
 
     val composeScrollState = rememberScrollState()
     val dark = isSystemInDarkTheme()
-    val composeTint = if (dark) MaterialTheme.colorScheme.background
-        else MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+    val composeTint = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
     val headerBackground = if (composeScrollState.value > 0)
         MaterialTheme.colorScheme.background
     else composeTint
