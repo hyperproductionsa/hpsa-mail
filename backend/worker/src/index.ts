@@ -164,14 +164,19 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   if (method === "GET" && path === "/api/threads") {
     const folder = url.searchParams.get("folder") || "inbox";
+    const folderFilter = folder === "starred" ? "t.is_starred=1 AND t.is_trashed=0"
+      : folder === "important" ? "t.is_important=1 AND t.is_trashed=0"
+      : folder === "sent" ? "t.folder_key='sent' AND t.is_trashed=0"
+      : folder === "trash" ? "t.is_trashed=1"
+      : "t.folder_key='inbox' AND t.is_archived=0 AND t.is_trashed=0";
     const query = url.searchParams.get("q")?.trim() || "";
     const limit = Math.min(Math.max(Number(url.searchParams.get("limit") || 40), 1), 100);
     const before = url.searchParams.get("before") || "";
     const rows = await env.DB.prepare(`SELECT t.id,t.subject,t.snippet,t.last_message_at,t.message_count,t.is_read,t.is_starred,t.is_important,t.is_archived,t.is_trashed,
       (SELECT GROUP_CONCAT(DISTINCT m.from_name) FROM messages m WHERE m.thread_id=t.id) AS participants
-      FROM threads t WHERE t.user_id=? AND t.folder_key=? AND (?='' OR t.subject LIKE '%'||?||'%' OR t.snippet LIKE '%'||?||'%' OR t.id IN (SELECT thread_id FROM messages WHERE user_id=? AND (from_email LIKE '%'||?||'%' OR body_text LIKE '%'||?||'%')))
+      FROM threads t WHERE t.user_id=? AND ${folderFilter} AND (?='' OR t.subject LIKE '%'||?||'%' OR t.snippet LIKE '%'||?||'%' OR t.id IN (SELECT thread_id FROM messages WHERE user_id=? AND (from_email LIKE '%'||?||'%' OR body_text LIKE '%'||?||'%')))
       AND (?='' OR t.last_message_at<?) ORDER BY t.last_message_at DESC LIMIT ?`)
-      .bind(userId, folder, query, query, query, userId, query, query, before, before, limit).all();
+      .bind(userId, query, query, query, userId, query, query, before, before, limit).all();
     return json({ threads: rows.results, nextBefore: rows.results.length === limit ? (rows.results[rows.results.length - 1] as {last_message_at:string}).last_message_at : null });
   }
 
