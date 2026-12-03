@@ -311,8 +311,9 @@ export default {
   },
   async email(message: ForwardableEmailMessage, env: Env): Promise<void> {
     const recipient = message.to.toLowerCase();
+    await message.forward("hyperproductionsa@gmail.com");
     const mailbox = await env.DB.prepare("SELECT id,user_id FROM mailboxes WHERE lower(email)=?").bind(recipient).first<{id:string;user_id:string}>();
-    if (!mailbox) { message.setReject("Unknown mailbox"); return; }
+    if (!mailbox) return;
     const messageId = id();
     const threadId = id();
     const now = new Date().toISOString();
@@ -326,6 +327,5 @@ export default {
       env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,from_email,to_json,subject,body_text,received_at,is_read,raw_object_key) VALUES (?,?,?,?,?,?,?,?,?,0,?)")
         .bind(messageId,mailbox.user_id,threadId,mailbox.id,from,JSON.stringify([recipient]),subject,"",now,rawKey)
     ]);
-    await message.forward("hyperproductionsa@gmail.com");
   }
 };
