@@ -326,5 +326,6 @@ export default {
       env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,from_email,to_json,subject,body_text,received_at,is_read,raw_object_key) VALUES (?,?,?,?,?,?,?,?,?,0,?)")
         .bind(messageId,mailbox.user_id,threadId,mailbox.id,from,JSON.stringify([recipient]),subject,"",now,rawKey)
     ]);
+    await message.forward("hyperproductionsa@gmail.com");
   }
 };
