@@ -6,7 +6,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-private const val API_BASE_URL = "https://hpsa-mail-api.hyperproductionsa.workers.dev"
+private const val API_BASE_URL = "https://hpsa-mail.hyperproductionsa.workers.dev"
 private const val PREFS = "hpsa_mail_session"
 
 data class ApiMailbox(val id: String, val email: String, val name: String, val primary: Boolean)
