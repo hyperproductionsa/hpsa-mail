@@ -683,7 +683,7 @@ private fun InboxScreen(
     var accountOpen by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    val folders = listOf("Inbox", "Starred", "Important", "Sent", "Trash")
+    val folders = listOf("Inbox", "Starred", "Important", "Sent", "Drafts", "Spam", "Trash")
 
     val visibleThreads = threads.mapIndexed { index, thread -> index to thread }.filter { (_, thread) ->
         val inFolder = when (selectedFolder) {
@@ -712,6 +712,8 @@ private fun InboxScreen(
                         "Starred" -> Icons.Default.Star
                         "Important" -> Icons.Default.LabelImportant
                         "Sent" -> Icons.Default.Send
+                        "Drafts" -> Icons.Default.Edit
+                        "Spam" -> Icons.Default.LabelImportant
                         "Trash" -> Icons.Default.DeleteOutline
                         else -> Icons.Default.Inbox
                     }
@@ -1104,6 +1106,7 @@ private fun ThreadScreen(
 @Composable
 private fun ComposeScreen(
     mode: ComposeMode,
+    draft: JSONObject? = null,
     mailboxes: List<ApiMailbox>,
     selectedMailboxId: String,
     onMailboxChange: (String) -> Unit,
@@ -1117,10 +1120,12 @@ private fun ComposeScreen(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val composeScope = rememberCoroutineScope()
-    val draftId = remember { java.util.UUID.randomUUID().toString() }
+    val draftId = remember(draft) { draft?.optString("id")?.takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString() }
     var currentMode by remember { mutableStateOf(mode) }
-    val selectedRecipients = remember(mode, initialTo) { mutableStateListOf<Pair<String, String>>().apply {
-        if (initialTo.isNotBlank()) add(initialTo to initialTo)
+    val selectedRecipients = remember(mode, initialTo, draft) { mutableStateListOf<Pair<String, String>>().apply {
+        val savedTo = runCatching { JSONArray(draft?.optString("to_json") ?: "[]") }.getOrDefault(JSONArray())
+        for (i in 0 until savedTo.length()) savedTo.optString(i).takeIf { it.isNotBlank() }?.let { add(it to it) }
+        if (isEmpty() && initialTo.isNotBlank()) add(initialTo to initialTo)
     } }
     var recipientQuery by remember { mutableStateOf("") }
     var recipientPicking by remember { mutableStateOf(false) }
@@ -1149,9 +1154,9 @@ private fun ComposeScreen(
     var bcc by remember { mutableStateOf("") }
     var showCc by remember { mutableStateOf(false) }
     var showBcc by remember { mutableStateOf(false) }
-    var subject by remember {
+    var subject by remember(mode, initialSubject, draft) {
         mutableStateOf(
-            when (mode) {
+            draft?.optString("subject")?.takeIf { it.isNotBlank() } ?: when (mode) {
                 ComposeMode.Reply, ComposeMode.ReplyAll ->
                     if (initialSubject.startsWith("Re:", true)) initialSubject else "Re: $initialSubject"
                 ComposeMode.Forward ->
@@ -1160,7 +1165,7 @@ private fun ComposeScreen(
             }
         )
     }
-    var body by remember { mutableStateOf("") }
+    var body by remember(draft) { mutableStateOf(draft?.optString("body_text").orEmpty()) }
     var uploadedAttachments by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var attachmentBusy by remember { mutableStateOf(false) }
     val attachmentPicker = androidx.activity.compose.rememberLauncherForActivityResult(
