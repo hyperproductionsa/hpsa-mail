@@ -257,7 +257,6 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
 }
 
 @Composable
-@Composable
 private fun LoginScreen(setupAvailable: Boolean, onAuthenticate: (String, String, Boolean, String) -> Unit, error: String, busy: Boolean) {
     var email by remember { mutableStateOf("contact@hyperproduction.co.za") }
     var password by remember { mutableStateOf("") }
