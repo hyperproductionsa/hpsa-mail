@@ -123,6 +123,8 @@ private fun ReplyActionIcon(all: Boolean, modifier: Modifier = Modifier, mirrore
     }
 }
 
+private data class MailAttachment(val id: String, val name: String, val contentType: String, val size: Long)
+
 private data class MailMessage(
     val sender: String,
     val email: String,
@@ -132,7 +134,8 @@ private data class MailMessage(
     val body: String,
     val avatar: Color,
     val quoted: QuoteNode? = null,
-    val rfcMessageId: String? = null
+    val rfcMessageId: String? = null,
+    val attachments: List<MailAttachment> = emptyList()
 )
 
 private data class QuoteNode(
@@ -294,9 +297,16 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
         val rawDate = row.optString("received_at").ifBlank { row.optString("sent_at") }
         val headers = runCatching { JSONObject(row.optString("headers_json", "{}")) }.getOrDefault(JSONObject())
         val messageId = headers.optString("messageId").ifBlank { row.optString("provider_message_id") }
+        val attachmentRows = runCatching { JSONArray(row.optString("attachment_json", "[]")) }.getOrDefault(JSONArray())
+        val attachments = buildList {
+            for (i in 0 until attachmentRows.length()) {
+                val item = attachmentRows.optJSONObject(i) ?: continue
+                add(MailAttachment(item.optString("id"), item.optString("name"), item.optString("contentType"), item.optLong("size")))
+            }
+        }
         messagesById[messageId] = MailMessage(sender, from, to, formatMailDate(rawDate),
             body.lineSequence().firstOrNull().orEmpty(), body, Color(0xFF756D18),
-            rfcMessageId = messageId.takeIf { it.isNotBlank() })
+            rfcMessageId = messageId.takeIf { it.isNotBlank() }, attachments = attachments)
     }
     val rowByMessageId = parsedRows.associateBy { row ->
         val headers = runCatching { JSONObject(row.optString("headers_json", "{}")) }.getOrDefault(JSONObject())
@@ -977,7 +987,8 @@ private fun ThreadScreen(
     onReplyAll: () -> Unit,
     onForward: () -> Unit,
     onDelete: () -> Unit,
-    onMarkUnread: () -> Unit
+    onMarkUnread: () -> Unit,
+    onDownloadAttachment: (MailAttachment) -> Unit
 ) {
     var important by remember { mutableStateOf(true) }
     val initiallyExpanded = remember(thread) {
@@ -1041,6 +1052,23 @@ private fun ThreadScreen(
                     if (isExpanded) {
                         Text(message.body, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
                             fontSize = 14.sp, lineHeight = 22.sp, color = MaterialTheme.colorScheme.onSurface)
+                        message.attachments.forEach { attachment ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .clickable { onDownloadAttachment(attachment) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                    Text(attachment.name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${(attachment.size / 1024).coerceAtLeast(1)} KB", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Icon(Icons.Default.Download, contentDescription = "Download attachment", modifier = Modifier.size(18.dp))
+                            }
+                        }
                         if (message.quoted != null) {
                             var showQuotedText by remember(message) { mutableStateOf(false) }
                             TextButton(
