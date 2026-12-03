@@ -442,6 +442,9 @@ private fun HpsaMailApp() {
                 )
                 MailScreen.Compose -> ComposeScreen(
                     mode = composeMode,
+                    mailboxes = mailboxes,
+                    selectedMailboxId = selectedMailboxId,
+                    onMailboxChange = { selectedMailboxId = it },
                     initialTo = if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll) threads[selectedThread].messages.first().email else "",
                     initialSubject = if (composeMode != ComposeMode.New) threads[selectedThread].subject else "",
                     quote = if (composeMode != ComposeMode.New) {
@@ -829,6 +832,9 @@ private fun ThreadScreen(
 @Composable
 private fun ComposeScreen(
     mode: ComposeMode,
+    mailboxes: List<ApiMailbox>,
+    selectedMailboxId: String,
+    onMailboxChange: (String) -> Unit,
     initialTo: String,
     initialSubject: String,
     quote: QuoteNode?,
@@ -844,14 +850,25 @@ private fun ComposeScreen(
     } }
     var recipientQuery by remember { mutableStateOf("") }
     var recipientPicking by remember { mutableStateOf(false) }
-    val localContacts = remember {
-        initialThreads.flatMap { thread -> thread.messages.map { RecipientContact(it.sender, it.email) } }
-            .filter { it.email.contains("@") && it.email != "you@yourdomain.com" }
-            .distinctBy { it.email.lowercase() }
+    var matchingContacts by remember { mutableStateOf<List<RecipientContact>>(emptyList()) }
+    LaunchedEffect(recipientQuery) {
+        if (recipientQuery.isBlank()) {
+            matchingContacts = emptyList()
+        } else {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val rows = MailApi.contacts(context, recipientQuery)
+                    buildList {
+                        for (i in 0 until rows.length()) {
+                            val row = rows.optJSONObject(i) ?: continue
+                            add(RecipientContact(row.optString("name"), row.optString("email")))
+                        }
+                    }
+                }
+            }.onSuccess { matchingContacts = it }
+        }
     }
-    val matchingContacts = localContacts.filter {
-        it.name.contains(recipientQuery, ignoreCase = true) || it.email.contains(recipientQuery, ignoreCase = true)
-    }
+    val selectedMailbox = mailboxes.firstOrNull { it.id == selectedMailboxId }
     val queryIsEmail = android.util.Patterns.EMAIL_ADDRESS.matcher(recipientQuery.trim()).matches()
     val canAddTypedAddress = recipientQuery.isNotBlank() && !matchingContacts.any { it.email.equals(recipientQuery.trim(), true) } && !selectedRecipients.any { it.first.equals(recipientQuery.trim(), true) }
     var cc by remember { mutableStateOf("") }
@@ -972,7 +989,7 @@ private fun ComposeScreen(
             Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("From:", Modifier.width(52.dp), fontSize = 14.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("you@yourdomain.com", Modifier.weight(1f), fontSize = 15.sp,
+                Text(selectedMailbox?.email ?: "", Modifier.weight(1f), fontSize = 15.sp,
                     color = MaterialTheme.colorScheme.onSurface, maxLines = 1,
                     textAlign = TextAlign.Start,
                     overflow = TextOverflow.Ellipsis)
@@ -981,7 +998,12 @@ private fun ComposeScreen(
                         Icon(Icons.Default.ExpandMore, contentDescription = "Choose sending account")
                     }
                     DropdownMenu(expanded = fromMenu, onDismissRequest = { fromMenu = false }) {
-                        DropdownMenuItem(text = { Text("you@yourdomain.com") }, onClick = { fromMenu = false })
+                        mailboxes.forEach { mailbox ->
+                            DropdownMenuItem(
+                                text = { Text("${mailbox.name}  <${mailbox.email}>") },
+                                onClick = { onMailboxChange(mailbox.id); fromMenu = false }
+                            )
+                        }
                     }
                 }
             }
@@ -1259,7 +1281,7 @@ private fun ComposeScreen(
             title = { Text("Send from") },
             text = {
                 TextButton(onClick = { fromMenu = false }, modifier = Modifier.fillMaxWidth()) {
-                    Text("you@yourdomain.com")
+                    Text(selectedMailbox?.email ?: "")
                 }
             },
             confirmButton = { TextButton(onClick = { fromMenu = false }) { Text("Close") } }
