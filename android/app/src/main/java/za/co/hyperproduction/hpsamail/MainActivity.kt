@@ -593,7 +593,7 @@ private fun HpsaMailApp() {
                     onModeChange = { composeMode = it },
                     onHeaderScrolledChange = { composeHeaderScrolled = it },
                     onBack = { back() },
-                    onSend = { to, cc, bcc, subject, body, quote ->
+                    onSend = { to, cc, bcc, subject, body, quote, attachmentIds ->
                         scope.launch {
                             runCatching {
                                 withContext(Dispatchers.IO) {
@@ -603,7 +603,8 @@ private fun HpsaMailApp() {
                                     MailApi.send(context, selectedMailboxId, recipients, subject, body + (quote?.let { "\n\n" + quoteAsPlainText(it) } ?: ""),
                                         if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.id else null,
                                         ccRecipients, bccRecipients,
-                                        "<div>${escapeMailHtml(body).replace("\n", "<br>")}</div>" + (quote?.let { quoteAsHtml(it) } ?: ""))
+                                        "${escapeMailHtml(body).replace("\n", "<br>")}" + (quote?.let { quoteAsHtml(it) } ?: ""),
+                                        attachmentIds)
                                 }
                             }.onSuccess {
                                 val folder = if (composeMode == ComposeMode.New) "inbox" else "sent"
