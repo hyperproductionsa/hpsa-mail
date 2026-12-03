@@ -686,7 +686,6 @@ private fun HpsaMailApp() {
                                 }
                             }.onSuccess {
                                 selectedDraft = null
-                                val folder = "sent"
                                 runCatching {
                                     withContext(Dispatchers.IO) {
                                         val result = MailApi.threads(context, "sent", mailboxId = selectedMailboxId)
@@ -694,7 +693,9 @@ private fun HpsaMailApp() {
                                         buildList { for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { add(mailThreadFromSummary(it)) } }
                                     }
                                 }.onSuccess { threads = it }
-                                screen = if (composeMode != ComposeMode.New) MailScreen.Thread else MailScreen.Inbox
+                                selectedFolder = "Sent"
+                                selectedThread = 0
+                                screen = MailScreen.Inbox
                             }.onFailure { authError = it.message ?: "Unable to send message" }
                         }
 
