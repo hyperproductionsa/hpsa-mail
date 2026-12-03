@@ -103,20 +103,33 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail("A valid email address is required");
     if (!input.password || input.password.length < 12) return fail("Password must be at least 12 characters");
     const userId = id();
+    const isHpsaPrimary = email === "contact@hyperproduction.co.za";
+    const displayName = isHpsaPrimary ? "Hyper Production (SA)" : (input.displayName?.trim() || email);
     const credential = await passwordHash(input.password);
+    const mailboxIdentities = isHpsaPrimary ? [
+      { email: "contact@hyperproduction.co.za", name: "Hyper Production (SA)", primary: true },
+      { email: "demo@hyperproduction.co.za", name: "Demo Dept", primary: false },
+      { email: "legal@hyperproduction.co.za", name: "Legal Dept", primary: false },
+      { email: "info@hyperproduction.co.za", name: "Mahlogonolo Dinake", primary: false },
+      { email: "shop@hyperproduction.co.za", name: "Mahlogonolo Dinake", primary: false },
+      { email: "promo@hyperproduction.co.za", name: "Promo Dept", primary: false },
+      { email: "services@hyperproduction.co.za", name: "Service Dept", primary: false }
+    ] : [{ email, name: displayName, primary: true }];
     try {
       await env.DB.prepare("INSERT INTO users (id,email,display_name,password_salt,password_hash,created_at) VALUES (?,?,?,?,?,?)")
-        .bind(userId, email, input.displayName?.trim() || email, credential.salt, credential.hash, new Date().toISOString()).run();
+        .bind(userId, email, displayName, credential.salt, credential.hash, new Date().toISOString()).run();
+      const now = new Date().toISOString();
       await env.DB.batch([
-        env.DB.prepare("INSERT INTO mailboxes (id,user_id,email,name,is_primary,created_at) VALUES (?,?,?,?,1,?)").bind(id(), userId, email, input.displayName?.trim() || email, new Date().toISOString()),
-        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Inbox", "inbox", new Date().toISOString()),
-        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Sent", "sent", new Date().toISOString()),
-        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Drafts", "drafts", new Date().toISOString()),
-        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Trash", "trash", new Date().toISOString()),
-        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Spam", "spam", new Date().toISOString())
+        ...mailboxIdentities.map(mailbox => env.DB.prepare("INSERT INTO mailboxes (id,user_id,email,name,is_primary,created_at) VALUES (?,?,?,?,?,?)")
+          .bind(id(), userId, mailbox.email, mailbox.name, mailbox.primary ? 1 : 0, now)),
+        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Inbox", "inbox", now),
+        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Sent", "sent", now),
+        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Drafts", "drafts", now),
+        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Trash", "trash", now),
+        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Spam", "spam", now)
       ]);
     } catch { return fail("An account with that email may already exist", 409); }
-    return json({ token: await issueToken(userId, env.AUTH_SECRET), user: { id: userId, email, displayName: input.displayName || email } }, 201);
+    return json({ token: await issueToken(userId, env.AUTH_SECRET), user: { id: userId, email, displayName } }, 201);
   }
 
   if (method === "POST" && path === "/api/auth/login") {
