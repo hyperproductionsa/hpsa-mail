@@ -70,7 +70,7 @@ async function verifyToken(token: string, secret: string): Promise<string | null
 }
 async function passwordHash(password: string, salt = crypto.getRandomValues(new Uint8Array(16))): Promise<{ salt: string; hash: string }> {
   const material = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 210000, hash: "SHA-256" }, material, 256);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" }, material, 256);
   return { salt: b64url(salt), hash: b64url(new Uint8Array(bits)) };
 }
 async function authenticate(request: Request, env: Env): Promise<string | null> {
