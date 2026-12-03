@@ -77,7 +77,7 @@ class MailSyncWorker(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_email)
+            .setSmallIcon(R.drawable.ic_notification_mail)
             .setContentTitle(item.optString("subject").ifBlank { "New email" })
             .setContentText(item.optString("snippet").ifBlank { "You have a new message" })
             .setContentIntent(pendingIntent)
