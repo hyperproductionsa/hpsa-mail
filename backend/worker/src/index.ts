@@ -96,24 +96,25 @@ async function sendViaBrevoSmtp(
     throw new Error("Brevo SMTP credentials are not configured");
   }
 
-  // Port 587 uses STARTTLS. BCC recipients are delivered through SMTP RCPT TO,
-  // but the library also creates a BCC header unless one is supplied. Keep the
-  // header generic so blind-copy addresses never appear in the message headers.
-  await WorkerMailer.send(
-    {
-      host: "smtp-relay.brevo.com",
-      port: 587,
-      secure: false,
-      startTls: true,
-      authType: "plain",
-      credentials: {
-        username: env.BREVO_SMTP_USERNAME,
-        password: env.BREVO_SMTP_KEY
-      },
-      socketTimeoutMs: 20000,
-      responseTimeoutMs: 30000
+  // BCC recipients are delivered through SMTP RCPT TO. The library also
+  // generates a BCC header, so override it with a generic group to protect
+  // blind-copy addresses from appearing in the delivered message headers.
+  const mailer = await WorkerMailer.connect({
+    host: "smtp-relay.brevo.com",
+    port: 587,
+    secure: false,
+    startTls: true,
+    authType: "plain",
+    credentials: {
+      username: env.BREVO_SMTP_USERNAME,
+      password: env.BREVO_SMTP_KEY
     },
-    {
+    socketTimeoutMs: 20000,
+    responseTimeoutMs: 30000
+  });
+
+  try {
+    await mailer.send({
       from: { email: senderEmail, name: senderName || env.BREVO_SENDER_NAME || "HPSA Mail" },
       to,
       ...(cc.length ? { cc } : {}),
@@ -125,8 +126,10 @@ async function sendViaBrevoSmtp(
         "Message-ID": rfcMessageId,
         ...(bcc.length ? { "BCC": "undisclosed-recipients:;" } : {})
       }
-    }
-  );
+    });
+  } finally {
+    await mailer.close();
+  }
 }
 
 async function api(request: Request, env: Env): Promise<Response> {
@@ -291,8 +294,8 @@ async function api(request: Request, env: Env): Promise<Response> {
     await env.DB.batch([
       env.DB.prepare("INSERT INTO threads (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key) VALUES (?,?,?,?,?,?,1,1,'sent') ON CONFLICT(id) DO UPDATE SET snippet=excluded.snippet,last_message_at=excluded.last_message_at,message_count=threads.message_count+1")
         .bind(threadId,userId,input.mailboxId,input.subject || "(no subject)",(input.bodyText || "").slice(0,180),now),
-      env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,provider_message_id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,sent_at,is_read) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)")
-        .bind(messageId,userId,threadId,input.mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(input.to),JSON.stringify(input.cc||[]),JSON.stringify(input.bcc||[]),input.subject || "",input.bodyText || "",input.bodyHtml || "",now),
+      env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,provider_message_id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,sent_at,is_read,headers_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)")
+        .bind(messageId,userId,threadId,input.mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(input.to),JSON.stringify(input.cc||[]),JSON.stringify(input.bcc||[]),input.subject || "",input.bodyText || "",input.bodyHtml || "",now,JSON.stringify({messageId:rfcMessageId,inReplyTo:"",references:[]})),
       ...(input.draftId ? [env.DB.prepare("DELETE FROM drafts WHERE id=? AND user_id=?").bind(input.draftId,userId)] : [])
     ]);
     return json({ ok: true, threadId, messageId, rfcMessageId }, 202);
