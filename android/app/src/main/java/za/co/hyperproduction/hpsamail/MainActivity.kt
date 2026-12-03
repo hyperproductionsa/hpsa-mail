@@ -257,6 +257,7 @@ private fun HpsaMailApp() {
             modifier = Modifier.fillMaxSize(),
             color = if (screen == MailScreen.Compose && !composeHeaderScrolled)
                 MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                    .compositeOver(MaterialTheme.colorScheme.background)
             else MaterialTheme.colorScheme.background
         ) {
             Box(
