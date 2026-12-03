@@ -229,6 +229,15 @@ private fun mailThreadFromSummary(row: JSONObject): MailThread {
         messages = listOf(preview), id = row.optString("id"))
 }
 
+private fun mailThreadFromDraft(row: JSONObject): MailThread {
+    val subject = row.optString("subject").ifBlank { "(no subject)" }
+    val snippet = row.optString("body_text").replace("\\s+".toRegex(), " ").take(180).ifBlank { "Draft" }
+    val time = formatMailDate(row.optString("updated_at"))
+    val preview = MailMessage("Draft", "", "you", time, snippet, snippet, Color(0xFF756D18))
+    return MailThread(subject, "Draft", time, snippet, Color(0xFF756D18),
+        unread = false, starred = false, important = false,
+        messages = listOf(preview), id = "draft:" + row.optString("id"))
+}
 private fun quoteAsPlainText(node: QuoteNode, depth: Int = 0): String {
     val sender = node.message.sender.ifBlank { node.message.email }
     val prefix = "> ".repeat(depth + 1)
@@ -427,6 +436,7 @@ private fun HpsaMailApp() {
         var mailboxes by remember { mutableStateOf<List<ApiMailbox>>(emptyList()) }
         var accountProfile by remember { mutableStateOf(JSONObject()) }
         var selectedMailboxId by remember { mutableStateOf("") }
+        var selectedDraft by remember { mutableStateOf<JSONObject?>(null) }
         var selectedThread by remember { mutableIntStateOf(0) }
         LaunchedEffect(authenticated, selectedFolder, selectedMailboxId) {
             if (authenticated) {
@@ -443,12 +453,20 @@ private fun HpsaMailApp() {
                             "Sent" -> "sent"
                             "Trash" -> "trash"
                             "Spam" -> "spam"
+                            "Drafts" -> "drafts"
                             else -> "inbox"
                         }
-                        val inbox = MailApi.threads(context, folderKey, mailboxId = activeMailboxId)
-                        val rows = inbox.optJSONArray("threads") ?: JSONArray()
-                        val parsed = buildList {
-                            for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { add(mailThreadFromSummary(it)) }
+                        val parsed = if (selectedFolder == "Drafts") {
+                            val draftRows = MailApi.drafts(context, activeMailboxId)
+                            buildList {
+                                for (i in 0 until draftRows.length()) draftRows.optJSONObject(i)?.let { add(mailThreadFromDraft(it)) }
+                            }
+                        } else {
+                            val inbox = MailApi.threads(context, folderKey, mailboxId = activeMailboxId)
+                            val rows = inbox.optJSONArray("threads") ?: JSONArray()
+                            buildList {
+                                for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { add(mailThreadFromSummary(it)) }
+                            }
                         }
                         Pair(Triple(profile, boxes, parsed), activeMailboxId)
                     }
@@ -515,7 +533,22 @@ private fun HpsaMailApp() {
                     onOpen = { index ->
                         selectedThread = index
                         val threadId = threads.getOrNull(index)?.id
-                        if (threadId != null) {
+                        if (threadId?.startsWith("draft:") == true) {
+                            scope.launch {
+                                runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        val rows = MailApi.drafts(context, selectedMailboxId)
+                                        (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+                                            .firstOrNull { it.optString("id") == threadId.removePrefix("draft:") }
+                                    }
+                                }.onSuccess { draft ->
+                                    selectedDraft = draft
+                                    composeMode = ComposeMode.New
+                                    composeHeaderScrolled = false
+                                    screen = MailScreen.Compose
+                                }.onFailure { authError = it.message ?: "Unable to open draft" }
+                            }
+                        } else if (threadId != null) {
                             scope.launch {
                                 runCatching { withContext(Dispatchers.IO) { MailApi.thread(context, threadId, selectedMailboxId) } }
                                     .onSuccess { data ->
@@ -529,7 +562,7 @@ private fun HpsaMailApp() {
                             }
                         } else screen = MailScreen.Thread
                     },
-                    onCompose = { composeHeaderScrolled = false; composeMode = ComposeMode.New; screen = MailScreen.Compose },
+                    onCompose = { selectedDraft = null; composeHeaderScrolled = false; composeMode = ComposeMode.New; screen = MailScreen.Compose },
                     profileName = accountProfile.optString("displayName").ifBlank { accountProfile.optString("display_name") },
                     primaryEmail = accountProfile.optString("email"),
                     activeMailbox = mailboxes.firstOrNull { it.id == selectedMailboxId },
@@ -581,6 +614,7 @@ private fun HpsaMailApp() {
                 )
                 MailScreen.Compose -> ComposeScreen(
                     mode = composeMode,
+                    draft = selectedDraft,
                     mailboxes = mailboxes,
                     selectedMailboxId = selectedMailboxId,
                     onMailboxChange = { selectedMailboxId = it },
@@ -607,7 +641,8 @@ private fun HpsaMailApp() {
                                         attachmentIds, draftId)
                                 }
                             }.onSuccess {
-                                val folder = if (composeMode == ComposeMode.New) "inbox" else "sent"
+                                selectedDraft = null
+                                val folder = "sent"
                                 runCatching {
                                     withContext(Dispatchers.IO) {
                                         val result = MailApi.threads(context, "sent", mailboxId = selectedMailboxId)
