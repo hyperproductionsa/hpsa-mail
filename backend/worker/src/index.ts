@@ -40,6 +40,10 @@ function bytesToBase64(bytes: Uint8Array): string {
   }
   return btoa(binary);
 }
+async function sha256Hex(value: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+}
 function b64url(bytes: Uint8Array): string {
   let binary = "";
   bytes.forEach(byte => binary += String.fromCharCode(byte));
@@ -221,11 +225,28 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   if (method === "POST" && path === "/api/auth/login") {
     const input = await body<{ email: string; password: string }>(request);
+    const email = input.email?.trim().toLowerCase() || "";
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    const attemptKey = await sha256Hex(email + "|" + ip);
+    const now = new Date().toISOString();
+    const activeLock = await env.DB.prepare("SELECT locked_until FROM login_attempts WHERE attempt_key=? AND locked_until>?").bind(attemptKey,now).first<{locked_until:string}>();
+    if (activeLock) return fail("Too many login attempts. Try again later.",429);
     const user = await env.DB.prepare("SELECT id,password_salt,password_hash,email,display_name FROM users WHERE email=? AND status='active'")
-      .bind(input.email?.trim().toLowerCase()).first<{ id: string; password_salt: string; password_hash: string; email: string; display_name: string }>();
-    if (!user) return fail("Invalid email or password", 401);
-    const computed = await passwordHash(input.password || "", fromB64url(user.password_salt));
-    if (computed.hash !== user.password_hash) return fail("Invalid email or password", 401);
+      .bind(email).first<{ id: string; password_salt: string; password_hash: string; email: string; display_name: string }>();
+    const computed = user ? await passwordHash(input.password || "", fromB64url(user.password_salt)) : null;
+    if (!user || computed?.hash !== user.password_hash) {
+      const windowStart = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+      await env.DB.prepare("INSERT INTO login_attempts (attempt_key,window_started_at,attempt_count,updated_at) VALUES (?,?,1,?) ON CONFLICT(attempt_key) DO UPDATE SET attempt_count=CASE WHEN login_attempts.window_started_at<? THEN 1 ELSE login_attempts.attempt_count+1 END,window_started_at=CASE WHEN login_attempts.window_started_at<? THEN excluded.window_started_at ELSE login_attempts.window_started_at END,updated_at=excluded.updated_at")
+        .bind(attemptKey,now,now,windowStart,windowStart).run();
+      const attempts = await env.DB.prepare("SELECT attempt_count FROM login_attempts WHERE attempt_key=?").bind(attemptKey).first<{attempt_count:number}>();
+      if ((attempts?.attempt_count || 0) >= 5) {
+        const lockedUntil = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+        await env.DB.prepare("UPDATE login_attempts SET locked_until=?,updated_at=? WHERE attempt_key=?").bind(lockedUntil,now,attemptKey).run();
+        return fail("Too many login attempts. Try again in 15 minutes.",429);
+      }
+      return fail("Invalid email or password", 401);
+    }
+    await env.DB.prepare("DELETE FROM login_attempts WHERE attempt_key=?").bind(attemptKey).run();
     return json({ token: await issueToken(user.id, env.AUTH_SECRET), user: { id: user.id, email: user.email, displayName: user.display_name } });
   }
 
