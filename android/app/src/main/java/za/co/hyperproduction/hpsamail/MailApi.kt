@@ -86,14 +86,17 @@ object MailApi {
 
     fun folders(context: Context): JSONArray = requestArray(context, "GET", "/api/folders")
 
-    fun threads(context: Context, folder: String = "inbox", query: String = ""): JSONObject {
+    fun threads(context: Context, folder: String = "inbox", query: String = "", mailboxId: String = ""): JSONObject {
         val f = URLEncoder.encode(folder.lowercase(), "UTF-8")
         val q = URLEncoder.encode(query, "UTF-8")
-        return requestObject(context, "GET", "/api/threads?folder=$f&q=$q")
+        val mailbox = if (mailboxId.isBlank()) "" else "&mailboxId=" + URLEncoder.encode(mailboxId, "UTF-8")
+        return requestObject(context, "GET", "/api/threads?folder=$f&q=$q$mailbox")
     }
 
-    fun thread(context: Context, id: String): JSONObject =
-        requestObject(context, "GET", "/api/threads/${URLEncoder.encode(id, "UTF-8")}")
+    fun thread(context: Context, id: String, mailboxId: String = ""): JSONObject {
+        val mailbox = if (mailboxId.isBlank()) "" else "?mailboxId=" + URLEncoder.encode(mailboxId, "UTF-8")
+        return requestObject(context, "GET", "/api/threads/${URLEncoder.encode(id, "UTF-8")}$mailbox")
+    }
 
     fun contacts(context: Context, query: String): JSONArray {
         val q = URLEncoder.encode(query, "UTF-8")
@@ -121,6 +124,83 @@ object MailApi {
     fun saveContact(context: Context, name: String, email: String): JSONObject =
         requestObject(context, "POST", "/api/contacts", JSONObject().put("name", name).put("email", email))
 
+    fun drafts(context: Context, mailboxId: String = ""): JSONArray {
+        val query = if (mailboxId.isBlank()) "" else "?mailboxId=" + URLEncoder.encode(mailboxId, "UTF-8")
+        return requestArray(context, "GET", "/api/drafts$query")
+    }
+
+    fun saveDraft(
+        context: Context, mailboxId: String, id: String? = null, threadId: String? = null,
+        to: List<String> = emptyList(), cc: List<String> = emptyList(), bcc: List<String> = emptyList(),
+        subject: String = "", bodyText: String = "", bodyHtml: String = "", attachments: List<String> = emptyList()
+    ): JSONObject {
+        val payload = JSONObject()
+            .put("mailboxId", mailboxId).put("to", JSONArray(to)).put("cc", JSONArray(cc))
+            .put("bcc", JSONArray(bcc)).put("subject", subject).put("bodyText", bodyText)
+            .put("bodyHtml", bodyHtml).put("attachments", JSONArray(attachments))
+        if (!id.isNullOrBlank()) payload.put("id", id)
+        if (!threadId.isNullOrBlank()) payload.put("threadId", threadId)
+        if (attachmentIds.isNotEmpty()) payload.put("attachmentIds", JSONArray(attachmentIds))
+        if (!draftId.isNullOrBlank()) payload.put("draftId", draftId)
+        return requestObject(context, "POST", "/api/drafts", payload)
+    }
+
+    fun deleteDraft(context: Context, id: String): JSONObject =
+        requestObject(context, "DELETE", "/api/drafts/${URLEncoder.encode(id, "UTF-8")}")
+
+    fun uploadAttachment(context: Context, uri: android.net.Uri): JSONObject {
+        val resolver = context.contentResolver
+        val fileName = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null } ?: "attachment"
+        val contentType = resolver.getType(uri) ?: "application/octet-stream"
+        val boundary = "HPSAMail-${java.util.UUID.randomUUID()}"
+        val connection = (URL(API_BASE_URL + "/api/attachments").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20000
+            readTimeout = 60000
+            doOutput = true
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            token(context)?.let { setRequestProperty("Authorization", "Bearer $it") }
+        }
+        try {
+            connection.outputStream.use { output ->
+                output.write("--$boundary\\r\\n".toByteArray())
+                output.write("Content-Disposition: form-data; name=\\"file\\"; filename=\\"${fileName.replace("\\", "_").replace("\\\"", "_")}\\"\\r\\n".toByteArray())
+                output.write("Content-Type: $contentType\\r\\n\\r\\n".toByteArray())
+                resolver.openInputStream(uri)?.use { input -> input.copyTo(output) }
+                    ?: throw IllegalStateException("Unable to read selected attachment")
+                output.write("\\r\\n--$boundary--\\r\\n".toByteArray())
+            }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                val error = runCatching { JSONObject(response).optString("error") }.getOrNull().orEmpty()
+                throw IllegalStateException(error.ifBlank { "Attachment upload failed ($code)" })
+            }
+            return JSONObject(response)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    fun downloadAttachment(context: Context, id: String): ByteArray {
+        val connection = (URL(API_BASE_URL + "/api/attachments/" + URLEncoder.encode(id, "UTF-8")).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 15000
+            readTimeout = 60000
+            token(context)?.let { setRequestProperty("Authorization", "Bearer $it") }
+        }
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) throw IllegalStateException("Attachment download failed ($code)")
+            return connection.inputStream.use { it.readBytes() }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     fun send(
         context: Context,
         mailboxId: String,
@@ -130,7 +210,9 @@ object MailApi {
         threadId: String? = null,
         cc: List<String> = emptyList(),
         bcc: List<String> = emptyList(),
-        bodyHtml: String? = null
+        bodyHtml: String? = null,
+        attachmentIds: List<String> = emptyList(),
+        draftId: String? = null
     ): JSONObject {
         val payload = JSONObject()
             .put("mailboxId", mailboxId)
