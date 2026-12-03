@@ -478,8 +478,10 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   if (method === "GET" && path === "/api/sync") {
     const since = url.searchParams.get("since") || "1970-01-01T00:00:00.000Z";
-    const rows = await env.DB.prepare("SELECT id,subject,snippet,last_message_at,message_count,is_read,is_starred,is_important,folder_key FROM threads WHERE user_id=? AND last_message_at>? ORDER BY last_message_at LIMIT 200")
-      .bind(userId,since).all();
+    const mailboxId = url.searchParams.get("mailboxId") || "";
+    if (mailboxId && !await env.DB.prepare("SELECT id FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(mailboxId,userId).first()) return fail("Mailbox not found",404);
+    const rows = await env.DB.prepare("SELECT id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,is_starred,is_important,folder_key FROM threads WHERE user_id=? AND (?='' OR mailbox_id=?) AND last_message_at>? ORDER BY last_message_at LIMIT 200")
+      .bind(userId,mailboxId,mailboxId,since).all();
     return json({ changes: rows.results, serverTime: new Date().toISOString() });
   }
 
