@@ -373,7 +373,7 @@ export default {
 
     const attachmentMetadata: Array<{id:string;name:string;contentType:string;size:number}> = [];
     const statements: D1PreparedStatement[] = [];
-    for (const [index, attachment] of (email.attachments || []).entries()) {
+    for (const [index, attachment] of (email.attachments || []).slice(0, 50).entries()) {
       const attachmentId = id();
       const fileName = attachment.filename || `attachment-${index + 1}`;
       const contentType = attachment.mimeType || "application/octet-stream";
@@ -397,7 +397,7 @@ export default {
       inReplyTo: email.inReplyTo || "",
       references,
       date: email.date || "",
-      replyTo: email.replyTo?.address || ""
+      replyTo: ""
     };
     const bodyText = email.text || "";
     const bodyHtml = email.html || "";
