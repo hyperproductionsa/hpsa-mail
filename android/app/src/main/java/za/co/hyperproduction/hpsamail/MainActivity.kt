@@ -902,7 +902,10 @@ private fun ComposeScreen(
                             recipientQuery = it
                             recipientPicking = it.isNotBlank()
                         },
-                        modifier = Modifier.widthIn(min = 100.dp).defaultMinSize(minHeight = 40.dp),
+                        modifier = Modifier.widthIn(min = 100.dp).defaultMinSize(minHeight = 40.dp)
+                            .onFocusChanged { focusState ->
+                                recipientPicking = focusState.isFocused || recipientQuery.isNotBlank()
+                            },
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                             color = MaterialTheme.colorScheme.onSurface,
