@@ -143,7 +143,9 @@
  $("signout").onclick=()=>{token="";sessionStorage.removeItem("hpsa_mail_token");showAuth();setAuthMode(false);};
  $("new-message").onclick=showCompose;$("close-compose").onclick=hideCompose;$("cancel-compose").onclick=hideCompose;$("send").onclick=send;
  let searchTimer; $("search").addEventListener("input",()=>{clearTimeout(searchTimer);searchTimer=setTimeout(loadThreads,250);});
- setAuthMode(!token);if(token){setAuthMode(false);boot();}
+ setAuthMode(false);
+ if(token){boot();}
+ else {request("/api/auth/status").then(status=>setAuthMode(!status.initialized)).catch(()=>setAuthMode(false));}
 })();
 </script>
 </body>
