@@ -24,6 +24,24 @@ Create a D1 database named `hpsa-mail` and an R2 bucket named `hpsa-mail-attachm
 
 The database schema is intentionally provisioned separately in the Cloudflare D1 console rather than committed as a SQL migration. The Worker expects tables for users, mailboxes, folders, threads, messages, contacts, drafts, attachments and device_tokens.
 
+## HPSA primary account and sender aliases
+
+Register the single account using `contact@hyperproduction.co.za` as the login email and `Hyper Production (SA)` as the display name. The registration handler provisions these seven sender identities under that one user:
+
+| Sender address | From display name | Role |
+|---|---|---|
+| contact@hyperproduction.co.za | Hyper Production (SA) | Primary |
+| demo@hyperproduction.co.za | Demo Dept | Alias |
+| legal@hyperproduction.co.za | Legal Dept | Alias |
+| info@hyperproduction.co.za | Mahlogonolo Dinake | Alias |
+| shop@hyperproduction.co.za | Mahlogonolo Dinake | Alias |
+| promo@hyperproduction.co.za | Promo Dept | Alias |
+| services@hyperproduction.co.za | Service Dept | Alias |
+
+Only the primary address is the account login. All seven identities are returned by `GET /api/mailboxes`, can be selected as the sender, and are matched by the inbound Email Routing handler. Each address must also be verified/authorized in Brevo before it can send outbound mail. Configure inbound routing for all seven addresses (or route the whole domain to the Worker).
+
+The account is not created in D1 until the primary account is registered with a password. Do not share the password in chat.
+
 ## Local development
 
 From this directory:
