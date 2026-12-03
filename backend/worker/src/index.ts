@@ -166,7 +166,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     const folder = url.searchParams.get("folder") || "inbox";
     const folderFilter = folder === "starred" ? "t.is_starred=1 AND t.is_trashed=0"
       : folder === "important" ? "t.is_important=1 AND t.is_trashed=0"
-      : folder === "sent" ? "t.folder_key='sent' AND t.is_trashed=0"
+      : folder === "sent" ? "EXISTS (SELECT 1 FROM messages sent_message WHERE sent_message.thread_id=t.id AND sent_message.sent_at IS NOT NULL) AND t.is_trashed=0"
       : folder === "trash" ? "t.is_trashed=1"
       : "t.folder_key='inbox' AND t.is_archived=0 AND t.is_trashed=0";
     const query = url.searchParams.get("q")?.trim() || "";
