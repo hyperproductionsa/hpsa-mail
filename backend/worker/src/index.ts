@@ -367,7 +367,7 @@ async function api(request: Request, env: Env): Promise<Response> {
   }
 
   if (method === "POST" && path === "/api/send") {
-    const input = await body<{ mailboxId: string; threadId?: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; bodyText: string; bodyHtml?: string; draftId?: string; attachmentIds?: string[] }>(request);
+    const input = await body<{ mailboxId: string; threadId?: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; bodyText: string; bodyHtml?: string; draftId?: string; attachmentIds?: string[]; idempotencyKey?: string }>(request);
     if (!input.to?.length || !input.subject?.trim() && !input.bodyText?.trim()) return fail("Recipients and message content are required");
     const mailbox = await env.DB.prepare("SELECT email,name FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(input.mailboxId,userId).first<{email:string;name:string}>();
     if (!mailbox) return fail("Mailbox not found",404);
@@ -413,13 +413,33 @@ async function api(request: Request, env: Env): Promise<Response> {
     const threadId = input.threadId || id();
     const messageId = id();
     const rfcMessageId = "<" + messageId + "@hyperproduction.co.za>";
-    await sendViaBrevoSmtp(env, mailbox.email, mailbox.name, to, cc, bcc,
+
+    const idempotencyKey = userId + ":" + (input.draftId || input.idempotencyKey || id());
+    const previousSend = await env.DB.prepare("SELECT status,thread_id,message_id FROM outbox WHERE idempotency_key=?")
+      .bind(idempotencyKey).first<{status:string;thread_id:string|null;message_id:string|null}>();
+    if (previousSend) {
+      if (previousSend.status === "accepted" || previousSend.status === "delivered") {
+        return json({ ok: true, duplicate: true, threadId: previousSend.thread_id, messageId: previousSend.message_id },202);
+      }
+      return fail("This message is already being processed or has an uncertain delivery result. Check Sent before retrying.",409);
+    }
+    const outboxId = id();
+    await env.DB.prepare("INSERT INTO outbox (id,user_id,mailbox_id,thread_id,idempotency_key,status,created_at,updated_at) VALUES (?,?,?,?,?,'processing',?,?)")
+      .bind(outboxId,userId,input.mailboxId,threadId,idempotencyKey,now,now).run();
+
+    try {
+      await sendViaBrevoSmtp(env, mailbox.email, mailbox.name, to, cc, bcc,
       input.subject || "(no subject)",
       input.bodyHtml || input.bodyText.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/\n/g,"<br>"),
       input.bodyText || "",
       rfcMessageId,
       threadingHeaders,
       outgoingAttachments);
+    } catch (error) {
+      await env.DB.prepare("UPDATE outbox SET status='failed',attempt_count=attempt_count+1,last_error=?,updated_at=? WHERE id=?")
+        .bind((error instanceof Error ? error.message : "SMTP delivery failed").slice(0,1000),new Date().toISOString(),outboxId).run();
+      throw error;
+    }
     await env.DB.batch([
       env.DB.prepare("INSERT INTO threads (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key) VALUES (?,?,?,?,?,?,1,1,'sent') ON CONFLICT(id) DO UPDATE SET snippet=excluded.snippet,last_message_at=excluded.last_message_at,message_count=threads.message_count+1")
         .bind(threadId,userId,input.mailboxId,input.subject || "(no subject)",(input.bodyText || "").slice(0,180),now),
@@ -428,7 +448,9 @@ async function api(request: Request, env: Env): Promise<Response> {
       ...attachmentIds.map(attachmentId => env.DB.prepare("UPDATE attachments SET message_id=?,draft_id=NULL WHERE id=? AND user_id=?").bind(messageId,attachmentId,userId)),
       ...(input.draftId ? [env.DB.prepare("DELETE FROM drafts WHERE id=? AND user_id=?").bind(input.draftId,userId)] : [])
     ]);
-    return json({ ok: true, threadId, messageId, rfcMessageId }, 202);
+    await env.DB.prepare("UPDATE outbox SET status='accepted',message_id=?,provider_message_id=?,accepted_at=?,updated_at=? WHERE id=?")
+      .bind(messageId,rfcMessageId,now,now,outboxId).run();
+    return json({ ok: true, threadId, messageId, rfcMessageId, idempotencyKey }, 202);
   }
 
   if (method === "PATCH" && path.startsWith("/api/threads/")) {
