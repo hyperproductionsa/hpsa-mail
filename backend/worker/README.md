@@ -9,7 +9,7 @@ Cloudflare Worker source for the HPSA Mail Android client.
 - Thread and message retrieval, pagination and search
 - Read, starred, important, archive and trash state
 - Draft persistence
-- Outbound email through Brevo's transactional email API
+- Outbound email through Brevo SMTP Relay (STARTTLS on port 587)
 - Inbound mail through the Worker Email Routing handler
 - Contacts and recipient autocomplete
 - Attachment storage in private R2 objects
@@ -20,9 +20,10 @@ Cloudflare Worker source for the HPSA Mail Android client.
 Create a D1 database named `hpsa-mail` and an R2 bucket named `hpsa-mail-attachments`. Set the D1 database ID in `wrangler.toml`. Configure these Worker secrets:
 
 - `AUTH_SECRET`: long random secret used to sign account tokens
-- `BREVO_API_KEY`: Brevo transactional API key
+- `BREVO_SMTP_USERNAME`: SMTP login shown in Brevo under SMTP & API settings
+- `BREVO_SMTP_KEY`: generated Brevo SMTP key (not the API key)
 
-The database schema is intentionally provisioned separately in the Cloudflare D1 console rather than committed as a SQL migration. The Worker expects tables for users, mailboxes, folders, threads, messages, contacts, drafts, attachments and device_tokens.
+The database schema is intentionally provisioned separately in the Cloudflare D1 console rather than committed as a SQL migration. The Worker expects the provisioned HPSA Mail D1 schema. Outbound mail is sent directly from the Worker to `smtp-relay.brevo.com:587` using STARTTLS; no SMTP server or mail credentials are placed in the Android app.
 
 ## HPSA primary account and sender aliases
 
