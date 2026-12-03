@@ -9,6 +9,7 @@ export interface Env {
   BREVO_SMTP_KEY?: string;
   OWNER_SETUP_SECRET?: string;
   APP_ORIGIN?: string;
+  ASSETS: Fetcher;
 }
 
 type AuthedRequest = Request & { userId?: string };
@@ -71,7 +72,11 @@ async function passwordHash(password: string, salt = crypto.getRandomValues(new 
 async function authenticate(request: Request, env: Env): Promise<string | null> {
   const value = request.headers.get("Authorization") || "";
   if (!value.startsWith("Bearer ")) return null;
-  return verifyToken(value.slice(7), env.AUTH_SECRET);
+  const userId = await verifyToken(value.slice(7), env.AUTH_SECRET);
+  if (!userId) return null;
+  const user = await env.DB.prepare("SELECT id FROM users WHERE id=? AND status='active'")
+    .bind(userId).first<{ id: string }>();
+  return user?.id || null;
 }
 async function body<T>(request: Request): Promise<T> {
   return await request.json() as T;
@@ -174,20 +179,26 @@ async function api(request: Request, env: Env): Promise<Response> {
       { email: "promo@hyperproduction.co.za", name: "Promo Dept", primary: false },
       { email: "services@hyperproduction.co.za", name: "Service Dept", primary: false }
     ];
-    await env.DB.batch([
-      ...mailboxIdentities.map(mailbox => env.DB.prepare(
-        "INSERT INTO mailboxes (id,user_id,email,name,is_primary,created_at) VALUES (?,?,?,?,?,?)"
-      ).bind(id(), userId, mailbox.email, mailbox.name, mailbox.primary ? 1 : 0, now)),
-      env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Inbox", "inbox", now),
-      env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Sent", "sent", now),
-      env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Drafts", "drafts", now),
-      env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Trash", "trash", now),
-      env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Spam", "spam", now)
-    ]);
+    try {
+      await env.DB.batch([
+        ...mailboxIdentities.map(mailbox => env.DB.prepare(
+          "INSERT INTO mailboxes (id,user_id,email,name,is_primary,created_at) VALUES (?,?,?,?,?,?)"
+        ).bind(id(), userId, mailbox.email, mailbox.name, mailbox.primary ? 1 : 0, now)),
+        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Inbox", "inbox", now),
+        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Sent", "sent", now),
+        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Drafts", "drafts", now),
+        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Trash", "trash", now),
+        env.DB.prepare("INSERT INTO folders (id,user_id,name,system_key,created_at) VALUES (?,?,?,?,?)").bind(id(), userId, "Spam", "spam", now)
+      ]);
+      } catch (error) {
+      // Do not leave a half-provisioned owner account if mailbox/folder setup fails.
+      await env.DB.prepare("DELETE FROM users WHERE id=?").bind(userId).run();
+      throw error;
+    }
     return json({ token: await issueToken(userId, env.AUTH_SECRET), user: { id: userId, email, displayName } }, 201);
   }
 
-    if (method === "POST" && path === "/api/auth/login") {
+  if (method === "POST" && path === "/api/auth/login") {
     const input = await body<{ email: string; password: string }>(request);
     const user = await env.DB.prepare("SELECT id,password_salt,password_hash,email,display_name FROM users WHERE email=?")
       .bind(input.email?.trim().toLowerCase()).first<{ id: string; password_salt: string; password_hash: string; email: string; display_name: string }>();
@@ -371,6 +382,9 @@ async function api(request: Request, env: Env): Promise<Response> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === "OPTIONS") return cors(request,new Response(null,{status:204}),env);
+    const url = new URL(request.url);
+    const isApi = url.pathname.startsWith("/api/") || url.pathname === "/health";
+    if (!isApi) return env.ASSETS.fetch(request);
     try { return cors(request,await api(request,env),env); }
     catch (error) {
       console.error(JSON.stringify({ event:"request_failed", message:error instanceof Error ? error.message : "unknown" }));
