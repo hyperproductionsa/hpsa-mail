@@ -1,4 +1,4 @@
-name: Clean HPSA Mail Artifacts
+name: Remove HPSA Mail Signing Bundle
 
 on:
   workflow_dispatch:
@@ -8,10 +8,10 @@ permissions:
 
 jobs:
   cleanup:
-    name: Delete stored workflow artifacts
+    name: Delete signing-key artifact
     runs-on: ubuntu-latest
     steps:
-      - name: Delete all repository artifacts
+      - name: Delete signing-key artifact only
         uses: actions/github-script@v7
         with:
           script: |
@@ -24,9 +24,11 @@ jobs:
               }
             );
 
-            core.info(`Found ${artifacts.length} artifact(s).`);
+            const matches = artifacts.filter(
+              artifact => artifact.name === "hpsa-mail-signing-bundle"
+            );
 
-            for (const artifact of artifacts) {
+            for (const artifact of matches) {
               await github.rest.actions.deleteArtifact({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
@@ -35,4 +37,6 @@ jobs:
               core.info(`Deleted ${artifact.name} (ID: ${artifact.id}).`);
             }
 
-            core.info("Artifact cleanup complete.");
+            core.info(matches.length
+              ? "Signing bundle artifact deleted."
+              : "No signing bundle artifact found.");
