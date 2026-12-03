@@ -894,7 +894,7 @@ private fun ComposeScreen(
             BasicTextField(
                 value = body,
                 onValueChange = { body = it },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 280.dp).padding(top = 12.dp)
+                modifier = Modifier.fillMaxWidth().heightIn(min = if (quote != null) 40.dp else 280.dp).padding(top = 12.dp)
                     .onFocusChanged { bodyFocused = it.isFocused },
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = MaterialTheme.colorScheme.onSurface, lineHeight = 24.sp
@@ -905,30 +905,30 @@ private fun ComposeScreen(
                             Text("Compose email", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         inner()
-                        if (quote != null) {
-                            Row(
-                                Modifier.align(Alignment.TopStart).padding(top = 28.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                IconButton(
-                                    onClick = { showQuote = !showQuote },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.MoreHoriz,
-                                        contentDescription = if (showQuote) "Hide quoted text" else "Show quoted text",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             )
-            if (quote != null && showQuote) {
-                Box(Modifier.fillMaxWidth().padding(top = 40.dp, bottom = 12.dp)) {
-                    NestedQuote(quote)
+            if (quote != null) {
+                Row(
+                    Modifier.fillMaxWidth().height(32.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { showQuote = !showQuote },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.MoreHoriz,
+                            contentDescription = if (showQuote) "Hide quoted text" else "Show quoted text",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                if (showQuote) {
+                    Box(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                        NestedQuote(quote)
+                    }
                 }
             }
         }
@@ -938,8 +938,7 @@ private fun ComposeScreen(
         Row(
             Modifier.fillMaxWidth()
                 .background(composeTint)
-                .navigationBarsPadding()
-                .imePadding()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
