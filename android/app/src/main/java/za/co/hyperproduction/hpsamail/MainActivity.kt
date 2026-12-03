@@ -428,32 +428,34 @@ private fun HpsaMailApp() {
         var accountProfile by remember { mutableStateOf(JSONObject()) }
         var selectedMailboxId by remember { mutableStateOf("") }
         var selectedThread by remember { mutableIntStateOf(0) }
-        LaunchedEffect(authenticated, selectedFolder) {
+        LaunchedEffect(authenticated, selectedFolder, selectedMailboxId) {
             if (authenticated) {
                 runCatching {
                     withContext(Dispatchers.IO) {
                         val profile = MailApi.me(context)
                         val boxes = MailApi.mailboxes(context)
+                        val activeMailboxId = boxes.firstOrNull { it.id == selectedMailboxId }?.id
+                            ?: boxes.firstOrNull { it.primary }?.id
+                            ?: boxes.firstOrNull()?.id.orEmpty()
                         val folderKey = when (selectedFolder) {
                             "Starred" -> "starred"
                             "Important" -> "important"
                             "Sent" -> "sent"
                             "Trash" -> "trash"
+                            "Spam" -> "spam"
                             else -> "inbox"
                         }
-                        val inbox = MailApi.threads(context, folderKey)
+                        val inbox = MailApi.threads(context, folderKey, mailboxId = activeMailboxId)
                         val rows = inbox.optJSONArray("threads") ?: JSONArray()
                         val parsed = buildList {
                             for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { add(mailThreadFromSummary(it)) }
                         }
-                        Triple(profile, boxes, parsed)
+                        Triple(profile, boxes, parsed, activeMailboxId)
                     }
-                }.onSuccess { (profile, boxes, parsed) ->
+                }.onSuccess { (profile, boxes, parsed, activeMailboxId) ->
                     accountProfile = profile
                     mailboxes = boxes
-                    if (selectedMailboxId.isBlank()) {
-                        selectedMailboxId = boxes.firstOrNull { it.primary }?.id ?: boxes.firstOrNull()?.id.orEmpty()
-                    }
+                    if (selectedMailboxId != activeMailboxId) selectedMailboxId = activeMailboxId
                     threads = parsed
                     selectedThread = 0
                 }.onFailure {
@@ -514,7 +516,7 @@ private fun HpsaMailApp() {
                         val threadId = threads.getOrNull(index)?.id
                         if (threadId != null) {
                             scope.launch {
-                                runCatching { withContext(Dispatchers.IO) { MailApi.thread(context, threadId) } }
+                                runCatching { withContext(Dispatchers.IO) { MailApi.thread(context, threadId, selectedMailboxId) } }
                                     .onSuccess { data ->
                                         threads = threads.toMutableList().also { list ->
                                             if (index in list.indices) list[index] = mailThreadFromDetail(data).copy(unread = false)
@@ -606,7 +608,7 @@ private fun HpsaMailApp() {
                                 val folder = if (composeMode == ComposeMode.New) "inbox" else "sent"
                                 runCatching {
                                     withContext(Dispatchers.IO) {
-                                        val result = MailApi.threads(context, folder)
+                                        val result = MailApi.threads(context, "sent", mailboxId = selectedMailboxId)
                                         val rows = result.optJSONArray("threads") ?: JSONArray()
                                         buildList { for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { add(mailThreadFromSummary(it)) } }
                                     }
