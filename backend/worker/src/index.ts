@@ -425,7 +425,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     }
     const outboxId = id();
     await env.DB.prepare("INSERT INTO outbox (id,user_id,mailbox_id,thread_id,idempotency_key,status,created_at,updated_at) VALUES (?,?,?,?,?,'processing',?,?)")
-      .bind(outboxId,userId,input.mailboxId,threadId,idempotencyKey,now,now).run();
+      .bind(outboxId,userId,input.mailboxId,null,idempotencyKey,now,now).run();
 
     try {
       await sendViaBrevoSmtp(env, mailbox.email, mailbox.name, to, cc, bcc,
@@ -448,8 +448,8 @@ async function api(request: Request, env: Env): Promise<Response> {
       ...attachmentIds.map(attachmentId => env.DB.prepare("UPDATE attachments SET message_id=?,draft_id=NULL WHERE id=? AND user_id=?").bind(messageId,attachmentId,userId)),
       ...(input.draftId ? [env.DB.prepare("DELETE FROM drafts WHERE id=? AND user_id=?").bind(input.draftId,userId)] : [])
     ]);
-    await env.DB.prepare("UPDATE outbox SET status='accepted',message_id=?,provider_message_id=?,accepted_at=?,updated_at=? WHERE id=?")
-      .bind(messageId,rfcMessageId,now,now,outboxId).run();
+    await env.DB.prepare("UPDATE outbox SET status='accepted',thread_id=?,message_id=?,provider_message_id=?,accepted_at=?,updated_at=? WHERE id=?")
+      .bind(threadId,messageId,rfcMessageId,now,now,outboxId).run();
     return json({ ok: true, threadId, messageId, rfcMessageId, idempotencyKey }, 202);
   }
 
