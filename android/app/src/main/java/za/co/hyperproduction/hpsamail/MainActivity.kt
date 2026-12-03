@@ -19,6 +19,10 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import org.json.JSONArray
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -139,7 +143,8 @@ private data class MailThread(
     val unread: Boolean = false,
     val starred: Boolean = false,
     val important: Boolean = false,
-    val messages: List<MailMessage>
+    val messages: List<MailMessage>,
+    val id: String? = null
 )
 
 private val designOriginal = MailMessage(
@@ -205,6 +210,84 @@ private data class RecipientContact(val name: String, val email: String)
 private enum class MailScreen { Inbox, Thread, Compose }
 private enum class ComposeMode { New, Reply, ReplyAll, Forward }
 
+private fun mailThreadFromSummary(row: JSONObject): MailThread {
+    val sender = row.optString("participants").split(",").firstOrNull()?.trim().orEmpty().ifBlank { "Unknown sender" }
+    val subject = row.optString("subject").ifBlank { "(no subject)" }
+    val snippet = row.optString("snippet")
+    val time = row.optString("last_message_at")
+    val preview = MailMessage(sender, "", "you", time, snippet, snippet, Color(0xFF756D18))
+    return MailThread(subject, sender, time, snippet, Color(0xFF756D18),
+        unread = row.optInt("is_read") == 0,
+        starred = row.optInt("is_starred") == 1,
+        important = row.optInt("is_important") == 1,
+        messages = listOf(preview), id = row.optString("id"))
+}
+
+private fun mailThreadFromDetail(data: JSONObject): MailThread {
+    val thread = data.optJSONObject("thread") ?: JSONObject()
+    val rows = data.optJSONArray("messages") ?: JSONArray()
+    val messages = buildList {
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: continue
+            val from = row.optString("from_email")
+            val sender = row.optString("from_name").ifBlank { from.ifBlank { "Unknown sender" } }
+            val body = row.optString("body_text").ifBlank { row.optString("body_html") }
+            val to = runCatching {
+                val recipients = JSONArray(row.optString("to_json", "[]"))
+                if (recipients.length() > 0) recipients.optString(0) else "you"
+            }.getOrDefault("you")
+            add(MailMessage(sender, from, to, row.optString("received_at").ifBlank { row.optString("sent_at") },
+                body.lineSequence().firstOrNull().orEmpty(), body, Color(0xFF756D18)))
+        }
+    }
+    val first = messages.firstOrNull()
+    val latest = messages.lastOrNull()
+    return MailThread(
+        thread.optString("subject").ifBlank { "(no subject)" },
+        latest?.sender ?: first?.sender ?: "Unknown sender",
+        thread.optString("last_message_at"),
+        thread.optString("snippet"),
+        Color(0xFF756D18),
+        unread = thread.optInt("is_read") == 0,
+        starred = thread.optInt("is_starred") == 1,
+        important = thread.optInt("is_important") == 1,
+        messages = messages,
+        id = thread.optString("id")
+    )
+}
+
+@Composable
+private fun LoginScreen(onAuthenticate: (String, String, Boolean) -> Unit, error: String, busy: Boolean) {
+    var email by remember { mutableStateOf("contact@hyperproduction.co.za") }
+    var password by remember { mutableStateOf("") }
+    var registering by remember { mutableStateOf(true) }
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 28.dp),
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text("HPSA Mail", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(28.dp))
+        OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("Email address") }, singleLine = true)
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Password") },
+            singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+        if (error.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+        Spacer(Modifier.height(20.dp))
+        Button(onClick = { onAuthenticate(email.trim(), password, registering) },
+            Modifier.fillMaxWidth(), enabled = !busy && email.isNotBlank() && password.length >= 12) {
+            Text(if (busy) "Please wait…" else if (registering) "Create account" else "Sign in")
+        }
+        TextButton(onClick = { registering = !registering }, Modifier.align(Alignment.CenterHorizontally)) {
+            Text(if (registering) "Already registered? Sign in" else "Create the primary HPSA account")
+        }
+        Text("Use contact@hyperproduction.co.za to create the primary account and provision the HPSA sender addresses.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -243,9 +326,59 @@ private fun HpsaMailApp() {
     }
 
     MaterialTheme(colorScheme = scheme) {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val scope = rememberCoroutineScope()
+        var authenticated by remember { mutableStateOf(MailApi.hasSession(context)) }
+        var authBusy by remember { mutableStateOf(false) }
+        var authError by remember { mutableStateOf("") }
+        var threads by remember { mutableStateOf<List<MailThread>>(emptyList()) }
+        var mailboxes by remember { mutableStateOf<List<ApiMailbox>>(emptyList()) }
+        var selectedMailboxId by remember { mutableStateOf("") }
+        var selectedThread by remember { mutableIntStateOf(0) }
+        LaunchedEffect(authenticated) {
+            if (authenticated) {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val boxes = MailApi.mailboxes(context)
+                        val inbox = MailApi.threads(context, "inbox")
+                        val rows = inbox.optJSONArray("threads") ?: JSONArray()
+                        val parsed = buildList {
+                            for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { add(mailThreadFromSummary(it)) }
+                        }
+                        boxes to parsed
+                    }
+                }.onSuccess { (boxes, parsed) ->
+                    mailboxes = boxes
+                    selectedMailboxId = boxes.firstOrNull { it.primary }?.id ?: boxes.firstOrNull()?.id.orEmpty()
+                    threads = parsed
+                    selectedThread = 0
+                }.onFailure {
+                    authError = it.message ?: "Unable to load mailbox"
+                    MailApi.clearSession(context)
+                    authenticated = false
+                }
+            }
+        }
+        if (!authenticated) {
+            LoginScreen(
+                onAuthenticate = { email, password, register ->
+                    authBusy = true
+                    authError = ""
+                    scope.launch {
+                        runCatching { withContext(Dispatchers.IO) { MailApi.authenticate(context, email, password, register) } }
+                            .onSuccess { authenticated = true }
+                            .onFailure { authError = it.message ?: "Authentication failed" }
+                        authBusy = false
+                    }
+                },
+                error = authError,
+                busy = authBusy
+            )
+        } else {
         var screen by remember { mutableStateOf(MailScreen.Inbox) }
-        var selectedThread by remember { mutableIntStateOf(1) }
-        var threads by remember { mutableStateOf(initialThreads) }
+        var composeMode by remember { mutableStateOf(ComposeMode.New) }
+        var selectedFolder by remember { mutableStateOf("Inbox") }
+        var composeHeaderScrolled by remember { mutableStateOf(false) }
         var composeMode by remember { mutableStateOf(ComposeMode.New) }
         var selectedFolder by remember { mutableStateOf("Inbox") }
         var composeHeaderScrolled by remember { mutableStateOf(false) }
@@ -275,7 +408,22 @@ private fun HpsaMailApp() {
                     threads = threads,
                     selectedFolder = selectedFolder,
                     onFolderChange = { selectedFolder = it },
-                    onOpen = { selectedThread = it; screen = MailScreen.Thread },
+                    onOpen = { index ->
+                        selectedThread = index
+                        val threadId = threads.getOrNull(index)?.id
+                        if (threadId != null) {
+                            scope.launch {
+                                runCatching { withContext(Dispatchers.IO) { MailApi.thread(context, threadId) } }
+                                    .onSuccess { data ->
+                                        threads = threads.toMutableList().also { list ->
+                                            if (index in list.indices) list[index] = mailThreadFromDetail(data)
+                                        }
+                                        screen = MailScreen.Thread
+                                    }
+                                    .onFailure { authError = it.message ?: "Unable to open message" }
+                            }
+                        } else screen = MailScreen.Thread
+                    },
                     onCompose = { composeHeaderScrolled = false; composeMode = ComposeMode.New; screen = MailScreen.Compose }
                 )
                 MailScreen.Thread -> ThreadScreen(
@@ -307,7 +455,26 @@ private fun HpsaMailApp() {
                     onHeaderScrolledChange = { composeHeaderScrolled = it },
                     onBack = { back() },
                     onSend = { to, subject, body, quote ->
-                        if (composeMode != ComposeMode.New) {
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    val recipients = to.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                                    MailApi.send(context, selectedMailboxId, recipients, subject, body,
+                                        if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.id else null)
+                                }
+                            }.onSuccess {
+                                val folder = if (composeMode == ComposeMode.New) "inbox" else "sent"
+                                runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        val result = MailApi.threads(context, folder)
+                                        val rows = result.optJSONArray("threads") ?: JSONArray()
+                                        buildList { for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { add(mailThreadFromSummary(it)) } }
+                                    }
+                                }.onSuccess { threads = it }
+                                screen = if (composeMode != ComposeMode.New) MailScreen.Thread else MailScreen.Inbox
+                            }.onFailure { authError = it.message ?: "Unable to send message" }
+                        }
+                        if (false) {
                             val old = threads[selectedThread]
                             val sent = MailMessage("Me", "you@yourdomain.com", to, "Just now",
                                 body.take(60), body, Color(0xFF1A73E8), quote)
@@ -326,6 +493,7 @@ private fun HpsaMailApp() {
                 )
             }
             }
+        }
         }
     }
 }
