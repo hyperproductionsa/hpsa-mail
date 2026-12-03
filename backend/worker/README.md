@@ -21,7 +21,6 @@ Create a D1 database named `hpsa-mail` and an R2 bucket named `hpsa-mail-attachm
 
 - `AUTH_SECRET`: long random secret used to sign account tokens
 - `BREVO_API_KEY`: Brevo transactional API key
-- `BREVO_SENDER_EMAIL`: verified sender address
 
 The database schema is intentionally provisioned separately in the Cloudflare D1 console rather than committed as a SQL migration. The Worker expects tables for users, mailboxes, folders, threads, messages, contacts, drafts, attachments and device_tokens.
 
