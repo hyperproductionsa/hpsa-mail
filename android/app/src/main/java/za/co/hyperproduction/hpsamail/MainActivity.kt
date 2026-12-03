@@ -331,16 +331,24 @@ private fun HpsaMailApp() {
         var authenticated by remember { mutableStateOf(MailApi.hasSession(context)) }
         var authBusy by remember { mutableStateOf(false) }
         var authError by remember { mutableStateOf("") }
+        var selectedFolder by remember { mutableStateOf("Inbox") }
         var threads by remember { mutableStateOf<List<MailThread>>(emptyList()) }
         var mailboxes by remember { mutableStateOf<List<ApiMailbox>>(emptyList()) }
         var selectedMailboxId by remember { mutableStateOf("") }
         var selectedThread by remember { mutableIntStateOf(0) }
-        LaunchedEffect(authenticated) {
+        LaunchedEffect(authenticated, selectedFolder) {
             if (authenticated) {
                 runCatching {
                     withContext(Dispatchers.IO) {
                         val boxes = MailApi.mailboxes(context)
-                        val inbox = MailApi.threads(context, "inbox")
+                        val folderKey = when (selectedFolder) {
+                            "Starred" -> "starred"
+                            "Important" -> "important"
+                            "Sent" -> "sent"
+                            "Trash" -> "trash"
+                            else -> "inbox"
+                        }
+                        val inbox = MailApi.threads(context, folderKey)
                         val rows = inbox.optJSONArray("threads") ?: JSONArray()
                         val parsed = buildList {
                             for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { add(mailThreadFromSummary(it)) }
@@ -377,7 +385,6 @@ private fun HpsaMailApp() {
         } else {
         var screen by remember { mutableStateOf(MailScreen.Inbox) }
         var composeMode by remember { mutableStateOf(ComposeMode.New) }
-        var selectedFolder by remember { mutableStateOf("Inbox") }
         var composeHeaderScrolled by remember { mutableStateOf(false) }
 
         fun back() {
@@ -504,8 +511,8 @@ private fun InboxScreen(
         val inFolder = when (selectedFolder) {
             "Starred" -> thread.starred
             "Important" -> thread.important
-            "Sent" -> thread.messages.any { it.sender == "Me" }
-            "Trash" -> false
+            "Sent" -> true
+            "Trash" -> true
             else -> true
         }
         inFolder && (thread.sender.contains(search, true) ||
