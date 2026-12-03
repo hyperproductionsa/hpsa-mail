@@ -487,6 +487,7 @@ async function api(request: Request, env: Env): Promise<Response> {
       if (input[key as keyof typeof input] !== undefined) { fields.push(column+"=?"); values.push(input[key as keyof typeof input]); }
     }
     if (!fields.length) return fail("No supported changes supplied");
+    fields.push("updated_at=?"); values.push(new Date().toISOString());
     await env.DB.prepare("UPDATE threads SET "+fields.join(",")+" WHERE id=? AND user_id=?").bind(...values,threadId,userId).run();
     return json({ ok: true });
   }
@@ -646,13 +647,13 @@ export default {
 
     if (parent) {
       statements.unshift(env.DB.prepare(`UPDATE threads SET
-        subject=?,snippet=?,last_message_at=?,message_count=message_count+1,is_read=0
-        WHERE id=? AND user_id=? AND mailbox_id=?`).bind(subject, snippet, receivedAt, threadId, mailbox.user_id, mailbox.id));
+        subject=?,snippet=?,last_message_at=?,message_count=message_count+1,is_read=0,updated_at=?
+        WHERE id=? AND user_id=? AND mailbox_id=?`).bind(subject, snippet, receivedAt, now, threadId, mailbox.user_id, mailbox.id));
     } else {
       statements.unshift(env.DB.prepare(`INSERT INTO threads
-        (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key)
-        VALUES (?,?,?,?,?,?,1,0,'inbox')`).bind(
-          threadId, mailbox.user_id, mailbox.id, subject, snippet, receivedAt
+        (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key,updated_at)
+        VALUES (?,?,?,?,?,?,1,0,'inbox',?)`).bind(
+          threadId, mailbox.user_id, mailbox.id, subject, snippet, receivedAt, now
         ));
     }
 
