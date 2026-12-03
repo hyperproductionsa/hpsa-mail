@@ -33,6 +33,13 @@ function cors(request: Request, response: Response, env: Env): Response {
   return new Response(response.body, { status: response.status, headers });
 }
 function id(): string { return crypto.randomUUID(); }
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)));
+  }
+  return btoa(binary);
+}
 function b64url(bytes: Uint8Array): string {
   let binary = "";
   bytes.forEach(byte => binary += String.fromCharCode(byte));
@@ -100,7 +107,8 @@ async function sendViaBrevoSmtp(
   html: string,
   textBody: string,
   rfcMessageId: string,
-  threadingHeaders: { inReplyTo?: string; references?: string[] } = {}
+  threadingHeaders: { inReplyTo?: string; references?: string[] } = {},
+  attachments: Array<{filename:string;content:string;mimeType:string}> = []
 ): Promise<void> {
   if (!env.BREVO_SMTP_USERNAME || !env.BREVO_SMTP_KEY) {
     throw new Error("Brevo SMTP credentials are not configured");
@@ -132,6 +140,7 @@ async function sendViaBrevoSmtp(
       subject,
       html,
       text: textBody || undefined,
+      ...(attachments.length ? { attachments } : {}),
       headers: {
         "Message-ID": rfcMessageId,
         ...(threadingHeaders.inReplyTo ? { "In-Reply-To": threadingHeaders.inReplyTo } : {}),
@@ -324,7 +333,7 @@ async function api(request: Request, env: Env): Promise<Response> {
   }
 
   if (method === "POST" && path === "/api/send") {
-    const input = await body<{ mailboxId: string; threadId?: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; bodyText: string; bodyHtml?: string; draftId?: string }>(request);
+    const input = await body<{ mailboxId: string; threadId?: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; bodyText: string; bodyHtml?: string; draftId?: string; attachmentIds?: string[] }>(request);
     if (!input.to?.length || !input.subject?.trim() && !input.bodyText?.trim()) return fail("Recipients and message content are required");
     const mailbox = await env.DB.prepare("SELECT email,name FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(input.mailboxId,userId).first<{email:string;name:string}>();
     if (!mailbox) return fail("Mailbox not found",404);
@@ -332,7 +341,22 @@ async function api(request: Request, env: Env): Promise<Response> {
     const cc = input.cc || [];
     const bcc = input.bcc || [];
     const allRecipients = [...to,...cc,...bcc];
-    if (allRecipients.some(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return fail("One or more recipient addresses are invalid");
+    if (allRecipients.some(email => !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))) return fail("One or more recipient addresses are invalid");
+    const attachmentIds = [...new Set(input.attachmentIds || [])];
+    if (attachmentIds.length > 20) return fail("A maximum of 20 attachments is allowed",413);
+    const attachmentRows = attachmentIds.length
+      ? await env.DB.prepare("SELECT id,object_key,file_name,content_type,size_bytes FROM attachments WHERE user_id=? AND id IN (" + attachmentIds.map(() => "?").join(",") + ")")
+          .bind(userId,...attachmentIds).all<{id:string;object_key:string;file_name:string;content_type:string;size_bytes:number}>()
+      : { results: [] as Array<{id:string;object_key:string;file_name:string;content_type:string;size_bytes:number}> };
+    if (attachmentRows.results.length !== attachmentIds.length) return fail("One or more attachments are unavailable",404);
+    const totalAttachmentBytes = attachmentRows.results.reduce((sum,row) => sum + row.size_bytes,0);
+    if (totalAttachmentBytes > 20 * 1024 * 1024) return fail("Combined attachments exceed 20 MB",413);
+    const outgoingAttachments: Array<{filename:string;content:string;mimeType:string}> = [];
+    for (const row of attachmentRows.results) {
+      const object = await env.ATTACHMENTS.get(row.object_key);
+      if (!object) return fail("An attachment file is missing from storage",404);
+      outgoingAttachments.push({ filename: row.file_name, content: bytesToBase64(new Uint8Array(await object.arrayBuffer())), mimeType: row.content_type });
+    }
     const now = new Date().toISOString();
     let threadingHeaders: { inReplyTo?: string; references: string[] } = { references: [] };
     if (input.threadId) {
@@ -360,12 +384,14 @@ async function api(request: Request, env: Env): Promise<Response> {
       input.bodyHtml || input.bodyText.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/\n/g,"<br>"),
       input.bodyText || "",
       rfcMessageId,
-      threadingHeaders);
+      threadingHeaders,
+      outgoingAttachments);
     await env.DB.batch([
       env.DB.prepare("INSERT INTO threads (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key) VALUES (?,?,?,?,?,?,1,1,'sent') ON CONFLICT(id) DO UPDATE SET snippet=excluded.snippet,last_message_at=excluded.last_message_at,message_count=threads.message_count+1")
         .bind(threadId,userId,input.mailboxId,input.subject || "(no subject)",(input.bodyText || "").slice(0,180),now),
-      env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,provider_message_id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,sent_at,is_read,headers_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)")
-        .bind(messageId,userId,threadId,input.mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(input.to),JSON.stringify(input.cc||[]),JSON.stringify(input.bcc||[]),input.subject || "",input.bodyText || "",input.bodyHtml || "",now,JSON.stringify({messageId:rfcMessageId,inReplyTo:threadingHeaders.inReplyTo || "",references:threadingHeaders.references})),
+      env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,provider_message_id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,sent_at,is_read,headers_json,attachment_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)")
+        .bind(messageId,userId,threadId,input.mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(input.to),JSON.stringify(input.cc||[]),JSON.stringify(input.bcc||[]),input.subject || "",input.bodyText || "",input.bodyHtml || "",now,JSON.stringify({messageId:rfcMessageId,inReplyTo:threadingHeaders.inReplyTo || "",references:threadingHeaders.references}),JSON.stringify(attachmentRows.results.map(row => ({id:row.id,name:row.file_name,contentType:row.content_type,size:row.size_bytes})))),
+      ...attachmentIds.map(attachmentId => env.DB.prepare("UPDATE attachments SET message_id=?,draft_id=NULL WHERE id=? AND user_id=?").bind(messageId,attachmentId,userId)),
       ...(input.draftId ? [env.DB.prepare("DELETE FROM drafts WHERE id=? AND user_id=?").bind(input.draftId,userId)] : [])
     ]);
     return json({ ok: true, threadId, messageId, rfcMessageId }, 202);
