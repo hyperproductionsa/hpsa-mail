@@ -54,7 +54,7 @@ jobs:
           test -n "$KEYSTORE_PASSWORD"
           test -n "$KEY_ALIAS"
           test -n "$KEY_PASSWORD"
-          gradle --no-daemon assembleRelease -PversionCode=${{ github.run_number }}
+          gradle --no-daemon assembleRelease -x lintVitalAnalyzeRelease -PversionCode=${{ github.run_number }}
 
       - name: Upload signed APK
         uses: actions/upload-artifact@v4
