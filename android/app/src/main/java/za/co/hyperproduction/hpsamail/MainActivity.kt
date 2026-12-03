@@ -199,6 +199,8 @@ private val initialThreads = listOf(
     )
 )
 
+private data class RecipientContact(val name: String, val email: String)
+
 private enum class MailScreen { Inbox, Thread, Compose }
 private enum class ComposeMode { New, Reply, ReplyAll, Forward }
 
@@ -685,7 +687,21 @@ private fun ComposeScreen(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var currentMode by remember { mutableStateOf(mode) }
-    var to by remember { mutableStateOf(initialTo) }
+    val selectedRecipients = remember { mutableStateListOf<Pair<String, String>>().apply {
+        if (initialTo.isNotBlank()) add(initialTo to initialTo)
+    } }
+    var recipientQuery by remember { mutableStateOf("") }
+    var recipientPicking by remember { mutableStateOf(false) }
+    val localContacts = remember {
+        initialThreads.flatMap { thread -> thread.messages.map { RecipientContact(it.sender, it.email) } }
+            .filter { it.email.contains("@") && it.email != "you@yourdomain.com" }
+            .distinctBy { it.email.lowercase() }
+    }
+    val matchingContacts = localContacts.filter {
+        it.name.contains(recipientQuery, ignoreCase = true) || it.email.contains(recipientQuery, ignoreCase = true)
+    }
+    val queryIsEmail = android.util.Patterns.EMAIL_ADDRESS.matcher(recipientQuery.trim()).matches()
+    val canAddTypedAddress = recipientQuery.isNotBlank() && !selectedRecipients.any { it.first.equals(recipientQuery.trim(), true) }
     var cc by remember { mutableStateOf("") }
     var bcc by remember { mutableStateOf("") }
     var showCc by remember { mutableStateOf(false) }
@@ -718,13 +734,15 @@ private fun ComposeScreen(
     fun changeMode(next: ComposeMode) {
         currentMode = next
         onModeChange(next)
+        selectedRecipients.clear()
+        recipientQuery = ""
+        recipientPicking = false
         when (next) {
             ComposeMode.Reply, ComposeMode.ReplyAll -> {
-                to = initialTo
+                if (initialTo.isNotBlank()) selectedRecipients.add(initialTo to initialTo)
                 subject = if (initialSubject.startsWith("Re:", true)) initialSubject else "Re: $initialSubject"
             }
             ComposeMode.Forward -> {
-                to = ""
                 subject = if (initialSubject.startsWith("Fwd:", true)) initialSubject else "Fwd: $initialSubject"
             }
             ComposeMode.New -> Unit
@@ -773,8 +791,8 @@ private fun ComposeScreen(
                 Icon(Icons.Default.AttachFile, contentDescription = "Attach file", tint = MaterialTheme.colorScheme.onSurface)
             }
             IconButton(
-                onClick = { onSend(to.trim(), subject.trim(), body.trim(), quote) },
-                enabled = to.isNotBlank() && (body.isNotBlank() || subject.isNotBlank())
+                onClick = { onSend(selectedRecipients.joinToString(", ") { it.first }.trim(), subject.trim(), body.trim(), quote) },
+                enabled = selectedRecipients.isNotEmpty() && (body.isNotBlank() || subject.isNotBlank())
             ) {
                 Icon(Icons.Default.Send, contentDescription = "Send", tint = MaterialTheme.colorScheme.onSurface)
             }
@@ -787,7 +805,8 @@ private fun ComposeScreen(
                         text = { Text("Discard") },
                         leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
                         onClick = {
-                            to = ""; cc = ""; bcc = ""; subject = ""; body = ""
+                            selectedRecipients.clear(); recipientQuery = ""; recipientPicking = false
+                            cc = ""; bcc = ""; subject = ""; body = ""
                             showQuote = false; composeMenu = false
                         }
                     )
@@ -814,32 +833,25 @@ private fun ComposeScreen(
                 }
             }
             HorizontalDivider(modifier = Modifier.fillMaxWidth().height(1.dp), thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (currentMode == ComposeMode.New) {
                     Text("To:", Modifier.width(52.dp), fontSize = 14.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    BasicTextField(
-                        value = to, onValueChange = { to = it }, modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface)
-                    )
                 } else {
                     Box {
                         Surface(
                             onClick = { recipientMenu = true },
-                            shape = RoundedCornerShape(22.dp),
+                            modifier = Modifier.size(40.dp),
+                            shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         ) {
-                            Row(Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
+                            Box(contentAlignment = Alignment.Center) {
                                 if (currentMode == ComposeMode.Forward) {
                                     ReplyActionIcon(all = false, mirrored = true, modifier = Modifier.size(19.dp))
                                 } else {
                                     ReplyActionIcon(all = currentMode == ComposeMode.ReplyAll, modifier = Modifier.size(19.dp))
                                 }
-                                Icon(Icons.Default.ExpandMore, contentDescription = "Change composer mode",
-                                    modifier = Modifier.padding(start = 4.dp).size(18.dp))
                             }
                         }
                         DropdownMenu(expanded = recipientMenu, onDismissRequest = { recipientMenu = false }) {
@@ -860,11 +872,48 @@ private fun ComposeScreen(
                             )
                         }
                     }
+                }
+                Row(
+                    Modifier.weight(1f).padding(start = if (currentMode == ComposeMode.New) 0.dp else 12.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    selectedRecipients.forEachIndexed { index, recipient ->
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.padding(end = 6.dp).clickable {
+                                selectedRecipients.removeAt(index)
+                            }
+                        ) {
+                            Text(
+                                recipient.second.ifBlank { recipient.first },
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                     BasicTextField(
-                        value = to, onValueChange = { to = it },
-                        modifier = Modifier.weight(1f).padding(start = 12.dp),
+                        value = recipientQuery,
+                        onValueChange = {
+                            recipientQuery = it
+                            recipientPicking = it.isNotBlank()
+                        },
+                        modifier = Modifier.widthIn(min = 100.dp).defaultMinSize(minHeight = 40.dp),
                         singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface)
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Start
+                        ),
+                        decorationBox = { inner ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (recipientQuery.isEmpty() && selectedRecipients.isEmpty()) {
+                                    Text("Add recipient", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                inner()
+                            }
+                        }
                     )
                 }
                 if (currentMode == ComposeMode.New) {
@@ -881,31 +930,79 @@ private fun ComposeScreen(
                     }
                 }
             }
-            if (showCc) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                RecipientField("Cc:", cc, { cc = it })
-            }
-            if (showBcc) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                RecipientField("Bcc:", bcc, { bcc = it })
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                BasicTextField(
-                    value = subject,
-                    onValueChange = { subject = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                    decorationBox = { inner ->
-                        Box {
-                            if (subject.isEmpty()) Text("Subject", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            inner()
+            if (recipientPicking) {
+                Column(Modifier.fillMaxWidth().padding(start = 68.dp, end = 16.dp, bottom = 8.dp)) {
+                    if (canAddTypedAddress) {
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    if (queryIsEmail) {
+                                        val email = recipientQuery.trim().lowercase()
+                                        if (!selectedRecipients.any { it.first.equals(email, true) }) {
+                                            selectedRecipients.add(email to email)
+                                        }
+                                    }
+                                    recipientQuery = ""
+                                    recipientPicking = false
+                                }.padding(horizontal = 10.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Column(Modifier.padding(start = 12.dp)) {
+                                Text("Add contact", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
+                                Text(recipientQuery, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
-                )
+                    matchingContacts.forEach { contact ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    if (!selectedRecipients.any { it.first.equals(contact.email, true) }) {
+                                        selectedRecipients.add(contact.email to contact.name)
+                                    }
+                                    recipientQuery = ""
+                                    recipientPicking = false
+                                }.padding(horizontal = 10.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Avatar(contact.name, Color(0xFF756D18), 36)
+                            Column(Modifier.padding(start = 12.dp)) {
+                                Text(contact.name, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
+                                Text(contact.email, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            } else {
+                if (showCc) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    RecipientField("Cc:", cc, { cc = it })
+                }
+                if (showBcc) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    RecipientField("Bcc:", bcc, { bcc = it })
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BasicTextField(
+                        value = subject,
+                        onValueChange = { subject = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Start),
+                        decorationBox = { inner ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (subject.isEmpty()) Text("Subject", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                inner()
+                            }
+                        }
+                    )
+                }
             }
         }
+        if (!recipientPicking) {
         HorizontalDivider(modifier = Modifier.fillMaxWidth().height(1.dp), thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
         // Message content follows the address fields and scrolls beneath the pinned header.
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -954,9 +1051,10 @@ private fun ComposeScreen(
             }
         }
         }
+        }
 
         // Centered formatting pill, aligned with the thread reply/forward controls.
-        Row(
+        if (!recipientPicking) Row(
             Modifier.fillMaxWidth()
                 .background(composeTint)
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
