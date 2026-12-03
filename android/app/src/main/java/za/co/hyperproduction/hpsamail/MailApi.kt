@@ -59,9 +59,9 @@ object MailApi {
     private fun requestArray(context: Context, method: String, path: String): JSONArray =
         JSONArray(requestText(context, method, path))
 
-    fun authenticate(context: Context, email: String, password: String, register: Boolean, displayName: String = ""): String {
+    fun authenticate(context: Context, email: String, password: String, register: Boolean, setupKey: String = ""): String {
         val payload = JSONObject().put("email", email.trim()).put("password", password)
-        if (register) payload.put("displayName", displayName.ifBlank { email.substringBefore("@") })
+        if (register) payload.put("setupKey", setupKey)
         val result = requestObject(context, "POST", if (register) "/api/auth/register" else "/api/auth/login", payload)
         val value = result.optString("token")
         if (value.isBlank()) throw IllegalStateException("The server did not return a session token")
