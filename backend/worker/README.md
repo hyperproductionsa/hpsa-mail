@@ -75,3 +75,9 @@ Configure the Worker Email Routing destination for the mail domain after deploym
 - `GET /health`
 
 All routes except health and auth require a bearer token. Every data query is scoped to the authenticated user.
+
+## Browser webmail
+
+The Worker serves the first-party browser client from its static assets at the Worker root URL. Open the deployed Worker URL in a browser to use webmail. The browser client and Android app use the same `/api/auth/login` endpoint, bearer session tokens, D1 user identity, and mailbox-authorisation checks. There is one owner account; public registration is disabled after the one-time owner bootstrap.
+
+The owner bootstrap form is available in both clients and requires the `OWNER_SETUP_SECRET` Worker secret. After the owner account has been created, the registration endpoint returns a conflict and cannot create another account.
