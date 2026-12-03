@@ -328,6 +328,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     await env.DB.prepare(`INSERT INTO drafts (id,user_id,mailbox_id,thread_id,to_json,cc_json,bcc_json,subject,body_text,body_html,attachment_ids_json,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET to_json=excluded.to_json,cc_json=excluded.cc_json,bcc_json=excluded.bcc_json,subject=excluded.subject,body_text=excluded.body_text,body_html=excluded.body_html,attachment_ids_json=excluded.attachment_ids_json,updated_at=excluded.updated_at WHERE drafts.user_id=excluded.user_id AND drafts.mailbox_id=excluded.mailbox_id`)
       .bind(draftId,userId,input.mailboxId,input.threadId || null,JSON.stringify(input.to || []),JSON.stringify(input.cc || []),JSON.stringify(input.bcc || []),input.subject || "",input.bodyText || "",input.bodyHtml || "",JSON.stringify(attachmentIds),now).run();
+    await env.DB.prepare("UPDATE attachments SET draft_id=NULL WHERE user_id=? AND draft_id=?").bind(userId,draftId).run();
     await env.DB.prepare("UPDATE attachments SET draft_id=?,message_id=NULL WHERE user_id=? AND id IN (" + (attachmentIds.length ? attachmentIds.map(() => "?").join(",") : "''") + ")").bind(draftId,userId,...attachmentIds).run();
     return json({ id: draftId, updatedAt: now }, 201);
   }
@@ -412,6 +413,7 @@ async function api(request: Request, env: Env): Promise<Response> {
   if (method === "PATCH" && path.startsWith("/api/threads/")) {
     const threadId = routeId(path,"/api/threads/");
     const input = await body<{ isRead?: boolean; isStarred?: boolean; isImportant?: boolean; isArchived?: boolean; isTrashed?: boolean; folderKey?: string }>(request);
+    if (input.folderKey !== undefined && !["inbox","sent","spam","trash"].includes(input.folderKey)) return fail("Unsupported folder");
     const current = await env.DB.prepare("SELECT id FROM threads WHERE id=? AND user_id=?").bind(threadId,userId).first();
     if (!current) return fail("Thread not found",404);
     const fields: string[] = []; const values: unknown[] = [];
