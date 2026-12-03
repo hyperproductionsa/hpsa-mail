@@ -657,7 +657,7 @@ private fun HpsaMailApp() {
                         }
                         threads = threads.toMutableList().also { it[selectedThread] = it[selectedThread].copy(unread = true) }
                         screen = MailScreen.Inbox
-                    }
+                    },
                     onMarkSpam = {
                         val threadId = threads.getOrNull(selectedThread)?.id
                         if (threadId != null) scope.launch {
