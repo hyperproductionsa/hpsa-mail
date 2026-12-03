@@ -362,7 +362,14 @@ async function api(request: Request, env: Env): Promise<Response> {
   }
 
   if (path.startsWith("/api/drafts/") && method === "DELETE") {
-    await env.DB.prepare("DELETE FROM drafts WHERE id=? AND user_id=?").bind(routeId(path,"/api/drafts/"),userId).run();
+    const draftId = routeId(path,"/api/drafts/");
+    const attachments = await env.DB.prepare("SELECT id,object_key FROM attachments WHERE user_id=? AND draft_id=?")
+      .bind(userId,draftId).all<{id:string;object_key:string}>();
+    for (const attachment of attachments.results) {
+      await env.ATTACHMENTS.delete(attachment.object_key);
+      await env.DB.prepare("DELETE FROM attachments WHERE id=? AND user_id=?").bind(attachment.id,userId).run();
+    }
+    await env.DB.prepare("DELETE FROM drafts WHERE id=? AND user_id=?").bind(draftId,userId).run();
     return json({ ok: true });
   }
 
