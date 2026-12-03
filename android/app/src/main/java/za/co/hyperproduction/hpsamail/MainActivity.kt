@@ -592,7 +592,9 @@ private fun InboxScreen(
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet(
-                modifier = Modifier.fillMaxHeight().fillMaxWidth(0.75f)
+                modifier = Modifier.fillMaxHeight().fillMaxWidth(0.75f),
+                drawerContainerColor = MaterialTheme.colorScheme.background,
+                drawerContentColor = MaterialTheme.colorScheme.onSurface
             ) {
                 Text("Mail", modifier = Modifier.padding(start = 24.dp, top = 28.dp, bottom = 18.dp),
                     style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -613,7 +615,16 @@ private fun InboxScreen(
                             selected = emptySet()
                             scope.launch { drawerState.close() }
                         },
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                        colors = NavigationDrawerItemDefaults.colors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                                .compositeOver(MaterialTheme.colorScheme.background),
+                            unselectedContainerColor = Color.Transparent,
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurface
+                        )
                     )
                 }
             }
