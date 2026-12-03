@@ -258,11 +258,11 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
 
 @Composable
 @Composable
-private fun LoginScreen(onAuthenticate: (String, String, Boolean, String) -> Unit, error: String, busy: Boolean) {
+private fun LoginScreen(setupAvailable: Boolean, onAuthenticate: (String, String, Boolean, String) -> Unit, error: String, busy: Boolean) {
     var email by remember { mutableStateOf("contact@hyperproduction.co.za") }
     var password by remember { mutableStateOf("") }
     var setupKey by remember { mutableStateOf("") }
-    var registering by remember { mutableStateOf(true) }
+    var registering by remember(setupAvailable) { mutableStateOf(setupAvailable) }
     Column(
         Modifier.fillMaxSize().padding(horizontal = 28.dp),
         verticalArrangement = Arrangement.Center
@@ -288,8 +288,10 @@ private fun LoginScreen(onAuthenticate: (String, String, Boolean, String) -> Uni
                 (!registering || setupKey.isNotBlank())) {
             Text(if (busy) "Please wait…" else if (registering) "Set up owner account" else "Sign in")
         }
-        TextButton(onClick = { registering = !registering }, Modifier.align(Alignment.CenterHorizontally)) {
-            Text(if (registering) "Already set up? Sign in" else "Initialise HPSA owner account")
+        if (setupAvailable) {
+            TextButton(onClick = { registering = !registering }, Modifier.align(Alignment.CenterHorizontally)) {
+                Text(if (registering) "Already set up? Sign in" else "Initialise HPSA owner account")
+            }
         }
         Text(
             if (registering) "One-time setup is restricted to the primary HPSA mailbox. All seven sender identities will be provisioned together."
@@ -341,6 +343,14 @@ private fun HpsaMailApp() {
         val context = androidx.compose.ui.platform.LocalContext.current
         val scope = rememberCoroutineScope()
         var authenticated by remember { mutableStateOf(MailApi.hasSession(context)) }
+        var setupAvailable by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            if (!authenticated) {
+                setupAvailable = withContext(Dispatchers.IO) {
+                    runCatching { MailApi.authSetupAvailable(context) }.getOrDefault(false)
+                }
+            }
+        }
         var authBusy by remember { mutableStateOf(false) }
         var authError by remember { mutableStateOf("") }
         var selectedFolder by remember { mutableStateOf("Inbox") }
@@ -383,6 +393,7 @@ private fun HpsaMailApp() {
         }
         if (!authenticated) {
             LoginScreen(
+                setupAvailable = setupAvailable,
                 onAuthenticate = { email, password, register, setupKey ->
                     authBusy = true
                     authError = ""
