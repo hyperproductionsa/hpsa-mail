@@ -544,6 +544,13 @@ export default {
 
     if (!mailbox) {
       await message.forward("hyperproductionsa@gmail.com");
+
+    const inboundMessageId = email.messageId || message.headers.get("message-id") || "";
+    if (inboundMessageId) {
+      const duplicate = await env.DB.prepare("SELECT id FROM messages WHERE mailbox_id=? AND json_extract(headers_json,'$.messageId')=? LIMIT 1")
+        .bind(mailbox.id,inboundMessageId).first();
+      if (duplicate) return;
+    }
       return;
     }
 
@@ -619,7 +626,7 @@ export default {
     }
 
     const headers = {
-      messageId: email.messageId || message.headers.get("message-id") || "",
+      messageId: inboundMessageId,
       inReplyTo: email.inReplyTo || "",
       references,
       date: email.date || "",
