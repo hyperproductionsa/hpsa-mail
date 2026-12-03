@@ -1,4 +1,4 @@
-name = "hpsa-mail-api"
+name = "hpsa-mail"
 main = "src/index.ts"
 compatibility_date = "2026-12-03"
 
