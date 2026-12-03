@@ -763,24 +763,24 @@ private fun ComposeScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onSurface)
             }
             Spacer(Modifier.weight(1f))
             IconButton(onClick = {
                 val intent = android.content.Intent(android.content.Intent.ACTION_GET_CONTENT).apply { type = "*/*" }
                 context.startActivity(android.content.Intent.createChooser(intent, "Attach file"))
             }) {
-                Icon(Icons.Default.AttachFile, contentDescription = "Attach file")
+                Icon(Icons.Default.AttachFile, contentDescription = "Attach file", tint = MaterialTheme.colorScheme.onSurface)
             }
             IconButton(
                 onClick = { onSend(to.trim(), subject.trim(), body.trim(), quote) },
                 enabled = to.isNotBlank() && (body.isNotBlank() || subject.isNotBlank())
             ) {
-                Icon(Icons.Default.Send, contentDescription = "Send")
+                Icon(Icons.Default.Send, contentDescription = "Send", tint = MaterialTheme.colorScheme.onSurface)
             }
             Box {
                 IconButton(onClick = { composeMenu = true }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "More options")
+                    Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = MaterialTheme.colorScheme.onSurface)
                 }
                 DropdownMenu(expanded = composeMenu, onDismissRequest = { composeMenu = false }) {
                     DropdownMenuItem(
@@ -960,7 +960,7 @@ private fun ComposeScreen(
             Modifier.fillMaxWidth()
                 .background(composeTint)
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 0.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
