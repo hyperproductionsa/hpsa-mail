@@ -14,6 +14,7 @@
     "wrangler": "^4.50.0"
   },
   "dependencies": {
-    "postal-mime": "^4.2.1"
+    "postal-mime": "^4.2.1",
+    "@workermailer/smtp": "^0.2.1"
   }
 }
