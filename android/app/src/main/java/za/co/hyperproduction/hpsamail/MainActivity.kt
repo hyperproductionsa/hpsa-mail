@@ -35,6 +35,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.filled.FormatUnderlined
@@ -624,6 +625,25 @@ private fun HpsaMailApp() {
                         }
                         threads = threads.toMutableList().also { it[selectedThread] = it[selectedThread].copy(unread = true) }
                         screen = MailScreen.Inbox
+                    }
+                    ,onDownloadAttachment = { attachment ->
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    val bytes = MailApi.downloadAttachment(context, attachment.id)
+                                    val values = android.content.ContentValues().apply {
+                                        put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, attachment.name)
+                                        put(android.provider.MediaStore.MediaColumns.MIME_TYPE, attachment.contentType)
+                                        put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+                                    }
+                                    val uri = context.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                                        ?: throw IllegalStateException("Unable to create Downloads file")
+                                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                                        ?: throw IllegalStateException("Unable to write Downloads file")
+                                }
+                            }.onSuccess { android.widget.Toast.makeText(context, "Attachment saved to Downloads", android.widget.Toast.LENGTH_SHORT).show() }
+                                .onFailure { android.widget.Toast.makeText(context, it.message ?: "Download failed", android.widget.Toast.LENGTH_LONG).show() }
+                        }
                     }
                 )
                 MailScreen.Compose -> ComposeScreen(
