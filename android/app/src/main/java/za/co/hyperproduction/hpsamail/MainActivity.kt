@@ -436,7 +436,33 @@ private fun HpsaMailApp() {
     MaterialTheme(colorScheme = scheme) {
         val context = androidx.compose.ui.platform.LocalContext.current
         val scope = rememberCoroutineScope()
+        val notificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+            contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+        ) { }
         var authenticated by remember { mutableStateOf(MailApi.hasSession(context)) }
+        LaunchedEffect(authenticated) {
+            val workManager = androidx.work.WorkManager.getInstance(context)
+            if (authenticated) {
+                val syncPreferences = context.getSharedPreferences("hpsa_mail_sync", android.content.Context.MODE_PRIVATE)
+                if (syncPreferences.getString("last_sync_at", null).isNullOrBlank()) {
+                    syncPreferences.edit().putString("last_sync_at", java.time.Instant.now().toString()).apply()
+                }
+                val syncRequest = androidx.work.PeriodicWorkRequestBuilder<MailSyncWorker>(15, java.util.concurrent.TimeUnit.MINUTES).build()
+                workManager.enqueueUniquePeriodicWork(
+                    "hpsa-mail-background-sync",
+                    androidx.work.ExistingPeriodicWorkPolicy.KEEP,
+                    syncRequest
+                )
+                if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                    androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                }
+            } else {
+                workManager.cancelUniqueWork("hpsa-mail-background-sync")
+            }
+        }
         var setupAvailable by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
             if (!authenticated) {
