@@ -357,7 +357,9 @@ private fun HpsaMailApp() {
                     }
                 }.onSuccess { (boxes, parsed) ->
                     mailboxes = boxes
-                    selectedMailboxId = boxes.firstOrNull { it.primary }?.id ?: boxes.firstOrNull()?.id.orEmpty()
+                    if (selectedMailboxId.isBlank()) {
+                        selectedMailboxId = boxes.firstOrNull { it.primary }?.id ?: boxes.firstOrNull()?.id.orEmpty()
+                    }
                     threads = parsed
                     selectedThread = 0
                 }.onFailure {
@@ -420,8 +422,9 @@ private fun HpsaMailApp() {
                                 runCatching { withContext(Dispatchers.IO) { MailApi.thread(context, threadId) } }
                                     .onSuccess { data ->
                                         threads = threads.toMutableList().also { list ->
-                                            if (index in list.indices) list[index] = mailThreadFromDetail(data)
+                                            if (index in list.indices) list[index] = mailThreadFromDetail(data).copy(unread = false)
                                         }
+                                        MailApi.updateThread(context, threadId, isRead = true)
                                         screen = MailScreen.Thread
                                     }
                                     .onFailure { authError = it.message ?: "Unable to open message" }
@@ -1304,18 +1307,6 @@ private fun ComposeScreen(
         }
     }
 
-    if (fromMenu) {
-        AlertDialog(
-            onDismissRequest = { fromMenu = false },
-            title = { Text("Send from") },
-            text = {
-                TextButton(onClick = { fromMenu = false }, modifier = Modifier.fillMaxWidth()) {
-                    Text(selectedMailbox?.email ?: "")
-                }
-            },
-            confirmButton = { TextButton(onClick = { fromMenu = false }) { Text("Close") } }
-        )
-    }
 }
 
 @Composable
