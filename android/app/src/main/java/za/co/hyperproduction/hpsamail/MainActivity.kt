@@ -229,10 +229,28 @@ private fun mailThreadFromSummary(row: JSONObject): MailThread {
         messages = listOf(preview), id = row.optString("id"))
 }
 
-private fun quoteAsPlainText(node: QuoteNode): String {
+private fun quoteAsPlainText(node: QuoteNode, depth: Int = 0): String {
     val sender = node.message.sender.ifBlank { node.message.email }
-    val current = "On ${node.message.time}, ${sender} wrote:\n${node.message.body.trim()}"
-    return current + (node.previous?.let { "\n\n" + quoteAsPlainText(it) } ?: "")
+    val prefix = "> ".repeat(depth + 1)
+    val attribution = "On ${node.message.time}, ${sender} wrote:"
+    val body = node.message.body.trim().lineSequence().joinToString("\n") { prefix + it }
+    val current = prefix + attribution + "\n" + body
+    return current + (node.previous?.let { "\n\n" + quoteAsPlainText(it, depth + 1) } ?: "")
+}
+
+private fun escapeMailHtml(value: String): String = value
+    .replace("&", "&amp;")
+    .replace("<", "&lt;")
+    .replace(">", "&gt;")
+    .replace("\"", "&quot;")
+    .replace("'", "&#39;")
+
+private fun quoteAsHtml(node: QuoteNode, depth: Int = 0): String {
+    val sender = node.message.sender.ifBlank { node.message.email }
+    val attribution = "On ${node.message.time}, ${sender} wrote:"
+    val body = escapeMailHtml(node.message.body.trim()).replace("\n", "<br>")
+    val previous = node.previous?.let { quoteAsHtml(it, depth + 1) }.orEmpty()
+    return """<div class="hpsa-quote" style="margin:12px 0 0 ${depth * 8}px;padding-left:12px;border-left:1px solid #b7b7b7;color:inherit"><div style="margin-bottom:8px">${escapeMailHtml(attribution)}</div><div>${body}</div>${previous}</div>"""
 }
 
 private fun formatMailDate(raw: String): String {
@@ -581,7 +599,8 @@ private fun HpsaMailApp() {
                                     val bccRecipients = bcc.split(",").map { it.trim() }.filter { it.isNotBlank() }
                                     MailApi.send(context, selectedMailboxId, recipients, subject, body + (quote?.let { "\n\n" + quoteAsPlainText(it) } ?: ""),
                                         if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.id else null,
-                                        ccRecipients, bccRecipients)
+                                        ccRecipients, bccRecipients,
+                                        "<div>${escapeMailHtml(body).replace("\n", "<br>")}</div>" + (quote?.let { quoteAsHtml(it) } ?: ""))
                                 }
                             }.onSuccess {
                                 val folder = if (composeMode == ComposeMode.New) "inbox" else "sent"
