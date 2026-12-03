@@ -379,9 +379,6 @@ private fun HpsaMailApp() {
         var composeMode by remember { mutableStateOf(ComposeMode.New) }
         var selectedFolder by remember { mutableStateOf("Inbox") }
         var composeHeaderScrolled by remember { mutableStateOf(false) }
-        var composeMode by remember { mutableStateOf(ComposeMode.New) }
-        var selectedFolder by remember { mutableStateOf("Inbox") }
-        var composeHeaderScrolled by remember { mutableStateOf(false) }
 
         fun back() {
             screen = when (screen) {
@@ -474,21 +471,7 @@ private fun HpsaMailApp() {
                                 screen = if (composeMode != ComposeMode.New) MailScreen.Thread else MailScreen.Inbox
                             }.onFailure { authError = it.message ?: "Unable to send message" }
                         }
-                        if (false) {
-                            val old = threads[selectedThread]
-                            val sent = MailMessage("Me", "you@yourdomain.com", to, "Just now",
-                                body.take(60), body, Color(0xFF1A73E8), quote)
-                            threads = threads.toMutableList().also {
-                                it[selectedThread] = old.copy(messages = old.messages + sent)
-                            }
-                            screen = MailScreen.Thread
-                        } else {
-                            val newThread = MailThread(subject.ifBlank { "(no subject)" }, to, "Just now",
-                                body.take(60), Color(0xFF756D18), true,
-                                messages = listOf(MailMessage(to, to, "you", "Just now", body.take(60), body, Color(0xFF756D18))))
-                            threads = listOf(newThread) + threads
-                            screen = MailScreen.Inbox
-                        }
+
                     }
                 )
             }
