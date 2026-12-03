@@ -268,7 +268,7 @@ private fun quoteAsHtml(node: QuoteNode, depth: Int = 0): String {
     val attribution = "On ${node.message.time}, ${sender} wrote:"
     val body = escapeMailHtml(node.message.body.trim()).replace("\n", "<br>")
     val previous = node.previous?.let { quoteAsHtml(it, depth + 1) }.orEmpty()
-    return """<div class="hpsa-quote" style="margin:12px 0 0 ${depth * 8}px;padding-left:12px;border-left:1px solid #b7b7b7;color:inherit"><div style="margin-bottom:8px">${escapeMailHtml(attribution)}</div><div>${body}</div>${previous}</div>"""
+    return """<blockquote class="hpsa-quote" style="margin:12px 0 0 ${depth * 8}px;padding-left:12px;border-left:1px solid #b7b7b7;color:inherit"><div style="margin-bottom:8px">${escapeMailHtml(attribution)}</div><div>${body}</div>${previous}</blockquote>"""
 }
 
 private fun formatMailDate(raw: String): String {
