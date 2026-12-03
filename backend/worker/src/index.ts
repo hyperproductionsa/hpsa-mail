@@ -464,8 +464,8 @@ async function api(request: Request, env: Env): Promise<Response> {
       throw error;
     }
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO threads (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key) VALUES (?,?,?,?,?,?,1,1,'sent') ON CONFLICT(id) DO UPDATE SET snippet=excluded.snippet,last_message_at=excluded.last_message_at,message_count=threads.message_count+1")
-        .bind(threadId,userId,input.mailboxId,input.subject || "(no subject)",(input.bodyText || "").slice(0,180),now),
+      env.DB.prepare("INSERT INTO threads (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key,updated_at) VALUES (?,?,?,?,?,?,1,1,'sent',?) ON CONFLICT(id) DO UPDATE SET snippet=excluded.snippet,last_message_at=excluded.last_message_at,message_count=threads.message_count+1,updated_at=excluded.updated_at")
+        .bind(threadId,userId,input.mailboxId,input.subject || "(no subject)",(input.bodyText || "").slice(0,180),now,now),
       env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,provider_message_id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,sent_at,is_read,headers_json,attachment_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)")
         .bind(messageId,userId,threadId,input.mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(input.to),JSON.stringify(input.cc||[]),JSON.stringify(input.bcc||[]),input.subject || "",input.bodyText || "",input.bodyHtml || "",now,JSON.stringify({messageId:rfcMessageId,inReplyTo:threadingHeaders.inReplyTo || "",references:threadingHeaders.references}),JSON.stringify(attachmentRows.results.map(row => ({id:row.id,name:row.file_name,contentType:row.content_type,size:row.size_bytes})))),
       ...attachmentIds.map(attachmentId => env.DB.prepare("UPDATE attachments SET message_id=?,draft_id=NULL WHERE id=? AND user_id=?").bind(messageId,attachmentId,userId)),
@@ -525,7 +525,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     const since = url.searchParams.get("since") || "1970-01-01T00:00:00.000Z";
     const mailboxId = url.searchParams.get("mailboxId") || "";
     if (mailboxId && !await env.DB.prepare("SELECT id FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(mailboxId,userId).first()) return fail("Mailbox not found",404);
-    const rows = await env.DB.prepare("SELECT id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,is_starred,is_important,folder_key FROM threads WHERE user_id=? AND (?='' OR mailbox_id=?) AND last_message_at>? ORDER BY last_message_at LIMIT 200")
+    const rows = await env.DB.prepare("SELECT id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,is_starred,is_important,folder_key,updated_at FROM threads WHERE user_id=? AND (?='' OR mailbox_id=?) AND updated_at>? ORDER BY updated_at LIMIT 200")
       .bind(userId,mailboxId,mailboxId,since).all();
     return json({ changes: rows.results, serverTime: new Date().toISOString() });
   }
