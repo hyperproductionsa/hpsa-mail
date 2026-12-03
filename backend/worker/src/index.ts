@@ -506,11 +506,13 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (!(file instanceof File)) return fail("File field is required");
     if (file.size > 20 * 1024 * 1024) return fail("Attachment exceeds 20 MB",413);
     const attachmentId = id();
+    const fileName = file.name.replace(/[\r\n"\\]/g,"_").slice(0,255) || "attachment";
+    const contentType = /^[A-Za-z0-9.+-]+\/[A-Za-z0-9.+-]+$/.test(file.type) ? file.type : "application/octet-stream";
     const key = userId + "/" + attachmentId;
-    await env.ATTACHMENTS.put(key,file.stream(),{ httpMetadata: { contentType: file.type || "application/octet-stream" }, customMetadata: { userId, fileName: file.name } });
+    await env.ATTACHMENTS.put(key,file.stream(),{ httpMetadata: { contentType }, customMetadata: { userId, fileName } });
     await env.DB.prepare("INSERT INTO attachments (id,user_id,object_key,file_name,content_type,size_bytes,created_at) VALUES (?,?,?,?,?,?,?)")
-      .bind(attachmentId,userId,key,file.name,file.type || "application/octet-stream",file.size,new Date().toISOString()).run();
-    return json({ id: attachmentId, name: file.name, contentType: file.type, size: file.size },201);
+      .bind(attachmentId,userId,key,fileName,contentType,file.size,new Date().toISOString()).run();
+    return json({ id: attachmentId, name: fileName, contentType, size: file.size },201);
   }
 
   if (method === "GET" && path.startsWith("/api/attachments/")) {
