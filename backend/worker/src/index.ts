@@ -315,15 +315,27 @@ async function api(request: Request, env: Env): Promise<Response> {
       if (!ownedThread) return fail("Thread not found", 404);
     }
     const draftId = input.id || id();
+    const existingDraft = await env.DB.prepare("SELECT id,mailbox_id FROM drafts WHERE id=? AND user_id=?").bind(draftId,userId).first<{id:string;mailbox_id:string}>();
+    if (existingDraft && existingDraft.mailbox_id !== input.mailboxId) return fail("Draft not found",404);
+    const attachmentIds = [...new Set(input.attachments || [])];
+    if (attachmentIds.length > 20) return fail("A maximum of 20 attachments is allowed",413);
+    if (attachmentIds.length) {
+      const ownedAttachments = await env.DB.prepare("SELECT id FROM attachments WHERE user_id=? AND id IN (" + attachmentIds.map(() => "?").join(",") + ")")
+        .bind(userId,...attachmentIds).all<{id:string}>();
+      if (ownedAttachments.results.length !== attachmentIds.length) return fail("One or more attachments are unavailable",404);
+    }
     const now = new Date().toISOString();
     await env.DB.prepare(`INSERT INTO drafts (id,user_id,mailbox_id,thread_id,to_json,cc_json,bcc_json,subject,body_text,body_html,attachment_ids_json,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET to_json=excluded.to_json,cc_json=excluded.cc_json,bcc_json=excluded.bcc_json,subject=excluded.subject,body_text=excluded.body_text,body_html=excluded.body_html,attachment_ids_json=excluded.attachment_ids_json,updated_at=excluded.updated_at WHERE drafts.user_id=excluded.user_id`)
-      .bind(draftId,userId,input.mailboxId,input.threadId || null,JSON.stringify(input.to || []),JSON.stringify(input.cc || []),JSON.stringify(input.bcc || []),input.subject || "",input.bodyText || "",input.bodyHtml || "",JSON.stringify(input.attachments || []),now).run();
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET to_json=excluded.to_json,cc_json=excluded.cc_json,bcc_json=excluded.bcc_json,subject=excluded.subject,body_text=excluded.body_text,body_html=excluded.body_html,attachment_ids_json=excluded.attachment_ids_json,updated_at=excluded.updated_at WHERE drafts.user_id=excluded.user_id AND drafts.mailbox_id=excluded.mailbox_id`)
+      .bind(draftId,userId,input.mailboxId,input.threadId || null,JSON.stringify(input.to || []),JSON.stringify(input.cc || []),JSON.stringify(input.bcc || []),input.subject || "",input.bodyText || "",input.bodyHtml || "",JSON.stringify(attachmentIds),now).run();
+    await env.DB.prepare("UPDATE attachments SET draft_id=?,message_id=NULL WHERE user_id=? AND id IN (" + (attachmentIds.length ? attachmentIds.map(() => "?").join(",") : "''") + ")").bind(draftId,userId,...attachmentIds).run();
     return json({ id: draftId, updatedAt: now }, 201);
   }
 
   if (method === "GET" && path === "/api/drafts") {
-    const rows = await env.DB.prepare("SELECT * FROM drafts WHERE user_id=? ORDER BY updated_at DESC").bind(userId).all();
+    const mailboxId = url.searchParams.get("mailboxId") || "";
+    const rows = await env.DB.prepare("SELECT * FROM drafts WHERE user_id=? AND (?='' OR mailbox_id=?) ORDER BY updated_at DESC")
+      .bind(userId,mailboxId,mailboxId).all();
     return json(rows.results);
   }
 
