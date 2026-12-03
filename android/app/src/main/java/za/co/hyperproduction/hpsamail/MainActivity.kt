@@ -593,7 +593,7 @@ private fun HpsaMailApp() {
                     onModeChange = { composeMode = it },
                     onHeaderScrolledChange = { composeHeaderScrolled = it },
                     onBack = { back() },
-                    onSend = { to, cc, bcc, subject, body, quote, attachmentIds ->
+                    onSend = { to, cc, bcc, subject, body, quote, attachmentIds, draftId ->
                         scope.launch {
                             runCatching {
                                 withContext(Dispatchers.IO) {
@@ -604,7 +604,7 @@ private fun HpsaMailApp() {
                                         if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.id else null,
                                         ccRecipients, bccRecipients,
                                         "${escapeMailHtml(body).replace("\n", "<br>")}" + (quote?.let { quoteAsHtml(it) } ?: ""),
-                                        attachmentIds)
+                                        attachmentIds, draftId)
                                 }
                             }.onSuccess {
                                 val folder = if (composeMode == ComposeMode.New) "inbox" else "sent"
@@ -1078,10 +1078,11 @@ private fun ComposeScreen(
     onBack: () -> Unit,
     onModeChange: (ComposeMode) -> Unit,
     onHeaderScrolledChange: (Boolean) -> Unit,
-    onSend: (String, String, String, String, String, QuoteNode?, List<String>) -> Unit
+    onSend: (String, String, String, String, String, QuoteNode?, List<String>, String) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val composeScope = rememberCoroutineScope()
+    val draftId = remember { java.util.UUID.randomUUID().toString() }
     var currentMode by remember { mutableStateOf(mode) }
     val selectedRecipients = remember(mode, initialTo) { mutableStateListOf<Pair<String, String>>().apply {
         if (initialTo.isNotBlank()) add(initialTo to initialTo)
@@ -1153,6 +1154,26 @@ private fun ComposeScreen(
     var strikeActive by remember { mutableStateOf(false) }
     var listActive by remember { mutableStateOf(false) }
 
+
+    LaunchedEffect(selectedMailboxId, selectedRecipients.toList(), cc, bcc, subject, body, uploadedAttachments, currentMode) {
+        if (selectedMailboxId.isNotBlank() && (selectedRecipients.isNotEmpty() || subject.isNotBlank() || body.isNotBlank())) {
+            kotlinx.coroutines.delay(900)
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    MailApi.saveDraft(
+                        context, selectedMailboxId, id = draftId,
+                        to = selectedRecipients.map { it.first },
+                        cc = cc.split(",").map { it.trim() }.filter { it.isNotBlank() },
+                        bcc = bcc.split(",").map { it.trim() }.filter { it.isNotBlank() },
+                        subject = subject, bodyText = body,
+                        bodyHtml = "<div>${escapeMailHtml(body).replace("\n", "<br>")}</div>",
+                        attachments = uploadedAttachments.map { it.first }
+                    )
+                }
+            }
+        }
+    }
+
     fun changeMode(next: ComposeMode) {
         currentMode = next
         onModeChange(next)
@@ -1210,7 +1231,7 @@ private fun ComposeScreen(
                 Icon(Icons.Default.AttachFile, contentDescription = "Attach file", tint = MaterialTheme.colorScheme.onSurface)
             }
             IconButton(
-                onClick = { onSend(selectedRecipients.joinToString(", ") { it.first }.trim(), cc, bcc, subject.trim(), body.trim(), quote, uploadedAttachments.map { it.first }) },
+                onClick = { onSend(selectedRecipients.joinToString(", ") { it.first }.trim(), cc, bcc, subject.trim(), body.trim(), quote, uploadedAttachments.map { it.first }, draftId) },
                 enabled = selectedRecipients.isNotEmpty() && (body.isNotBlank() || subject.isNotBlank())
             ) {
                 Icon(Icons.Default.Send, contentDescription = "Send", tint = MaterialTheme.colorScheme.onSurface)
