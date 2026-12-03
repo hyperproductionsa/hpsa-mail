@@ -1,3 +1,5 @@
+import PostalMime from "postal-mime";
+
 export interface Env {
   DB: D1Database;
   ATTACHMENTS: R2Bucket;
@@ -311,21 +313,126 @@ export default {
   },
   async email(message: ForwardableEmailMessage, env: Env): Promise<void> {
     const recipient = message.to.toLowerCase();
+    const mailbox = await env.DB.prepare("SELECT id,user_id FROM mailboxes WHERE lower(email)=?")
+      .bind(recipient).first<{id:string;user_id:string}>();
+
+    if (!mailbox) {
+      await message.forward("hyperproductionsa@gmail.com");
+      return;
+    }
+
+    // Read the one-shot stream once; the same bytes are parsed and archived.
+    const raw = await new Response(message.raw).arrayBuffer();
+    const email = await PostalMime.parse(raw, {
+      maxNestingDepth: 50,
+      maxPartCount: 1000,
+      maxRfc822NestingDepth: 3
+    });
+
+    // Keep the Gmail copy independent from the app's D1/R2 archive.
     await message.forward("hyperproductionsa@gmail.com");
-    const mailbox = await env.DB.prepare("SELECT id,user_id FROM mailboxes WHERE lower(email)=?").bind(recipient).first<{id:string;user_id:string}>();
-    if (!mailbox) return;
-    const messageId = id();
-    const threadId = id();
+
     const now = new Date().toISOString();
+    const receivedAt = email.date && !Number.isNaN(Date.parse(email.date))
+      ? new Date(email.date).toISOString()
+      : now;
+    const messageId = id();
     const rawKey = mailbox.user_id + "/inbound/" + messageId + ".eml";
-    await env.ATTACHMENTS.put(rawKey,message.raw,{httpMetadata:{contentType:"message/rfc822"}});
-    const subject = message.headers.get("subject") || "(no subject)";
-    const from = message.from;
-    await env.DB.batch([
-      env.DB.prepare("INSERT INTO threads (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key) VALUES (?,?,?,?,?,?,1,0,'inbox')")
-        .bind(threadId,mailbox.user_id,mailbox.id,subject,"Incoming message",now),
-      env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,from_email,to_json,subject,body_text,received_at,is_read,raw_object_key) VALUES (?,?,?,?,?,?,?,?,?,0,?)")
-        .bind(messageId,mailbox.user_id,threadId,mailbox.id,from,JSON.stringify([recipient]),subject,"",now,rawKey)
-    ]);
+    await env.ATTACHMENTS.put(rawKey, raw, {
+      httpMetadata: { contentType: "message/rfc822" }
+    });
+
+    const subject = email.subject || message.headers.get("subject") || "(no subject)";
+    const fromEmail = email.from?.address || message.from;
+    const fromName = email.from?.name || fromEmail;
+    const addresses = (value: unknown): string[] => {
+      if (!value) return [];
+      const list = Array.isArray(value) ? value : [value];
+      return list.map((item: any) => typeof item === "string" ? item : item?.address)
+        .filter((address: unknown): address is string => typeof address === "string" && address.length > 0);
+    };
+    const to = addresses(email.to);
+    const cc = addresses(email.cc);
+    const bcc = addresses(email.bcc);
+    if (!to.includes(recipient)) to.push(recipient);
+
+    const references = Array.isArray(email.references)
+      ? email.references
+      : typeof email.references === "string" ? email.references.split(/\\s+/).filter(Boolean) : [];
+    const parentMessageId = email.inReplyTo || references[references.length - 1] || "";
+    const parent = parentMessageId
+      ? await env.DB.prepare(`SELECT thread_id FROM messages
+          WHERE user_id=? AND (
+            json_extract(headers_json,'$.messageId')=? OR
+            EXISTS (SELECT 1 FROM json_each(json_extract(headers_json,'$.references')) WHERE value=?)
+          ) LIMIT 1`)
+          .bind(mailbox.user_id, parentMessageId, parentMessageId)
+          .first<{thread_id:string}>()
+      : null;
+    const threadId = parent?.thread_id || id();
+
+    const attachmentMetadata: Array<{id:string;name:string;contentType:string;size:number}> = [];
+    const statements: D1PreparedStatement[] = [];
+    for (const [index, attachment] of (email.attachments || []).entries()) {
+      const attachmentId = id();
+      const fileName = attachment.filename || `attachment-${index + 1}`;
+      const contentType = attachment.mimeType || "application/octet-stream";
+      const objectKey = mailbox.user_id + "/inbound/" + messageId + "/" + attachmentId;
+      const content = attachment.content;
+      const size = content.byteLength;
+      await env.ATTACHMENTS.put(objectKey, content, {
+        httpMetadata: { contentType },
+        customMetadata: { userId: mailbox.user_id, fileName }
+      });
+      attachmentMetadata.push({ id: attachmentId, name: fileName, contentType, size });
+      statements.push(env.DB.prepare(`INSERT INTO attachments
+        (id,user_id,object_key,file_name,content_type,size_bytes,created_at)
+        VALUES (?,?,?,?,?,?,?)`).bind(
+          attachmentId, mailbox.user_id, objectKey, fileName, contentType, size, now
+        ));
+    }
+
+    const headers = {
+      messageId: email.messageId || message.headers.get("message-id") || "",
+      inReplyTo: email.inReplyTo || "",
+      references,
+      date: email.date || "",
+      replyTo: email.replyTo?.address || ""
+    };
+    const bodyText = email.text || "";
+    const bodyHtml = email.html || "";
+    const snippet = (bodyText || bodyHtml.replace(/<[^>]*>/g, " ")).replace(/\\s+/g, " ").trim().slice(0, 180);
+
+    if (parent) {
+      statements.unshift(env.DB.prepare(`UPDATE threads SET
+        subject=?,snippet=?,last_message_at=?,message_count=message_count+1,is_read=0
+        WHERE id=? AND user_id=?`).bind(subject, snippet, receivedAt, threadId, mailbox.user_id));
+    } else {
+      statements.unshift(env.DB.prepare(`INSERT INTO threads
+        (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key)
+        VALUES (?,?,?,?,?,?,1,0,'inbox')`).bind(
+          threadId, mailbox.user_id, mailbox.id, subject, snippet, receivedAt
+        ));
+    }
+
+    statements.push(env.DB.prepare(`INSERT INTO messages
+      (id,user_id,thread_id,mailbox_id,from_name,from_email,to_json,cc_json,bcc_json,
+       subject,body_text,body_html,received_at,is_read,headers_json,attachment_json,raw_object_key)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)`).bind(
+        messageId, mailbox.user_id, threadId, mailbox.id, fromName, fromEmail,
+        JSON.stringify(to), JSON.stringify(cc), JSON.stringify(bcc), subject,
+        bodyText, bodyHtml, receivedAt, JSON.stringify(headers),
+        JSON.stringify(attachmentMetadata), rawKey
+      ));
+
+    statements.push(env.DB.prepare(`INSERT INTO contacts
+      (id,user_id,name,email,created_at,last_used_at)
+      VALUES (?,?,?,?,?,?)
+      ON CONFLICT(user_id,email) DO UPDATE SET
+        name=excluded.name,last_used_at=excluded.last_used_at`).bind(
+          id(), mailbox.user_id, fromName, fromEmail, now, now
+        ));
+
+    await env.DB.batch(statements);
   }
 };
