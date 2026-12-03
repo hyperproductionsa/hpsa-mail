@@ -257,9 +257,11 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
 }
 
 @Composable
-private fun LoginScreen(onAuthenticate: (String, String, Boolean) -> Unit, error: String, busy: Boolean) {
+@Composable
+private fun LoginScreen(onAuthenticate: (String, String, Boolean, String) -> Unit, error: String, busy: Boolean) {
     var email by remember { mutableStateOf("contact@hyperproduction.co.za") }
     var password by remember { mutableStateOf("") }
+    var setupKey by remember { mutableStateOf("") }
     var registering by remember { mutableStateOf(true) }
     Column(
         Modifier.fillMaxSize().padding(horizontal = 28.dp),
@@ -271,20 +273,30 @@ private fun LoginScreen(onAuthenticate: (String, String, Boolean) -> Unit, error
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Password") },
             singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+        if (registering) {
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(setupKey, { setupKey = it }, Modifier.fillMaxWidth(), label = { Text("One-time setup key") },
+                singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+        }
         if (error.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
         Spacer(Modifier.height(20.dp))
-        Button(onClick = { onAuthenticate(email.trim(), password, registering) },
-            Modifier.fillMaxWidth(), enabled = !busy && email.isNotBlank() && password.length >= 12) {
-            Text(if (busy) "Please wait…" else if (registering) "Create account" else "Sign in")
+        Button(onClick = { onAuthenticate(email.trim(), password, registering, setupKey) },
+            Modifier.fillMaxWidth(), enabled = !busy && email.isNotBlank() && password.length >= 12 &&
+                (!registering || setupKey.isNotBlank())) {
+            Text(if (busy) "Please wait…" else if (registering) "Set up owner account" else "Sign in")
         }
         TextButton(onClick = { registering = !registering }, Modifier.align(Alignment.CenterHorizontally)) {
-            Text(if (registering) "Already registered? Sign in" else "Create the primary HPSA account")
+            Text(if (registering) "Already set up? Sign in" else "Initialise HPSA owner account")
         }
-        Text("Use contact@hyperproduction.co.za to create the primary account and provision the HPSA sender addresses.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            if (registering) "One-time setup is restricted to the primary HPSA mailbox. All seven sender identities will be provisioned together."
+            else "Sign in with the primary HPSA account.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -371,11 +383,11 @@ private fun HpsaMailApp() {
         }
         if (!authenticated) {
             LoginScreen(
-                onAuthenticate = { email, password, register ->
+                onAuthenticate = { email, password, register, setupKey ->
                     authBusy = true
                     authError = ""
                     scope.launch {
-                        runCatching { withContext(Dispatchers.IO) { MailApi.authenticate(context, email, password, register) } }
+                        runCatching { withContext(Dispatchers.IO) { MailApi.authenticate(context, email, password, register, setupKey) } }
                             .onSuccess { authenticated = true }
                             .onFailure { authError = it.message ?: "Authentication failed" }
                         authBusy = false
