@@ -163,12 +163,12 @@ object MailApi {
         }
         try {
             connection.outputStream.use { output ->
-                output.write("--$boundary\\r\\n".toByteArray())
-                output.write("Content-Disposition: form-data; name=\\"file\\"; filename=\\"${fileName.replace("\\", "_").replace("\\\"", "_")}\\"\\r\\n".toByteArray())
-                output.write("Content-Type: $contentType\\r\\n\\r\\n".toByteArray())
+                output.write("--$boundary\r\n".toByteArray())
+                output.write("Content-Disposition: form-data; name=\"file\"; filename=\"${fileName.replace("\\", "_").replace("\"", "_")}\"\r\n".toByteArray())
+                output.write("Content-Type: $contentType\r\n\r\n".toByteArray())
                 resolver.openInputStream(uri)?.use { input -> input.copyTo(output) }
                     ?: throw IllegalStateException("Unable to read selected attachment")
-                output.write("\\r\\n--$boundary--\\r\\n".toByteArray())
+                output.write("\r\n--$boundary--\r\n".toByteArray())
             }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
