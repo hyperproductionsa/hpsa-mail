@@ -79,7 +79,7 @@ private fun ReplyActionIcon(all: Boolean, modifier: Modifier = Modifier, mirrore
     Canvas(modifier.size(24.dp)) {
         val sx = size.width / 24f
         val sy = size.height / 24f
-        val strokeWidth = 1.5.dp.toPx()
+        val strokeWidth = 1.dp.toPx()
         val firstArrow = Path().apply {
             if (all) { moveTo(12f, 17f); lineTo(7f, 12f); lineTo(12f, 7f) }
             else { moveTo(10f, 17f); lineTo(5f, 12f); lineTo(10f, 7f) }
