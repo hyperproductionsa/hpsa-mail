@@ -124,11 +124,15 @@ object MailApi {
         recipients: List<String>,
         subject: String,
         bodyText: String,
-        threadId: String? = null
+        threadId: String? = null,
+        cc: List<String> = emptyList(),
+        bcc: List<String> = emptyList()
     ): JSONObject {
         val payload = JSONObject()
             .put("mailboxId", mailboxId)
             .put("to", JSONArray(recipients))
+            .put("cc", JSONArray(cc))
+            .put("bcc", JSONArray(bcc))
             .put("subject", subject)
             .put("bodyText", bodyText)
         if (!threadId.isNullOrBlank()) payload.put("threadId", threadId)
