@@ -36,6 +36,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.filled.FormatUnderlined
@@ -626,7 +627,16 @@ private fun HpsaMailApp() {
                         threads = threads.toMutableList().also { it[selectedThread] = it[selectedThread].copy(unread = true) }
                         screen = MailScreen.Inbox
                     }
-                    ,onDownloadAttachment = { attachment ->
+                    onMarkSpam = {
+                        val threadId = threads.getOrNull(selectedThread)?.id
+                        if (threadId != null) scope.launch {
+                            runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, threadId, folderKey = "spam") } }
+                                .onFailure { authError = it.message ?: "Unable to mark as spam" }
+                        }
+                        threads = threads.filterIndexed { index, _ -> index != selectedThread }
+                        screen = MailScreen.Inbox
+                    },
+                    onDownloadAttachment = { attachment ->
                         scope.launch {
                             runCatching {
                                 withContext(Dispatchers.IO) {
@@ -1008,6 +1018,7 @@ private fun ThreadScreen(
     onForward: () -> Unit,
     onDelete: () -> Unit,
     onMarkUnread: () -> Unit,
+    onMarkSpam: () -> Unit,
     onDownloadAttachment: (MailAttachment) -> Unit
 ) {
     var important by remember { mutableStateOf(true) }
@@ -1029,6 +1040,7 @@ private fun ThreadScreen(
                     tint = if (important) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onMarkUnread) { Icon(Icons.Default.MarkEmailUnread, contentDescription = "Mark unread") }
+            IconButton(onClick = onMarkSpam) { Icon(Icons.Default.Report, contentDescription = "Mark as spam") }
             IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "Delete thread") }
         }
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, bottom = 12.dp),
