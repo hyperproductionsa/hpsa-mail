@@ -115,7 +115,7 @@ async function sendViaBrevoSmtp(
 
   try {
     await mailer.send({
-      from: { email: senderEmail, name: senderName || env.BREVO_SENDER_NAME || "HPSA Mail" },
+      from: { email: senderEmail, name: senderName },
       to,
       ...(cc.length ? { cc } : {}),
       ...(bcc.length ? { bcc } : {}),
