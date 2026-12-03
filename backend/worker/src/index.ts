@@ -240,25 +240,32 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   if (method === "GET" && path === "/api/threads") {
     const folder = url.searchParams.get("folder") || "inbox";
+    const requestedMailboxId = url.searchParams.get("mailboxId") || "";
+    const primaryMailbox = await env.DB.prepare("SELECT id FROM mailboxes WHERE user_id=? AND is_primary=1 AND is_enabled=1").bind(userId).first<{id:string}>();
+    const mailboxId = requestedMailboxId || primaryMailbox?.id || "";
+    const mailbox = await env.DB.prepare("SELECT id FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(mailboxId,userId).first();
+    if (!mailbox) return fail("Mailbox not found",404);
     const folderFilter = folder === "starred" ? "t.is_starred=1 AND t.is_trashed=0"
       : folder === "important" ? "t.is_important=1 AND t.is_trashed=0"
       : folder === "sent" ? "EXISTS (SELECT 1 FROM messages sent_message WHERE sent_message.thread_id=t.id AND sent_message.sent_at IS NOT NULL) AND t.is_trashed=0"
       : folder === "trash" ? "t.is_trashed=1"
+      : folder === "spam" ? "t.folder_key='spam' AND t.is_trashed=0"
       : "t.folder_key='inbox' AND t.is_archived=0 AND t.is_trashed=0";
     const query = url.searchParams.get("q")?.trim() || "";
     const limit = Math.min(Math.max(Number(url.searchParams.get("limit") || 40), 1), 100);
     const before = url.searchParams.get("before") || "";
     const rows = await env.DB.prepare(`SELECT t.id,t.subject,t.snippet,t.last_message_at,t.message_count,t.is_read,t.is_starred,t.is_important,t.is_archived,t.is_trashed,
       (SELECT GROUP_CONCAT(DISTINCT m.from_name) FROM messages m WHERE m.thread_id=t.id) AS participants
-      FROM threads t WHERE t.user_id=? AND ${folderFilter} AND (?='' OR t.subject LIKE '%'||?||'%' OR t.snippet LIKE '%'||?||'%' OR t.id IN (SELECT thread_id FROM messages WHERE user_id=? AND (from_email LIKE '%'||?||'%' OR body_text LIKE '%'||?||'%')))
+      FROM threads t WHERE t.user_id=? AND t.mailbox_id=? AND ${folderFilter} AND (?='' OR t.subject LIKE '%'||?||'%' OR t.snippet LIKE '%'||?||'%' OR t.id IN (SELECT thread_id FROM messages WHERE user_id=? AND mailbox_id=? AND (from_email LIKE '%'||?||'%' OR body_text LIKE '%'||?||'%')))
       AND (?='' OR t.last_message_at<?) ORDER BY t.last_message_at DESC LIMIT ?`)
-      .bind(userId, query, query, query, userId, query, query, before, before, limit).all();
+      .bind(userId, mailboxId, query, query, query, userId, mailboxId, query, query, before, before, limit).all();
     return json({ threads: rows.results, nextBefore: rows.results.length === limit ? (rows.results[rows.results.length - 1] as {last_message_at:string}).last_message_at : null });
   }
 
   if (method === "GET" && path.startsWith("/api/threads/")) {
     const threadId = routeId(path, "/api/threads/");
-    const thread = await env.DB.prepare("SELECT * FROM threads WHERE id=? AND user_id=?").bind(threadId, userId).first();
+    const mailboxId = url.searchParams.get("mailboxId") || "";
+    const thread = await env.DB.prepare("SELECT * FROM threads WHERE id=? AND user_id=? AND (?='' OR mailbox_id=?)").bind(threadId, userId, mailboxId, mailboxId).first();
     if (!thread) return fail("Thread not found", 404);
     const messages = await env.DB.prepare("SELECT id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,received_at,sent_at,is_read,headers_json,attachment_json,provider_message_id FROM messages WHERE thread_id=? AND user_id=? ORDER BY COALESCE(sent_at,received_at)")
       .bind(threadId, userId).all();
@@ -481,11 +488,11 @@ export default {
     const parentMessageId = email.inReplyTo || references[references.length - 1] || "";
     const parent = parentMessageId
       ? await env.DB.prepare(`SELECT thread_id FROM messages
-          WHERE user_id=? AND (
+          WHERE user_id=? AND mailbox_id=? AND (
             json_extract(headers_json,'$.messageId')=? OR
             EXISTS (SELECT 1 FROM json_each(json_extract(headers_json,'$.references')) WHERE value=?)
           ) LIMIT 1`)
-          .bind(mailbox.user_id, parentMessageId, parentMessageId)
+          .bind(mailbox.user_id, mailbox.id, parentMessageId, parentMessageId)
           .first<{thread_id:string}>()
       : null;
     const threadId = parent?.thread_id || id();
@@ -525,7 +532,7 @@ export default {
     if (parent) {
       statements.unshift(env.DB.prepare(`UPDATE threads SET
         subject=?,snippet=?,last_message_at=?,message_count=message_count+1,is_read=0
-        WHERE id=? AND user_id=?`).bind(subject, snippet, receivedAt, threadId, mailbox.user_id));
+        WHERE id=? AND user_id=? AND mailbox_id=?`).bind(subject, snippet, receivedAt, threadId, mailbox.user_id, mailbox.id));
     } else {
       statements.unshift(env.DB.prepare(`INSERT INTO threads
         (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key)
