@@ -355,12 +355,14 @@ private fun HpsaMailApp() {
         var selectedFolder by remember { mutableStateOf("Inbox") }
         var threads by remember { mutableStateOf<List<MailThread>>(emptyList()) }
         var mailboxes by remember { mutableStateOf<List<ApiMailbox>>(emptyList()) }
+        var accountProfile by remember { mutableStateOf(JSONObject()) }
         var selectedMailboxId by remember { mutableStateOf("") }
         var selectedThread by remember { mutableIntStateOf(0) }
         LaunchedEffect(authenticated, selectedFolder) {
             if (authenticated) {
                 runCatching {
                     withContext(Dispatchers.IO) {
+                        val profile = MailApi.me(context)
                         val boxes = MailApi.mailboxes(context)
                         val folderKey = when (selectedFolder) {
                             "Starred" -> "starred"
@@ -374,9 +376,10 @@ private fun HpsaMailApp() {
                         val parsed = buildList {
                             for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { add(mailThreadFromSummary(it)) }
                         }
-                        boxes to parsed
+                        Triple(profile, boxes, parsed)
                     }
-                }.onSuccess { (boxes, parsed) ->
+                }.onSuccess { (profile, boxes, parsed) ->
+                    accountProfile = profile
                     mailboxes = boxes
                     if (selectedMailboxId.isBlank()) {
                         selectedMailboxId = boxes.firstOrNull { it.primary }?.id ?: boxes.firstOrNull()?.id.orEmpty()
@@ -453,7 +456,19 @@ private fun HpsaMailApp() {
                             }
                         } else screen = MailScreen.Thread
                     },
-                    onCompose = { composeHeaderScrolled = false; composeMode = ComposeMode.New; screen = MailScreen.Compose }
+                    onCompose = { composeHeaderScrolled = false; composeMode = ComposeMode.New; screen = MailScreen.Compose },
+                    profileName = accountProfile.optString("displayName").ifBlank { accountProfile.optString("display_name") },
+                    primaryEmail = accountProfile.optString("email"),
+                    activeMailbox = mailboxes.firstOrNull { it.id == selectedMailboxId },
+                    mailboxes = mailboxes,
+                    onMailboxSelect = { selectedMailboxId = it },
+                    onSignOut = {
+                        MailApi.clearSession(context)
+                        authenticated = false
+                        accountProfile = JSONObject()
+                        mailboxes = emptyList()
+                        selectedMailboxId = ""
+                    }
                 )
                 MailScreen.Thread -> ThreadScreen(
                     thread = threads[selectedThread],
@@ -545,11 +560,17 @@ private fun InboxScreen(
     selectedFolder: String,
     onFolderChange: (String) -> Unit,
     onOpen: (Int) -> Unit,
-    onCompose: () -> Unit
+    onCompose: () -> Unit,
+    profileName: String,
+    primaryEmail: String,
+    activeMailbox: ApiMailbox?,
+    mailboxes: List<ApiMailbox>,
+    onMailboxSelect: (String) -> Unit,
+    onSignOut: () -> Unit
 ) {
     var search by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf(setOf<Int>()) }
-    var profileExpanded by remember { mutableStateOf(false) }
+    var accountOpen by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val folders = listOf("Inbox", "Starred", "Important", "Sent", "Trash")
@@ -636,17 +657,93 @@ private fun InboxScreen(
                             }
                         )
                     }
-                    Box {
-                        IconButton(onClick = { profileExpanded = true }) {
-                            Icon(Icons.Default.AccountCircle, contentDescription = "Account",
-                                modifier = Modifier.size(30.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        DropdownMenu(expanded = profileExpanded, onDismissRequest = { profileExpanded = false }) {
-                            DropdownMenuItem(
-                                text = { Text("HPSA Mail") },
-                                onClick = { profileExpanded = false }
-                            )
+                    IconButton(onClick = { accountOpen = true }) {
+                        Avatar(profileName.ifBlank { primaryEmail }, MaterialTheme.colorScheme.primary, 32)
+                    }
+                    if (accountOpen) {
+                        androidx.compose.ui.window.Dialog(onDismissRequest = { accountOpen = false }) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(24.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 6.dp
+                            ) {
+                                Column(Modifier.padding(20.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            activeMailbox?.email?.substringAfter("@") ?: primaryEmail.substringAfter("@"),
+                                            Modifier.weight(1f),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        IconButton(onClick = { accountOpen = false }, modifier = Modifier.size(32.dp)) {
+                                            Icon(Icons.Default.Close, contentDescription = "Close account")
+                                        }
+                                    }
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Avatar(activeMailbox?.name?.ifBlank { profileName } ?: profileName,
+                                            MaterialTheme.colorScheme.primary, 48)
+                                        Column(Modifier.padding(start = 14.dp).weight(1f)) {
+                                            Text(activeMailbox?.name?.ifBlank { profileName } ?: profileName,
+                                                fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface)
+                                            Text(activeMailbox?.email ?: primaryEmail,
+                                                fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            if (primaryEmail.isNotBlank() && primaryEmail != activeMailbox?.email) {
+                                                Text("Account: $primaryEmail", fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    Text("Switch sender alias", Modifier.padding(top = 14.dp, bottom = 6.dp),
+                                        fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    mailboxes.forEach { mailbox ->
+                                        Row(
+                                            Modifier.fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable {
+                                                    onMailboxSelect(mailbox.id)
+                                                    accountOpen = false
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 11.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(mailbox.name, fontSize = 14.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface)
+                                                Text(mailbox.email, fontSize = 12.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            if (mailbox.id == activeMailbox?.id) {
+                                                Icon(Icons.Default.Check, contentDescription = "Active sender",
+                                                    tint = MaterialTheme.colorScheme.primary)
+                                            }
+                                        }
+                                    }
+                                    HorizontalDivider(Modifier.padding(top = 8.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant)
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(top = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(Modifier.size(8.dp).clip(CircleShape)
+                                            .background(Color(0xFF2E9D61)))
+                                        Text("Worker connected", Modifier.padding(start = 8.dp).weight(1f),
+                                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    TextButton(
+                                        onClick = { accountOpen = false; onSignOut() },
+                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                                    ) {
+                                        Text("Sign out", color = MaterialTheme.colorScheme.onSurface)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
