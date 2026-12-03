@@ -363,7 +363,7 @@ export default {
 
     const references = Array.isArray(email.references)
       ? email.references
-      : typeof email.references === "string" ? email.references.split(/\\s+/).filter(Boolean) : [];
+      : typeof email.references === "string" ? email.references.split(/\s+/).filter(Boolean) : [];
     const parentMessageId = email.inReplyTo || references[references.length - 1] || "";
     const parent = parentMessageId
       ? await env.DB.prepare(`SELECT thread_id FROM messages
@@ -406,7 +406,7 @@ export default {
     };
     const bodyText = email.text || "";
     const bodyHtml = email.html || "";
-    const snippet = (bodyText || bodyHtml.replace(/<[^>]*>/g, " ")).replace(/\\s+/g, " ").trim().slice(0, 180);
+    const snippet = (bodyText || bodyHtml.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim().slice(0, 180);
 
     if (parent) {
       statements.unshift(env.DB.prepare(`UPDATE threads SET
