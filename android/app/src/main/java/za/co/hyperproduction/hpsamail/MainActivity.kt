@@ -81,6 +81,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 private val HpsaYellow = Color(0xFFE5DE69)
 private val HpsaYellowLightMode = Color(0xFF756D18)
@@ -127,7 +131,8 @@ private data class MailMessage(
     val snippet: String,
     val body: String,
     val avatar: Color,
-    val quoted: QuoteNode? = null
+    val quoted: QuoteNode? = null,
+    val rfcMessageId: String? = null
 )
 
 private data class QuoteNode(
@@ -215,7 +220,7 @@ private fun mailThreadFromSummary(row: JSONObject): MailThread {
     val sender = row.optString("participants").split(",").firstOrNull()?.trim().orEmpty().ifBlank { "Unknown sender" }
     val subject = row.optString("subject").ifBlank { "(no subject)" }
     val snippet = row.optString("snippet")
-    val time = row.optString("last_message_at")
+    val time = formatMailDate(row.optString("last_message_at"))
     val preview = MailMessage(sender, "", "you", time, snippet, snippet, Color(0xFF756D18))
     return MailThread(subject, sender, time, snippet, Color(0xFF756D18),
         unread = row.optInt("is_read") == 0,
@@ -224,29 +229,69 @@ private fun mailThreadFromSummary(row: JSONObject): MailThread {
         messages = listOf(preview), id = row.optString("id"))
 }
 
+private fun formatMailDate(raw: String): String {
+    val instant = runCatching { Instant.parse(raw) }.getOrNull() ?: return raw
+    val zone = ZoneId.systemDefault()
+    val date = instant.atZone(zone)
+    val today = java.time.LocalDate.now(zone)
+    return when {
+        date.toLocalDate() == today -> date.format(DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault()))
+        date.year == today.year -> date.format(DateTimeFormatter.ofPattern("dd MMM", Locale.getDefault()))
+        else -> date.format(DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.getDefault()))
+    }
+}
+
 private fun mailThreadFromDetail(data: JSONObject): MailThread {
     val thread = data.optJSONObject("thread") ?: JSONObject()
     val rows = data.optJSONArray("messages") ?: JSONArray()
-    val messages = buildList {
-        for (i in 0 until rows.length()) {
-            val row = rows.optJSONObject(i) ?: continue
-            val from = row.optString("from_email")
-            val sender = row.optString("from_name").ifBlank { from.ifBlank { "Unknown sender" } }
-            val body = row.optString("body_text").ifBlank { row.optString("body_html") }
-            val to = runCatching {
-                val recipients = JSONArray(row.optString("to_json", "[]"))
-                if (recipients.length() > 0) recipients.optString(0) else "you"
-            }.getOrDefault("you")
-            add(MailMessage(sender, from, to, row.optString("received_at").ifBlank { row.optString("sent_at") },
-                body.lineSequence().firstOrNull().orEmpty(), body, Color(0xFF756D18)))
+    val parsedRows = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+    val messagesById = linkedMapOf<String, MailMessage>()
+    parsedRows.forEach { row ->
+        val from = row.optString("from_email")
+        val sender = row.optString("from_name").ifBlank { from.ifBlank { "Unknown sender" } }
+        val body = row.optString("body_text").ifBlank { row.optString("body_html") }
+        val to = runCatching {
+            val recipients = JSONArray(row.optString("to_json", "[]"))
+            if (recipients.length() > 0) recipients.optString(0) else "you"
+        }.getOrDefault("you")
+        val rawDate = row.optString("received_at").ifBlank { row.optString("sent_at") }
+        val headers = runCatching { JSONObject(row.optString("headers_json", "{}")) }.getOrDefault(JSONObject())
+        val messageId = headers.optString("messageId").ifBlank { row.optString("provider_message_id") }
+        messagesById[messageId] = MailMessage(sender, from, to, formatMailDate(rawDate),
+            body.lineSequence().firstOrNull().orEmpty(), body, Color(0xFF756D18),
+            rfcMessageId = messageId.takeIf { it.isNotBlank() })
+    }
+    val rowByMessageId = parsedRows.associateBy { row ->
+        val headers = runCatching { JSONObject(row.optString("headers_json", "{}")) }.getOrDefault(JSONObject())
+        headers.optString("messageId").ifBlank { row.optString("provider_message_id") }
+    }
+    fun buildQuote(messageId: String, visited: Set<String> = emptySet()): QuoteNode? {
+        if (messageId.isBlank() || messageId in visited) return null
+        val message = messagesById[messageId] ?: return null
+        val row = rowByMessageId[messageId] ?: return null
+        val headers = runCatching { JSONObject(row.optString("headers_json", "{}")) }.getOrDefault(JSONObject())
+        val references = headers.optJSONArray("references") ?: JSONArray()
+        val parentId = headers.optString("inReplyTo").ifBlank {
+            if (references.length() > 0) references.optString(references.length() - 1) else ""
         }
+        val previous = buildQuote(parentId, visited + messageId)
+        return QuoteNode(message, previous)
+    }
+    val messages = parsedRows.map { row ->
+        val headers = runCatching { JSONObject(row.optString("headers_json", "{}")) }.getOrDefault(JSONObject())
+        val messageId = headers.optString("messageId").ifBlank { row.optString("provider_message_id") }
+        val references = headers.optJSONArray("references") ?: JSONArray()
+        val parentId = headers.optString("inReplyTo").ifBlank {
+            if (references.length() > 0) references.optString(references.length() - 1) else ""
+        }
+        messagesById[messageId]?.copy(quoted = buildQuote(parentId)) ?: messagesById[messageId]!!
     }
     val first = messages.firstOrNull()
     val latest = messages.lastOrNull()
     return MailThread(
         thread.optString("subject").ifBlank { "(no subject)" },
         latest?.sender ?: first?.sender ?: "Unknown sender",
-        thread.optString("last_message_at"),
+        formatMailDate(thread.optString("last_message_at")),
         thread.optString("snippet"),
         Color(0xFF756D18),
         unread = thread.optInt("is_read") == 0,
