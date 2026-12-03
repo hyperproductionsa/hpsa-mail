@@ -221,6 +221,8 @@ object MailApi {
             .put("bodyText", bodyText)
         if (!bodyHtml.isNullOrBlank()) payload.put("bodyHtml", bodyHtml)
         if (!threadId.isNullOrBlank()) payload.put("threadId", threadId)
+        if (attachmentIds.isNotEmpty()) payload.put("attachmentIds", JSONArray(attachmentIds))
+        if (!draftId.isNullOrBlank()) payload.put("draftId", draftId)
         return requestObject(context, "POST", "/api/send", payload)
     }
 }
