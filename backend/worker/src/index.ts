@@ -353,7 +353,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     const cc = input.cc || [];
     const bcc = input.bcc || [];
     const allRecipients = [...to,...cc,...bcc];
-    if (allRecipients.some(email => !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))) return fail("One or more recipient addresses are invalid");
+    if (allRecipients.some(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return fail("One or more recipient addresses are invalid");
     const attachmentIds = [...new Set(input.attachmentIds || [])];
     if (attachmentIds.length > 20) return fail("A maximum of 20 attachments is allowed",413);
     const attachmentRows = attachmentIds.length
