@@ -41,6 +41,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Inbox
@@ -701,7 +702,7 @@ private fun ComposeScreen(
         it.name.contains(recipientQuery, ignoreCase = true) || it.email.contains(recipientQuery, ignoreCase = true)
     }
     val queryIsEmail = android.util.Patterns.EMAIL_ADDRESS.matcher(recipientQuery.trim()).matches()
-    val canAddTypedAddress = recipientQuery.isNotBlank() && !selectedRecipients.any { it.first.equals(recipientQuery.trim(), true) }
+    val canAddTypedAddress = recipientQuery.isNotBlank() && !matchingContacts.any { it.email.equals(recipientQuery.trim(), true) } && !selectedRecipients.any { it.first.equals(recipientQuery.trim(), true) }
     var cc by remember { mutableStateOf("") }
     var bcc by remember { mutableStateOf("") }
     var showCc by remember { mutableStateOf(false) }
@@ -887,7 +888,7 @@ private fun ComposeScreen(
                             }
                         ) {
                             Text(
-                                recipient.second.ifBlank { recipient.first },
+                                "${recipient.second.ifBlank { recipient.first }}  ×",
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -908,7 +909,7 @@ private fun ComposeScreen(
                         ),
                         decorationBox = { inner ->
                             Box(contentAlignment = Alignment.CenterStart) {
-                                if (recipientQuery.isEmpty() && selectedRecipients.isEmpty()) {
+                                if (recipientQuery.isEmpty()) {
                                     Text("Add recipient", color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 inner()
