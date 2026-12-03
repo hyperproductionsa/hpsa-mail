@@ -129,7 +129,8 @@ object MailApi {
         bodyText: String,
         threadId: String? = null,
         cc: List<String> = emptyList(),
-        bcc: List<String> = emptyList()
+        bcc: List<String> = emptyList(),
+        bodyHtml: String? = null
     ): JSONObject {
         val payload = JSONObject()
             .put("mailboxId", mailboxId)
@@ -138,6 +139,7 @@ object MailApi {
             .put("bcc", JSONArray(bcc))
             .put("subject", subject)
             .put("bodyText", bodyText)
+        if (!bodyHtml.isNullOrBlank()) payload.put("bodyHtml", bodyHtml)
         if (!threadId.isNullOrBlank()) payload.put("threadId", threadId)
         return requestObject(context, "POST", "/api/send", payload)
     }
