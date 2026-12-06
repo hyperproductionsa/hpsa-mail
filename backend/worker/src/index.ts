@@ -353,9 +353,12 @@ async function api(request: Request, env: Env): Promise<Response> {
     const attachmentIds = [...new Set(input.attachments || [])];
     if (attachmentIds.length > 20) return fail("A maximum of 20 attachments is allowed",413);
     if (attachmentIds.length) {
-      const ownedAttachments = await env.DB.prepare("SELECT id FROM attachments WHERE user_id=? AND id IN (" + attachmentIds.map(() => "?").join(",") + ")")
-        .bind(userId,...attachmentIds).all<{id:string}>();
+      const ownedAttachments = await env.DB.prepare("SELECT id,draft_id,message_id FROM attachments WHERE user_id=? AND id IN (" + attachmentIds.map(() => "?").join(",") + ")")
+        .bind(userId,...attachmentIds).all<{id:string;draft_id:string|null;message_id:string|null}>();
       if (ownedAttachments.results.length !== attachmentIds.length) return fail("One or more attachments are unavailable",404);
+      if (ownedAttachments.results.some(row => row.message_id || (row.draft_id && row.draft_id !== draftId))) {
+        return fail("One or more attachments are already assigned to another message or draft",409);
+      }
     }
     const previousDraftAttachments = await env.DB.prepare("SELECT id,object_key FROM attachments WHERE user_id=? AND draft_id=?")
       .bind(userId,draftId).all<{id:string;object_key:string}>();
