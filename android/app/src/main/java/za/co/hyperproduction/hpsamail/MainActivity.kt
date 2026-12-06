@@ -769,7 +769,7 @@ private fun HpsaMailApp() {
                     onModeChange = { composeMode = it },
                     onHeaderScrolledChange = { composeHeaderScrolled = it },
                     onBack = { back() },
-                    onSend = { to, cc, bcc, subject, body, quote, attachmentIds, draftId ->
+                    onSend = { to, cc, bcc, subject, body, bodyHtml, quote, attachmentIds, draftId ->
                         scope.launch {
                             runCatching {
                                 withContext(Dispatchers.IO) {
@@ -779,7 +779,7 @@ private fun HpsaMailApp() {
                                     MailApi.send(context, selectedMailboxId, recipients, subject, body + (quote?.let { "\n\n" + quoteAsPlainText(it) } ?: ""),
                                         if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.id else null,
                                         ccRecipients, bccRecipients,
-                                        "<div>${escapeMailHtml(body).replace("\n", "<br>")}</div>" + (quote?.let { quoteAsHtml(it) } ?: ""),
+                                        bodyHtml + (quote?.let { quoteAsHtml(it) } ?: ""),
                                         attachmentIds, draftId)
                                 }
                             }.onSuccess {
@@ -1355,7 +1355,7 @@ private fun ComposeScreen(
     onBack: () -> Unit,
     onModeChange: (ComposeMode) -> Unit,
     onHeaderScrolledChange: (Boolean) -> Unit,
-    onSend: (String, String, String, String, String, QuoteNode?, List<String>, String) -> Unit
+    onSend: (String, String, String, String, String, String, QuoteNode?, List<String>, String) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val composeScope = rememberCoroutineScope()
@@ -1436,8 +1436,23 @@ private fun ComposeScreen(
     var strikeActive by remember { mutableStateOf(false) }
     var listActive by remember { mutableStateOf(false) }
     var discarded by remember(draftId) { mutableStateOf(false) }
+    fun formattedBodyHtml(): String {
+        val lines = body.lines().map { line ->
+            escapeMailHtml(line).replace(Regex("https?://[^\\s<]+")) { match ->
+                "<a href=\"${match.value}\">${match.value}</a>"
+            }
+        }
+        var html = if (listActive) lines.joinToString("", "<ul>", "</ul>") { "<li>$it</li>" }
+            else lines.joinToString("<br>")
+        if (boldActive) html = "<strong>$html</strong>"
+        if (italicActive) html = "<em>$html</em>"
+        if (underlineActive) html = "<u>$html</u>"
+        if (strikeActive) html = "<s>$html</s>"
+        return "<div>$html</div>"
+    }
 
-    LaunchedEffect(selectedMailboxId, selectedRecipients.toList(), cc, bcc, subject, body, uploadedAttachments, currentMode, discarded) {
+    LaunchedEffect(selectedMailboxId, selectedRecipients.toList(), cc, bcc, subject, body, uploadedAttachments, currentMode, discarded,
+        boldActive, italicActive, underlineActive, strikeActive, listActive) {
         if (!discarded && selectedMailboxId.isNotBlank() && (selectedRecipients.isNotEmpty() || subject.isNotBlank() || body.isNotBlank() || uploadedAttachments.isNotEmpty())) {
             kotlinx.coroutines.delay(900)
             runCatching {
@@ -1448,7 +1463,7 @@ private fun ComposeScreen(
                         cc = cc.split(",").map { it.trim() }.filter { it.isNotBlank() },
                         bcc = bcc.split(",").map { it.trim() }.filter { it.isNotBlank() },
                         subject = subject, bodyText = body,
-                        bodyHtml = "<div>${escapeMailHtml(body).replace("\n", "<br>")}</div>",
+                        bodyHtml = formattedBodyHtml(),
                         attachments = uploadedAttachments.map { it.first }
                     )
                 }
@@ -1514,7 +1529,7 @@ private fun ComposeScreen(
                 Icon(Icons.Default.AttachFile, contentDescription = "Attach file", tint = MaterialTheme.colorScheme.onSurface)
             }
             IconButton(
-                onClick = { onSend(selectedRecipients.joinToString(", ") { it.first }.trim(), cc, bcc, subject.trim(), body.trim(), quote, uploadedAttachments.map { it.first }, draftId) },
+                onClick = { onSend(selectedRecipients.joinToString(", ") { it.first }.trim(), cc, bcc, subject.trim(), body.trim(), formattedBodyHtml(), quote, uploadedAttachments.map { it.first }, draftId) },
                 enabled = selectedRecipients.isNotEmpty() && (body.isNotBlank() || subject.isNotBlank())
             ) {
                 Icon(Icons.Default.Send, contentDescription = "Send", tint = MaterialTheme.colorScheme.onSurface)
