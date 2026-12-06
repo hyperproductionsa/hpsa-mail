@@ -112,6 +112,9 @@ object MailApi {
         return requestArray(context, "GET", "/api/contacts?q=$q")
     }
 
+    fun deleteThreadPermanently(context: Context, id: String): JSONObject =
+        requestObject(context, "DELETE", "/api/threads/${URLEncoder.encode(id, "UTF-8")}")
+
     fun updateThread(
         context: Context,
         id: String,
