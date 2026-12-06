@@ -73,6 +73,8 @@ class MailSyncWorker(
     }
 
     private fun notifyNewMail(context: Context, item: JSONObject) {
+        val settings = context.getSharedPreferences("hpsa_mail_settings", Context.MODE_PRIVATE)
+        if (!settings.getBoolean("notifications_enabled", true)) return
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
