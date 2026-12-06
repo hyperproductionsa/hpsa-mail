@@ -467,8 +467,7 @@ async function api(request: Request, env: Env): Promise<Response> {
         filename: row.file_name,
         content: bytesToBase64(new Uint8Array(await object.arrayBuffer())),
         mimeType: row.content_type,
-        ...(row.content_id ? { cid: row.content_id.replace(/^<|>$/g,"") } : {}),
-        ...(row.is_inline ? { inline: true } : {})
+        ...(row.is_inline && row.content_id ? { cid: row.content_id.replace(/^<|>$/g,""), inline: true } : {})
       });
     }
     const now = new Date().toISOString();
