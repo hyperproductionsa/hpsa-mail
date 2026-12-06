@@ -422,10 +422,21 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (allRecipients.some(address => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address))) return fail("One or more recipient addresses are invalid");
     const attachmentIds = [...new Set(input.attachmentIds || [])];
     if (attachmentIds.length > 20) return fail("A maximum of 20 attachments is allowed",413);
+    let staleDraftAttachments: Array<{id:string;object_key:string}> = [];
     if (input.draftId) {
       const ownedDraft = await env.DB.prepare("SELECT id FROM drafts WHERE id=? AND user_id=? AND mailbox_id=?")
         .bind(input.draftId,userId,input.mailboxId).first();
-      if (!ownedDraft) return fail("Draft not found",404);
+      if (!ownedDraft) {
+        const completed = await env.DB.prepare("SELECT status,thread_id,message_id FROM outbox WHERE idempotency_key=?")
+          .bind(userId + ":" + input.draftId).first<{status:string;thread_id:string|null;message_id:string|null}>();
+        if (completed && (completed.status === "accepted" || completed.status === "delivered")) {
+          return json({ok:true,duplicate:true,threadId:completed.thread_id,messageId:completed.message_id},202);
+        }
+        return fail("Draft not found",404);
+      }
+      staleDraftAttachments = (await env.DB.prepare("SELECT id,object_key FROM attachments WHERE user_id=? AND draft_id=?")
+        .bind(userId,input.draftId).all<{id:string;object_key:string}>()).results
+        .filter(row => !attachmentIds.includes(row.id));
     }
     const attachmentRows = attachmentIds.length
       ? await env.DB.prepare("SELECT id,object_key,file_name,content_type,size_bytes,draft_id,message_id,content_id,is_inline FROM attachments WHERE user_id=? AND id IN (" + attachmentIds.map(() => "?").join(",") + ")")
@@ -530,10 +541,12 @@ async function api(request: Request, env: Env): Promise<Response> {
         env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,provider_message_id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,sent_at,is_read,headers_json,attachment_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)")
           .bind(messageId,userId,threadId,input.mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(to),JSON.stringify(cc),JSON.stringify(bcc),subject,bodyText,bodyHtml,now,JSON.stringify({messageId:rfcMessageId,inReplyTo:threadingHeaders.inReplyTo || "",references:threadingHeaders.references}),JSON.stringify(attachmentRows.results.map(row => ({id:row.id,name:row.file_name,contentType:row.content_type,size:row.size_bytes})))),
         ...attachmentIds.map(attachmentId => env.DB.prepare("UPDATE attachments SET message_id=?,draft_id=NULL WHERE id=? AND user_id=?").bind(messageId,attachmentId,userId)),
+        ...staleDraftAttachments.map(attachment => env.DB.prepare("DELETE FROM attachments WHERE id=? AND user_id=? AND draft_id=?").bind(attachment.id,userId,input.draftId)),
         ...(input.draftId ? [env.DB.prepare("DELETE FROM drafts WHERE id=? AND user_id=?").bind(input.draftId,userId)] : []),
         env.DB.prepare("UPDATE outbox SET status='accepted',thread_id=?,message_id=?,provider_message_id=?,accepted_at=?,updated_at=? WHERE id=?")
           .bind(threadId,messageId,rfcMessageId,now,now,outboxId)
       ]);
+      await Promise.allSettled(staleDraftAttachments.map(attachment => env.ATTACHMENTS.delete(attachment.object_key)));
     } catch (archiveError) {
       // SMTP has already returned its final 2xx response. Never automatically
       // submit this message again just because the local archive failed.
