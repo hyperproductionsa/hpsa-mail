@@ -617,6 +617,7 @@ private fun HpsaMailApp() {
                                             "not_important" -> MailApi.updateThread(context, threadId, isImportant = false)
                                             "star_on" -> MailApi.updateThread(context, threadId, isStarred = true)
                                             "star_off" -> MailApi.updateThread(context, threadId, isStarred = false)
+                                            else -> Unit
                                         }
                                     }
                                 }.onSuccess { succeeded += index }
