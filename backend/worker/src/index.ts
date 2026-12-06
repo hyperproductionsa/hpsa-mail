@@ -113,7 +113,7 @@ async function sendViaBrevoSmtp(
   rfcMessageId: string,
   threadingHeaders: { inReplyTo?: string; references?: string[] } = {},
   attachments: Array<{filename:string;content:string;mimeType:string}> = []
-): Promise<void> {
+): Promise<string> {
   if (!env.BREVO_SMTP_USERNAME || !env.BREVO_SMTP_KEY) {
     throw new Error("Brevo SMTP credentials are not configured");
   }
@@ -121,6 +121,7 @@ async function sendViaBrevoSmtp(
   // BCC recipients are delivered through SMTP RCPT TO. The library also
   // generates a BCC header, so override it with a generic group to protect
   // blind-copy addresses from appearing in the delivered message headers.
+  let smtpResponse = "";
   const mailer = await WorkerMailer.connect({
     host: "smtp-relay.brevo.com",
     port: 587,
@@ -132,7 +133,8 @@ async function sendViaBrevoSmtp(
       password: env.BREVO_SMTP_KEY
     },
     socketTimeoutMs: 20000,
-    responseTimeoutMs: 30000
+    responseTimeoutMs: 30000,
+    hooks: { onSent: (_email, response) => { smtpResponse = response; } }
   });
 
   try {
@@ -155,6 +157,8 @@ async function sendViaBrevoSmtp(
   } finally {
     await mailer.close();
   }
+  if (!smtpResponse) throw new Error("SMTP send completed without a server acceptance response");
+  return smtpResponse;
 }
 
 async function api(request: Request, env: Env): Promise<Response> {
@@ -386,24 +390,33 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   if (method === "POST" && path === "/api/send") {
     const input = await body<{ mailboxId: string; threadId?: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; bodyText: string; bodyHtml?: string; draftId?: string; attachmentIds?: string[]; idempotencyKey?: string }>(request);
-    const to = Array.isArray(input.to) ? input.to.map(address => typeof address === "string" ? address.trim() : "") : [];
-    const cc = Array.isArray(input.cc) ? input.cc.map(address => typeof address === "string" ? address.trim() : "") : [];
-    const bcc = Array.isArray(input.bcc) ? input.bcc.map(address => typeof address === "string" ? address.trim() : "") : [];
+    const cleanAddresses = (value: unknown): string[] => Array.isArray(value)
+      ? [...new Set(value.map(address => typeof address === "string" ? address.trim().toLowerCase() : "").filter(Boolean))]
+      : [];
+    const to = cleanAddresses(input.to);
+    const cc = cleanAddresses(input.cc);
+    const bcc = cleanAddresses(input.bcc);
     const subject = typeof input.subject === "string" ? input.subject.trim() : "";
     const bodyText = typeof input.bodyText === "string" ? input.bodyText : "";
     const bodyHtml = typeof input.bodyHtml === "string" ? input.bodyHtml : "";
-    if (!to.length || (!subject && !bodyText.trim() && !bodyHtml.trim())) return fail("Recipients and message content are required");
+    if (![...to,...cc,...bcc].length || (!subject && !bodyText.trim() && !bodyHtml.trim())) return fail("Recipients and message content are required");
     const mailbox = await env.DB.prepare("SELECT email,name FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(input.mailboxId,userId).first<{email:string;name:string}>();
     if (!mailbox) return fail("Mailbox not found",404);
     const allRecipients = [...to,...cc,...bcc];
     if (allRecipients.some(address => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address))) return fail("One or more recipient addresses are invalid");
     const attachmentIds = [...new Set(input.attachmentIds || [])];
     if (attachmentIds.length > 20) return fail("A maximum of 20 attachments is allowed",413);
+    if (input.draftId) {
+      const ownedDraft = await env.DB.prepare("SELECT id FROM drafts WHERE id=? AND user_id=? AND mailbox_id=?")
+        .bind(input.draftId,userId,input.mailboxId).first();
+      if (!ownedDraft) return fail("Draft not found",404);
+    }
     const attachmentRows = attachmentIds.length
-      ? await env.DB.prepare("SELECT id,object_key,file_name,content_type,size_bytes FROM attachments WHERE user_id=? AND id IN (" + attachmentIds.map(() => "?").join(",") + ")")
-          .bind(userId,...attachmentIds).all<{id:string;object_key:string;file_name:string;content_type:string;size_bytes:number}>()
-      : { results: [] as Array<{id:string;object_key:string;file_name:string;content_type:string;size_bytes:number}> };
+      ? await env.DB.prepare("SELECT id,object_key,file_name,content_type,size_bytes,draft_id,message_id FROM attachments WHERE user_id=? AND id IN (" + attachmentIds.map(() => "?").join(",") + ")")
+          .bind(userId,...attachmentIds).all<{id:string;object_key:string;file_name:string;content_type:string;size_bytes:number;draft_id:string|null;message_id:string|null}>()
+      : { results: [] as Array<{id:string;object_key:string;file_name:string;content_type:string;size_bytes:number;draft_id:string|null;message_id:string|null}> };
     if (attachmentRows.results.length !== attachmentIds.length) return fail("One or more attachments are unavailable",404);
+    if (attachmentRows.results.some(row => row.message_id || (row.draft_id && row.draft_id !== input.draftId))) return fail("One or more attachments are already assigned to another message or draft",409);
     const totalAttachmentBytes = attachmentRows.results.reduce((sum,row) => sum + row.size_bytes,0);
     if (totalAttachmentBytes > 20 * 1024 * 1024) return fail("Combined attachments exceed 20 MB",413);
     const outgoingAttachments: Array<{filename:string;content:string;mimeType:string}> = [];
@@ -435,7 +448,9 @@ async function api(request: Request, env: Env): Promise<Response> {
     const messageId = id();
     const rfcMessageId = "<" + messageId + "@hyperproduction.co.za>";
 
-    const idempotencyKey = userId + ":" + (input.draftId || input.idempotencyKey || id());
+    const suppliedKey = (input.draftId || input.idempotencyKey || "").trim();
+    if (!suppliedKey) return fail("A draft ID or stable idempotency key is required to send safely",400);
+    const idempotencyKey = userId + ":" + suppliedKey;
     const previousSend = await env.DB.prepare("SELECT status,thread_id,message_id FROM outbox WHERE idempotency_key=?")
       .bind(idempotencyKey).first<{status:string;thread_id:string|null;message_id:string|null}>();
     if (previousSend) {
@@ -445,11 +460,16 @@ async function api(request: Request, env: Env): Promise<Response> {
       return fail("This message is already being processed or has an uncertain delivery result. Check Sent before retrying.",409);
     }
     const outboxId = id();
-    await env.DB.prepare("INSERT INTO outbox (id,user_id,mailbox_id,thread_id,idempotency_key,status,created_at,updated_at) VALUES (?,?,?,?,?,'processing',?,?)")
+    const reserved = await env.DB.prepare("INSERT INTO outbox (id,user_id,mailbox_id,thread_id,idempotency_key,status,created_at,updated_at) VALUES (?,?,?,?,?,'processing',?,?) ON CONFLICT(idempotency_key) DO NOTHING")
       .bind(outboxId,userId,input.mailboxId,null,idempotencyKey,now,now).run();
+    if ((reserved.meta?.changes || 0) !== 1) {
+      const raced = await env.DB.prepare("SELECT status,thread_id,message_id FROM outbox WHERE idempotency_key=?").bind(idempotencyKey).first<{status:string;thread_id:string|null;message_id:string|null}>();
+      if (raced && (raced.status === "accepted" || raced.status === "delivered")) return json({ok:true,duplicate:true,threadId:raced.thread_id,messageId:raced.message_id},202);
+      return fail("A send with this idempotency key is already in progress or has an uncertain result",409);
+    }
 
     try {
-      await sendViaBrevoSmtp(env, mailbox.email, mailbox.name, to, cc, bcc,
+      const smtpResponse = await sendViaBrevoSmtp(env, mailbox.email, mailbox.name, to, cc, bcc,
       subject || "(no subject)",
       bodyHtml || bodyText.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/\n/g,"<br>"),
       bodyText,
@@ -457,7 +477,7 @@ async function api(request: Request, env: Env): Promise<Response> {
       threadingHeaders,
       outgoingAttachments);
     } catch (error) {
-      await env.DB.prepare("UPDATE outbox SET status='failed',attempt_count=attempt_count+1,last_error=?,updated_at=? WHERE id=?")
+      await env.DB.prepare("UPDATE outbox SET status='uncertain',attempt_count=attempt_count+1,last_error=?,updated_at=? WHERE id=?")
         .bind((error instanceof Error ? error.message : "SMTP delivery failed").slice(0,1000),new Date().toISOString(),outboxId).run();
       console.error(JSON.stringify({ event:"outbound_delivery_failed", outboxId }));
       return fail("Email delivery could not be confirmed. Check Sent before retrying.",502);
@@ -472,7 +492,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     ]);
     await env.DB.prepare("UPDATE outbox SET status='accepted',thread_id=?,message_id=?,provider_message_id=?,accepted_at=?,updated_at=? WHERE id=?")
       .bind(threadId,messageId,rfcMessageId,now,now,outboxId).run();
-    return json({ ok: true, threadId, messageId, rfcMessageId, idempotencyKey }, 202);
+    return json({ ok: true, threadId, messageId, rfcMessageId, idempotencyKey, smtpAccepted: true, smtpResponse }, 202);
   }
 
   if (method === "PATCH" && path.startsWith("/api/threads/")) {
@@ -647,7 +667,7 @@ export default {
     const attachmentMetadata: Array<{id:string;name:string;contentType:string;size:number}> = [];
     const statements: D1PreparedStatement[] = [];
     try {
-      for (const [index, attachment] of (email.attachments || []).slice(0, 50).entries()) {
+      for (const [index, attachment] of (email.attachments || []).entries()) {
         const attachmentId = id();
         const fileName = attachment.filename || `attachment-${index + 1}`;
         const contentType = attachment.mimeType || "application/octet-stream";
