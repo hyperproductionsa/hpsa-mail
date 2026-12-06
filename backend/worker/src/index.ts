@@ -870,9 +870,13 @@ export default {
 
     if (parent) {
       statements.unshift(env.DB.prepare(`UPDATE threads SET
-        subject=?,snippet=?,last_message_at=?,message_count=message_count+1,is_read=0,
+        subject=CASE WHEN ? >= last_message_at THEN ? ELSE subject END,
+        snippet=CASE WHEN ? >= last_message_at THEN ? ELSE snippet END,
+        last_message_at=MAX(last_message_at,?),message_count=message_count+1,is_read=0,
         folder_key='inbox',is_archived=0,is_trashed=0,updated_at=?
-        WHERE id=? AND user_id=? AND mailbox_id=?`).bind(subject, snippet, receivedAt, now, threadId, mailbox.user_id, mailbox.id));
+        WHERE id=? AND user_id=? AND mailbox_id=?`).bind(
+          receivedAt,subject,receivedAt,snippet,receivedAt,now,threadId,mailbox.user_id,mailbox.id
+        ));
     } else {
       statements.unshift(env.DB.prepare(`INSERT INTO threads
         (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key,updated_at)
