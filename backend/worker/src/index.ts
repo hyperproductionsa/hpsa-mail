@@ -571,7 +571,9 @@ async function api(request: Request, env: Env): Promise<Response> {
         env.DB.prepare(`INSERT INTO delivery_events
           (id,provider,provider_event_id,outbox_id,message_id,recipient,event_type,event_at,payload_json,created_at)
           VALUES (?,'brevo',?,?,?,NULL,'accepted',?,?,?)`)
-          .bind(id(),"smtp-accepted:"+rfcMessageId,outboxId,messageId,now,JSON.stringify({smtpResponse}),now)
+          .bind(id(),"smtp-accepted:"+rfcMessageId,outboxId,messageId,now,JSON.stringify({smtpResponse}),now),
+        env.DB.prepare("INSERT INTO sync_events (user_id,entity_type,entity_id,operation,payload_json,created_at) VALUES (?,'thread',?,'upsert','{}',?)")
+          .bind(userId,threadId,now)
       ]);
       await Promise.allSettled(staleDraftAttachments.map(attachment => env.ATTACHMENTS.delete(attachment.object_key)));
     } catch (archiveError) {
@@ -882,6 +884,8 @@ export default {
         ...replyTo.map((address,index) => env.DB.prepare("INSERT INTO message_recipients (id,message_id,recipient_type,email,display_name,position,created_at) VALUES (?,?,?,?,?,?,?)").bind(id(),messageId,"reply_to",address,"",index,now))
       ]
     );
+    statements.push(env.DB.prepare("INSERT INTO sync_events (user_id,entity_type,entity_id,operation,payload_json,created_at) VALUES (?,'thread',?,'upsert','{}',?)")
+      .bind(mailbox.user_id,threadId,now));
 
     statements.push(env.DB.prepare(`INSERT INTO contacts
       (id,user_id,name,email,created_at,last_used_at)
