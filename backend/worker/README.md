@@ -8,12 +8,13 @@ Cloudflare Worker source for the HPSA Mail Android client.
 - User mailboxes and system folders
 - Thread and message retrieval, pagination and search
 - Read, starred, important, archive and trash state
-- Draft persistence
+- Draft persistence with attachment ownership and cleanup
+- Durable outbox state, safe retries for confirmed pre-acceptance failures, SMTP acceptance events, and uncertain-send visibility
 - Outbound email through Brevo SMTP Relay (STARTTLS on port 587)
-- Inbound mail through the Worker Email Routing handler
+- Inbound MIME parsing, Message-ID deduplication, explicit thread relationships, raw-message and attachment archiving, and Gmail forwarding through the Worker Email Routing handler
 - Contacts and recipient autocomplete
 - Attachment storage in private R2 objects
-- Device-token registration and incremental sync
+- Device-token registration and sequence-based incremental sync
 
 ## Cloudflare resources
 
@@ -60,7 +61,7 @@ After D1 and R2 are created and the secrets are configured:
 npx wrangler deploy
 ```
 
-Configure the Worker Email Routing destination for the mail domain after deployment. Inbound mail is retained as raw RFC 822 content in R2; MIME parsing and attachment extraction are a separate processing stage.
+Configure the Worker Email Routing destination for the mail domain after deployment. The email handler archives the original RFC 822 message and extracted attachments to private R2 storage, records MIME metadata and message relationships in D1, then forwards the original message to `hyperproductionsa@gmail.com`. A transient archive or forwarding failure is allowed to propagate so the sending mail server can retry; successfully archived messages are deduplicated by Message-ID within the recipient mailbox before the forwarding retry.
 
 ## API
 
@@ -69,9 +70,9 @@ Configure the Worker Email Routing destination for the mail domain after deploym
 - `GET /api/threads`, `GET /api/threads/:id`, `PATCH /api/threads/:id`
 - `GET /api/contacts?q=`, `POST /api/contacts`, `DELETE /api/contacts/:id`
 - `GET /api/drafts`, `POST /api/drafts`, `DELETE /api/drafts/:id`
-- `POST /api/send`
+- `POST /api/send`, `GET /api/outbox`
 - `POST /api/attachments`, `GET /api/attachments/:id`
-- `GET /api/sync?since=`, `POST /api/device-tokens`
+- `GET /api/sync?cursor=`, `POST /api/device-tokens`
 - `GET /health`
 
 All routes except health and auth require a bearer token. Every data query is scoped to the authenticated user.
