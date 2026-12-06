@@ -136,7 +136,6 @@ async function sendViaBrevoSmtp(
     hooks: { onSent: (_email, response) => { smtpResponse = response; } }
   });
 
-  let smtpResponse = "";
   try {
     await mailer.send({
       from: { email: senderEmail, name: senderName },
@@ -572,11 +571,20 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   if (method === "GET" && path === "/api/sync") {
     const since = url.searchParams.get("since") || "1970-01-01T00:00:00.000Z";
+    const cursor = url.searchParams.get("cursor") || "";
+    const [cursorTime,cursorId] = cursor.includes("|") ? cursor.split("|",2) : ["",""];
     const mailboxId = url.searchParams.get("mailboxId") || "";
     if (mailboxId && !await env.DB.prepare("SELECT id FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(mailboxId,userId).first()) return fail("Mailbox not found",404);
-    const rows = await env.DB.prepare("SELECT id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,is_starred,is_important,folder_key,updated_at FROM threads WHERE user_id=? AND (?='' OR mailbox_id=?) AND updated_at>? ORDER BY updated_at LIMIT 200")
-      .bind(userId,mailboxId,mailboxId,since).all();
-    return json({ changes: rows.results, serverTime: new Date().toISOString() });
+    const sql = cursorTime
+      ? "SELECT id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,is_starred,is_important,folder_key,updated_at FROM threads WHERE user_id=? AND (?='' OR mailbox_id=?) AND (updated_at>? OR (updated_at=? AND id>?)) ORDER BY updated_at,id LIMIT 201"
+      : "SELECT id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,is_starred,is_important,folder_key,updated_at FROM threads WHERE user_id=? AND (?='' OR mailbox_id=?) AND updated_at>? ORDER BY updated_at,id LIMIT 201";
+    const rows = cursorTime
+      ? await env.DB.prepare(sql).bind(userId,mailboxId,mailboxId,cursorTime,cursorTime,cursorId).all()
+      : await env.DB.prepare(sql).bind(userId,mailboxId,mailboxId,since).all();
+    const page = rows.results.slice(0,200);
+    const last = page[page.length-1] as {id:string;updated_at:string} | undefined;
+    const nextCursor = last ? last.updated_at + "|" + last.id : cursor || "";
+    return json({ changes: page, nextCursor, hasMore: rows.results.length > 200, serverTime: new Date().toISOString() });
   }
 
   return fail("Route not found",404);
