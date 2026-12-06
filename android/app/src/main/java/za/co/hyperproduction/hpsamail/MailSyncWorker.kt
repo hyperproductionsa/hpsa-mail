@@ -28,6 +28,7 @@ class MailSyncWorker(
 
         val preferences = context.getSharedPreferences("hpsa_mail_sync", Context.MODE_PRIVATE)
         var cursor = preferences.getString("last_sync_cursor", "").orEmpty()
+        var initialSyncComplete = preferences.getBoolean("initial_sync_complete", false)
 
         try {
             var hasMore: Boolean
@@ -41,7 +42,8 @@ class MailSyncWorker(
                         val threadId = item.optString("id")
                         val messageCount = item.optInt("message_count")
                         val previousCount = preferences.getInt("message_count_$threadId", 0)
-                        if (messageCount > previousCount &&
+                        if (initialSyncComplete &&
+                            messageCount > previousCount &&
                             item.optInt("is_read") == 0 &&
                             item.optInt("is_archived") == 0 &&
                             item.optInt("is_trashed") == 0 &&
@@ -53,11 +55,15 @@ class MailSyncWorker(
                     }
                 }
                 val nextCursor = response.optString("nextCursor", cursor)
-                if (nextCursor == cursor && (changes == null || changes.length() == 0)) break
                 cursor = nextCursor
-                preferences.edit().putString("last_sync_cursor", cursor).apply()
                 hasMore = response.optBoolean("hasMore")
+                preferences.edit().putString("last_sync_cursor", cursor).apply()
+                if (!hasMore && !initialSyncComplete) {
+                    initialSyncComplete = true
+                    preferences.edit().putBoolean("initial_sync_complete", true).apply()
+                }
                 pages++
+                if (nextCursor == cursor && (changes == null || changes.length() == 0)) break
             } while (hasMore && pages < 5)
             Result.success()
         } catch (_: Exception) {
