@@ -388,6 +388,17 @@ async function api(request: Request, env: Env): Promise<Response> {
     return json({ ok: true });
   }
 
+  if (method === "GET" && path === "/api/outbox") {
+    const cutoff = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+    // A Worker can be terminated between SMTP acceptance and D1 finalization.
+    // Mark old in-flight rows as uncertain; never blindly submit them again.
+    await env.DB.prepare("UPDATE outbox SET status='uncertain',last_error='Send did not reach a confirmed final state. Check Sent before retrying.',updated_at=? WHERE user_id=? AND status='processing' AND updated_at<?")
+      .bind(new Date().toISOString(),userId,cutoff).run();
+    const rows = await env.DB.prepare("SELECT id,mailbox_id,thread_id,message_id,provider_message_id,status,attempt_count,last_error,created_at,updated_at,accepted_at FROM outbox WHERE user_id=? ORDER BY created_at DESC LIMIT 100")
+      .bind(userId).all();
+    return json({ sends: rows.results });
+  }
+
   if (method === "POST" && path === "/api/send") {
     const input = await body<{ mailboxId: string; threadId?: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; bodyText: string; bodyHtml?: string; draftId?: string; attachmentIds?: string[]; idempotencyKey?: string }>(request);
     const cleanAddresses = (value: unknown): string[] => Array.isArray(value)
@@ -680,7 +691,7 @@ export default {
     }
     const threadId = parent?.thread_id || id();
 
-    const attachmentMetadata: Array<{id:string;name:string;contentType:string;size:number}> = [];
+    const attachmentMetadata: Array<{id:string;name:string;contentType:string;size:number;contentId?:string|null;disposition?:string|null}> = [];
     const statements: D1PreparedStatement[] = [];
     try {
       for (const [index, attachment] of (email.attachments || []).entries()) {
@@ -695,7 +706,11 @@ export default {
           customMetadata: { userId: mailbox.user_id, fileName }
         });
         storedObjectKeys.push(objectKey);
-        attachmentMetadata.push({ id: attachmentId, name: fileName, contentType, size });
+        attachmentMetadata.push({
+          id: attachmentId, name: fileName, contentType, size,
+          contentId: attachment.contentId || null,
+          disposition: attachment.disposition || null
+        });
         statements.push(env.DB.prepare(`INSERT INTO attachments
           (id,user_id,object_key,file_name,content_type,size_bytes,created_at)
           VALUES (?,?,?,?,?,?,?)`).bind(
@@ -764,6 +779,35 @@ export default {
     // Forward only after the local archive is complete. If forwarding throws,
     // the platform can retry; the Message-ID deduplication path above will
     // retry forwarding without duplicating the archived message.
+    // Repair replies that arrived before this message. They were initially
+    // placed in provisional threads; once this parent appears, fold those
+    // descendant messages into the parent's thread without losing flags.
+    if (inboundMessageId) {
+      const orphanReplies = await env.DB.prepare(`SELECT DISTINCT thread_id FROM messages
+        WHERE user_id=? AND mailbox_id=? AND thread_id<>? AND (
+          json_extract(headers_json,'$.inReplyTo')=? OR EXISTS (
+            SELECT 1 FROM json_each(json_extract(headers_json,'$.references')) r
+            WHERE r.value=?
+          )
+        )`).bind(mailbox.user_id,mailbox.id,threadId,inboundMessageId,inboundMessageId).all<{thread_id:string}>();
+      for (const orphan of orphanReplies.results) {
+        await env.DB.batch([
+          env.DB.prepare("UPDATE messages SET thread_id=? WHERE user_id=? AND mailbox_id=? AND thread_id=?")
+            .bind(threadId,mailbox.user_id,mailbox.id,orphan.thread_id),
+          env.DB.prepare(`UPDATE threads SET
+            message_count=(SELECT COUNT(*) FROM messages WHERE thread_id=?),
+            last_message_at=(SELECT MAX(COALESCE(sent_at,received_at)) FROM messages WHERE thread_id=?),
+            is_starred=MAX(is_starred,COALESCE((SELECT is_starred FROM threads WHERE id=?),0)),
+            is_important=MAX(is_important,COALESCE((SELECT is_important FROM threads WHERE id=?),0)),
+            is_read=0,folder_key='inbox',is_archived=0,updated_at=?
+            WHERE id=? AND user_id=? AND mailbox_id=?`)
+            .bind(threadId,threadId,orphan.thread_id,orphan.thread_id,new Date().toISOString(),threadId,mailbox.user_id,mailbox.id),
+          env.DB.prepare("DELETE FROM threads WHERE id=? AND user_id=? AND mailbox_id=?")
+            .bind(orphan.thread_id,mailbox.user_id,mailbox.id)
+        ]);
+      }
+    }
+
     await message.forward("hyperproductionsa@gmail.com");
   }
 };
