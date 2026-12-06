@@ -516,8 +516,9 @@ async function api(request: Request, env: Env): Promise<Response> {
       outboxId = candidateId;
     }
 
+    let smtpResponse = "";
     try {
-      const smtpResponse = await sendViaBrevoSmtp(env, mailbox.email, mailbox.name, to, cc, bcc,
+      smtpResponse = await sendViaBrevoSmtp(env, mailbox.email, mailbox.name, to, cc, bcc,
       subject || "(no subject)",
       bodyHtml || bodyText.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/\n/g,"<br>"),
       bodyText,
