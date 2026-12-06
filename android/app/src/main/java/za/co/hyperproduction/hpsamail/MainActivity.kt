@@ -136,11 +136,11 @@ private data class MailMessage(
     val snippet: String,
     val body: String,
     val avatar: Color,
-    val cc: String = "",
-    val bodyHtml: String = "",
     val quoted: QuoteNode? = null,
     val rfcMessageId: String? = null,
-    val attachments: List<MailAttachment> = emptyList()
+    val attachments: List<MailAttachment> = emptyList(),
+    val cc: String = "",
+    val bodyHtml: String = ""
 )
 
 private data class QuoteNode(
