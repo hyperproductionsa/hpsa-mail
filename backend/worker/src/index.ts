@@ -421,6 +421,14 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (![...to,...cc,...bcc].length || (!subject && !bodyText.trim() && !bodyHtml.trim())) return fail("Recipients and message content are required");
     const mailbox = await env.DB.prepare("SELECT email,name FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(input.mailboxId,userId).first<{email:string;name:string}>();
     if (!mailbox) return fail("Mailbox not found",404);
+    const stableRequestKey = input.draftId || input.idempotencyKey || "";
+    if (stableRequestKey) {
+      const completed = await env.DB.prepare("SELECT status,thread_id,message_id FROM outbox WHERE idempotency_key=?")
+        .bind(userId + ":" + stableRequestKey).first<{status:string;thread_id:string|null;message_id:string|null}>();
+      if (completed && (completed.status === "accepted" || completed.status === "delivered")) {
+        return json({ok:true,duplicate:true,threadId:completed.thread_id,messageId:completed.message_id},202);
+      }
+    }
     const allRecipients = [...to,...cc,...bcc];
     if (allRecipients.some(address => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address))) return fail("One or more recipient addresses are invalid");
     const attachmentIds = [...new Set(input.attachmentIds || [])];
@@ -546,6 +554,11 @@ async function api(request: Request, env: Env): Promise<Response> {
           .bind(threadId,userId,input.mailboxId,subject || "(no subject)",bodyText.slice(0,180),now,now),
         env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,provider_message_id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,sent_at,is_read,headers_json,attachment_json,message_id,in_reply_to,references_json,parent_message_id,direction,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,'outbound',?)")
           .bind(messageId,userId,threadId,input.mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(to),JSON.stringify(cc),JSON.stringify(bcc),subject,bodyText,bodyHtml,now,JSON.stringify({messageId:rfcMessageId,inReplyTo:threadingHeaders.inReplyTo || "",references:threadingHeaders.references}),JSON.stringify(attachmentRows.results.map(row => ({id:row.id,name:row.file_name,contentType:row.content_type,size:row.size_bytes}))),rfcMessageId,threadingHeaders.inReplyTo || null,JSON.stringify(threadingHeaders.references),parentMessageRowId,now),
+        ...[
+          ...to.map((email,index) => env.DB.prepare("INSERT INTO message_recipients (id,message_id,recipient_type,email,display_name,position,created_at) VALUES (?,?,?,?,?,?,?)").bind(id(),messageId,"to",email,"",index,now)),
+          ...cc.map((email,index) => env.DB.prepare("INSERT INTO message_recipients (id,message_id,recipient_type,email,display_name,position,created_at) VALUES (?,?,?,?,?,?,?)").bind(id(),messageId,"cc",email,"",index,now)),
+          ...bcc.map((email,index) => env.DB.prepare("INSERT INTO message_recipients (id,message_id,recipient_type,email,display_name,position,created_at) VALUES (?,?,?,?,?,?,?)").bind(id(),messageId,"bcc",email,"",index,now))
+        ],
         ...attachmentIds.map(attachmentId => env.DB.prepare("UPDATE attachments SET message_id=?,draft_id=NULL WHERE id=? AND user_id=?").bind(messageId,attachmentId,userId)),
         ...staleDraftAttachments.map(attachment => env.DB.prepare("DELETE FROM attachments WHERE id=? AND user_id=? AND draft_id=?").bind(attachment.id,userId,input.draftId)),
         ...(input.draftId ? [env.DB.prepare("DELETE FROM drafts WHERE id=? AND user_id=?").bind(input.draftId,userId)] : []),
@@ -838,6 +851,14 @@ export default {
         email.inReplyTo || null, JSON.stringify(references), parent?.id || null,
         fingerprint, now
       ));
+    statements.push(
+      ...[
+        ...to.map((address,index) => env.DB.prepare("INSERT INTO message_recipients (id,message_id,recipient_type,email,display_name,position,created_at) VALUES (?,?,?,?,?,?,?)").bind(id(),messageId,"to",address,"",index,now)),
+        ...cc.map((address,index) => env.DB.prepare("INSERT INTO message_recipients (id,message_id,recipient_type,email,display_name,position,created_at) VALUES (?,?,?,?,?,?,?)").bind(id(),messageId,"cc",address,"",index,now)),
+        ...bcc.map((address,index) => env.DB.prepare("INSERT INTO message_recipients (id,message_id,recipient_type,email,display_name,position,created_at) VALUES (?,?,?,?,?,?,?)").bind(id(),messageId,"bcc",address,"",index,now)),
+        ...replyTo.map((address,index) => env.DB.prepare("INSERT INTO message_recipients (id,message_id,recipient_type,email,display_name,position,created_at) VALUES (?,?,?,?,?,?,?)").bind(id(),messageId,"reply_to",address,"",index,now))
+      ]
+    );
 
     statements.push(env.DB.prepare(`INSERT INTO contacts
       (id,user_id,name,email,created_at,last_used_at)
