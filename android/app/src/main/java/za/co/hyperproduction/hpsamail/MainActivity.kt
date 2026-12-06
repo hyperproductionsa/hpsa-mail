@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
@@ -628,6 +629,7 @@ private fun HpsaMailApp() {
                                             "unarchive" -> MailApi.updateThread(context, threadId, isArchived = false, folderKey = "inbox")
                                             "restore" -> MailApi.updateThread(context, threadId, isTrashed = false, folderKey = "inbox")
                                             "delete" -> MailApi.updateThread(context, threadId, isTrashed = true)
+                                            "delete_permanently" -> MailApi.deleteThreadPermanently(context, threadId)
                                             "spam" -> MailApi.updateThread(context, threadId, folderKey = "spam")
                                             "read" -> MailApi.updateThread(context, threadId, isRead = true)
                                             "unread" -> MailApi.updateThread(context, threadId, isRead = false)
@@ -643,7 +645,7 @@ private fun HpsaMailApp() {
                             }
                             val changed = succeeded
                             threads = when (action) {
-                                "archive", "delete", "spam", "unarchive", "restore" -> threads.filterIndexed { index, _ -> index !in changed }
+                                "archive", "delete", "spam", "unarchive", "restore", "delete_permanently" -> threads.filterIndexed { index, _ -> index !in changed }
                                 "read" -> threads.mapIndexed { index, thread -> if (index in changed) thread.copy(unread = false) else thread }
                                 "unread" -> threads.mapIndexed { index, thread -> if (index in changed) thread.copy(unread = true) else thread }
                                 "important" -> threads.mapIndexed { index, thread -> if (index in changed) thread.copy(important = true) else thread }
@@ -705,6 +707,17 @@ private fun HpsaMailApp() {
                     thread = threads[selectedThread],
                     isTrashFolder = selectedFolder == "Trash",
                     onBack = { screen = MailScreen.Inbox },
+                    onDeletePermanently = {
+                        val threadId = threads.getOrNull(selectedThread)?.id
+                        if (threadId != null) scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) { MailApi.deleteThreadPermanently(context, threadId) }
+                            }.onSuccess {
+                                threads = threads.filterIndexed { index, _ -> index != selectedThread }
+                                screen = MailScreen.Inbox
+                            }.onFailure { authError = it.message ?: "Unable to permanently delete thread" }
+                        }
+                    },
                     onRestore = {
                         val threadId = threads.getOrNull(selectedThread)?.id
                         if (threadId != null) scope.launch {
@@ -1102,6 +1115,9 @@ private fun InboxScreen(
                                 if (selectedFolder != "Trash") {
                                     DropdownMenuItem(text = { Text("Move to spam") }, leadingIcon = { Icon(Icons.Default.Report, null) },
                                         onClick = { bulkMenuOpen = false; onBulkAction(selected.toList(), "spam"); selected = emptySet() })
+                                } else {
+                                    DropdownMenuItem(text = { Text("Delete permanently") }, leadingIcon = { Icon(Icons.Default.DeleteForever, null) },
+                                        onClick = { bulkMenuOpen = false; onBulkAction(selected.toList(), "delete_permanently"); selected = emptySet() })
                                 }
                             }
                         }
@@ -1345,6 +1361,7 @@ private fun ThreadScreen(
     thread: MailThread,
     isTrashFolder: Boolean,
     onBack: () -> Unit,
+    onDeletePermanently: () -> Unit,
     onRestore: () -> Unit,
     onArchive: () -> Unit,
     onToggleStar: () -> Unit,
@@ -1385,6 +1402,9 @@ private fun ThreadScreen(
             if (isTrashFolder) {
                 IconButton(onClick = onRestore) {
                     Icon(Icons.Default.Inbox, contentDescription = "Restore thread")
+                }
+                IconButton(onClick = onDeletePermanently) {
+                    Icon(Icons.Default.DeleteForever, contentDescription = "Delete permanently")
                 }
             } else {
                 IconButton(onClick = onDelete) {
