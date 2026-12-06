@@ -839,7 +839,7 @@ private fun HpsaMailApp() {
                     onMailboxChange = { selectedMailboxId = it },
                     initialTo = if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll) {
                         val source = threads[selectedThread].messages.lastOrNull { it.sender != "Me" }
-                        source?.replyTo?.ifBlank { source.email }.orEmpty()
+                        source?.let { it.replyTo.ifBlank { it.email } }.orEmpty()
                     } else "",
                     initialCc = if (composeMode == ComposeMode.ReplyAll) {
                         val source = threads[selectedThread].messages.lastOrNull { it.sender != "Me" }
@@ -848,7 +848,7 @@ private fun HpsaMailApp() {
                             .filter {
                                 it.isNotBlank() &&
                                     !it.equals(source?.email, true) &&
-                                    !it.equals(source?.replyTo?.ifBlank { source.email }, true) &&
+                                    !it.equals(source?.let { message -> message.replyTo.ifBlank { message.email } }, true) &&
                                     !it.equals(mailboxes.firstOrNull { box -> box.id == selectedMailboxId }?.email, true)
                             }
                             .distinct().joinToString(", ")
