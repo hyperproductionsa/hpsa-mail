@@ -117,7 +117,7 @@ async function sendViaBrevoSmtp(
   textBody: string,
   rfcMessageId: string,
   threadingHeaders: { inReplyTo?: string; references?: string[] } = {},
-  attachments: Array<{filename:string;content:string;mimeType:string}> = []
+  attachments: Array<{filename:string;content:string;mimeType:string;cid?:string;inline?:boolean}> = []
 ): Promise<string> {
   if (!env.BREVO_SMTP_USERNAME || !env.BREVO_SMTP_KEY) {
     throw new Error("Brevo SMTP credentials are not configured");
@@ -428,18 +428,24 @@ async function api(request: Request, env: Env): Promise<Response> {
       if (!ownedDraft) return fail("Draft not found",404);
     }
     const attachmentRows = attachmentIds.length
-      ? await env.DB.prepare("SELECT id,object_key,file_name,content_type,size_bytes,draft_id,message_id FROM attachments WHERE user_id=? AND id IN (" + attachmentIds.map(() => "?").join(",") + ")")
-          .bind(userId,...attachmentIds).all<{id:string;object_key:string;file_name:string;content_type:string;size_bytes:number;draft_id:string|null;message_id:string|null}>()
-      : { results: [] as Array<{id:string;object_key:string;file_name:string;content_type:string;size_bytes:number;draft_id:string|null;message_id:string|null}> };
+      ? await env.DB.prepare("SELECT id,object_key,file_name,content_type,size_bytes,draft_id,message_id,content_id,is_inline FROM attachments WHERE user_id=? AND id IN (" + attachmentIds.map(() => "?").join(",") + ")")
+          .bind(userId,...attachmentIds).all<{id:string;object_key:string;file_name:string;content_type:string;size_bytes:number;draft_id:string|null;message_id:string|null;content_id:string|null;is_inline:number}>()
+      : { results: [] as Array<{id:string;object_key:string;file_name:string;content_type:string;size_bytes:number;draft_id:string|null;message_id:string|null;content_id:string|null;is_inline:number}> };
     if (attachmentRows.results.length !== attachmentIds.length) return fail("One or more attachments are unavailable",404);
     if (attachmentRows.results.some(row => row.message_id || (row.draft_id && row.draft_id !== input.draftId))) return fail("One or more attachments are already assigned to another message or draft",409);
     const totalAttachmentBytes = attachmentRows.results.reduce((sum,row) => sum + row.size_bytes,0);
     if (totalAttachmentBytes > 20 * 1024 * 1024) return fail("Combined attachments exceed 20 MB",413);
-    const outgoingAttachments: Array<{filename:string;content:string;mimeType:string}> = [];
+    const outgoingAttachments: Array<{filename:string;content:string;mimeType:string;cid?:string;inline?:boolean}> = [];
     for (const row of attachmentRows.results) {
       const object = await env.ATTACHMENTS.get(row.object_key);
       if (!object) return fail("An attachment file is missing from storage",404);
-      outgoingAttachments.push({ filename: row.file_name, content: bytesToBase64(new Uint8Array(await object.arrayBuffer())), mimeType: row.content_type });
+      outgoingAttachments.push({
+        filename: row.file_name,
+        content: bytesToBase64(new Uint8Array(await object.arrayBuffer())),
+        mimeType: row.content_type,
+        ...(row.content_id ? { cid: row.content_id.replace(/^<|>$/g,"") } : {}),
+        ...(row.is_inline ? { inline: true } : {})
+      });
     }
     const now = new Date().toISOString();
     let threadingHeaders: { inReplyTo?: string; references: string[] } = { references: [] };
