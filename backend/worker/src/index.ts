@@ -569,12 +569,16 @@ export default {
     if (inboundMessageId) {
       const duplicate = await env.DB.prepare("SELECT id FROM messages WHERE mailbox_id=? AND json_extract(headers_json,'$.messageId')=? LIMIT 1")
         .bind(mailbox.id,inboundMessageId).first();
-      if (duplicate) return;
+      if (duplicate) {
+        // A prior attempt may have completed local storage but failed while
+        // forwarding. Retry forwarding without creating a second local copy.
+        await message.forward("hyperproductionsa@gmail.com");
+        return;
+      }
     }
 
-    // Keep the Gmail copy independent from the app's D1/R2 archive.
-    await message.forward("hyperproductionsa@gmail.com");
-
+    // Archive locally before forwarding. If forwarding fails, Email Routing can
+    // retry this message; the duplicate path below will retry the Gmail copy.
     const now = new Date().toISOString();
     const receivedAt = email.date && !Number.isNaN(Date.parse(email.date))
       ? new Date(email.date).toISOString()
@@ -678,5 +682,10 @@ export default {
         ));
 
     await env.DB.batch(statements);
+
+    // Forward only after the local archive is complete. If forwarding throws,
+    // the platform can retry; the Message-ID deduplication path above will
+    // retry forwarding without duplicating the archived message.
+    await message.forward("hyperproductionsa@gmail.com");
   }
 };
