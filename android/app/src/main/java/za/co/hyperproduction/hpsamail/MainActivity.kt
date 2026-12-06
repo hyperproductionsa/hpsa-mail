@@ -861,12 +861,12 @@ private fun InboxScreen(
         val inFolder = when (selectedFolder) {
             "Starred" -> thread.starred
             "Important" -> thread.important
-            "Sent" -> true
-            "Trash" -> true
             else -> true
         }
-        inFolder && (thread.sender.contains(searchQuery, true) ||
-            thread.subject.contains(searchQuery, true) || thread.snippet.contains(searchQuery, true))
+        val localDraftMatch = selectedFolder != "Drafts" || searchQuery.isBlank() ||
+            thread.sender.contains(searchQuery, true) ||
+            thread.subject.contains(searchQuery, true) || thread.snippet.contains(searchQuery, true)
+        inFolder && localDraftMatch
     }
 
     ModalNavigationDrawer(
