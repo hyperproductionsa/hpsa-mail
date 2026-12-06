@@ -126,9 +126,10 @@ object MailApi {
     fun saveContact(context: Context, name: String, email: String): JSONObject =
         requestObject(context, "POST", "/api/contacts", JSONObject().put("name", name).put("email", email))
 
-    fun sync(context: Context, since: String): JSONObject {
-        val encoded = URLEncoder.encode(since, "UTF-8")
-        return requestObject(context, "GET", "/api/sync?since=$encoded")
+    fun sync(context: Context, cursor: String): JSONObject {
+        val encoded = URLEncoder.encode(cursor, "UTF-8")
+        val query = if (cursor.isBlank()) "since=1970-01-01T00%3A00%3A00.000Z" else "cursor=$encoded"
+        return requestObject(context, "GET", "/api/sync?$query")
     }
     fun drafts(context: Context, mailboxId: String = ""): JSONArray {
         val query = if (mailboxId.isBlank()) "" else "?mailboxId=" + URLEncoder.encode(mailboxId, "UTF-8")
