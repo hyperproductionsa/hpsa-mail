@@ -86,11 +86,20 @@ object MailApi {
 
     fun folders(context: Context): JSONArray = requestArray(context, "GET", "/api/folders")
 
-    fun threads(context: Context, folder: String = "inbox", query: String = "", mailboxId: String = ""): JSONObject {
+    fun threads(
+        context: Context,
+        folder: String = "inbox",
+        query: String = "",
+        mailboxId: String = "",
+        limit: Int = 100,
+        before: String = ""
+    ): JSONObject {
         val f = URLEncoder.encode(folder.lowercase(), "UTF-8")
         val q = URLEncoder.encode(query, "UTF-8")
         val mailbox = if (mailboxId.isBlank()) "" else "&mailboxId=" + URLEncoder.encode(mailboxId, "UTF-8")
-        return requestObject(context, "GET", "/api/threads?folder=$f&q=$q$mailbox")
+        val cursor = if (before.isBlank()) "" else "&before=" + URLEncoder.encode(before, "UTF-8")
+        val safeLimit = limit.coerceIn(1, 100)
+        return requestObject(context, "GET", "/api/threads?folder=$f&q=$q&limit=$safeLimit$mailbox$cursor")
     }
 
     fun thread(context: Context, id: String, mailboxId: String = ""): JSONObject {
