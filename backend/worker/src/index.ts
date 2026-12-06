@@ -945,13 +945,15 @@ export default {
           env.DB.prepare("UPDATE messages SET thread_id=? WHERE user_id=? AND mailbox_id=? AND thread_id=?")
             .bind(threadId,mailbox.user_id,mailbox.id,orphan.thread_id),
           env.DB.prepare(`UPDATE threads SET
+            subject=(SELECT subject FROM messages WHERE thread_id=? ORDER BY COALESCE(sent_at,received_at) DESC LIMIT 1),
+            snippet=(SELECT COALESCE(NULLIF(substr(trim(body_text),1,180),''),substr(trim(body_html),1,180)) FROM messages WHERE thread_id=? ORDER BY COALESCE(sent_at,received_at) DESC LIMIT 1),
             message_count=(SELECT COUNT(*) FROM messages WHERE thread_id=?),
             last_message_at=(SELECT MAX(COALESCE(sent_at,received_at)) FROM messages WHERE thread_id=?),
             is_starred=MAX(is_starred,COALESCE((SELECT is_starred FROM threads WHERE id=?),0)),
             is_important=MAX(is_important,COALESCE((SELECT is_important FROM threads WHERE id=?),0)),
             is_read=0,folder_key='inbox',is_archived=0,is_trashed=0,updated_at=?
             WHERE id=? AND user_id=? AND mailbox_id=?`)
-            .bind(threadId,threadId,orphan.thread_id,orphan.thread_id,new Date().toISOString(),threadId,mailbox.user_id,mailbox.id),
+            .bind(threadId,threadId,threadId,threadId,orphan.thread_id,orphan.thread_id,now,threadId,mailbox.user_id,mailbox.id),
           env.DB.prepare("UPDATE threads SET is_archived=1,is_starred=0,is_important=0,is_trashed=0,folder_key='merged',message_count=0,updated_at=? WHERE id=? AND user_id=? AND mailbox_id=?")
             .bind(now,orphan.thread_id,mailbox.user_id,mailbox.id),
           env.DB.prepare("INSERT INTO sync_events (user_id,entity_type,entity_id,operation,payload_json,created_at) VALUES (?,'thread',?,'upsert','{}',?)")
