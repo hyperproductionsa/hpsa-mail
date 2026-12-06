@@ -54,6 +54,7 @@ class MailSyncWorker(
                         if (threadId.isNotBlank()) preferences.edit().putInt("message_count_$threadId", messageCount).apply()
                     }
                 }
+                val previousCursor = cursor
                 val nextCursor = response.optString("nextCursor", cursor)
                 cursor = nextCursor
                 hasMore = response.optBoolean("hasMore")
@@ -63,7 +64,7 @@ class MailSyncWorker(
                     preferences.edit().putBoolean("initial_sync_complete", true).apply()
                 }
                 pages++
-                if (nextCursor == cursor && (changes == null || changes.length() == 0)) break
+                if (nextCursor == previousCursor && (changes == null || changes.length() == 0)) break
             } while (hasMore && pages < 5)
             Result.success()
         } catch (_: Exception) {
