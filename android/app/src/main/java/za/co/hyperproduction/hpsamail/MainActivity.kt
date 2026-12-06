@@ -686,6 +686,7 @@ private fun HpsaMailApp() {
                 )
                 MailScreen.Thread -> ThreadScreen(
                     thread = threads[selectedThread],
+                    isTrashFolder = selectedFolder == "Trash",
                     onBack = { screen = MailScreen.Inbox },
                     onRestore = {
                         val threadId = threads.getOrNull(selectedThread)?.id
@@ -1210,6 +1211,7 @@ private fun InboxScreen(
 @Composable
 private fun ThreadScreen(
     thread: MailThread,
+    isTrashFolder: Boolean,
     onBack: () -> Unit,
     onRestore: () -> Unit,
     onArchive: () -> Unit,
@@ -1246,9 +1248,12 @@ private fun ThreadScreen(
             }
             IconButton(onClick = onMarkUnread) { Icon(Icons.Default.MarkEmailUnread, contentDescription = "Mark unread") }
             IconButton(onClick = onMarkSpam) { Icon(Icons.Default.Report, contentDescription = "Mark as spam") }
-            if (thread.id != null) {
-                // The caller supplies the current folder-specific restore action.
-                IconButton(onClick = if (false) onRestore else onDelete) {
+            if (isTrashFolder) {
+                IconButton(onClick = onRestore) {
+                    Icon(Icons.Default.Inbox, contentDescription = "Restore thread")
+                }
+            } else {
+                IconButton(onClick = onDelete) {
                     Icon(Icons.Default.Delete, contentDescription = "Delete thread")
                 }
             }
