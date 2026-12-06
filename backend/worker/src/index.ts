@@ -552,7 +552,7 @@ async function api(request: Request, env: Env): Promise<Response> {
       await env.DB.prepare("UPDATE outbox SET status=?,attempt_count=attempt_count+1,last_error=?,updated_at=? WHERE id=?")
         .bind(nextStatus,(error instanceof Error ? error.message : "SMTP delivery failed").slice(0,1000),new Date().toISOString(),outboxId).run();
       console.error(JSON.stringify({ event:"outbound_delivery_failed", outboxId, retryable:safeToRetry }));
-      return fail(safeToRetry ? "SMTP rejected the connection or recipient before message acceptance. You can retry this draft." : "Email delivery could not be confirmed. Check Sent before retrying.",502);
+      return fail(safeToRetry ? "Message validation or SMTP failed before acceptance. Correct the issue and retry this draft." : "Email delivery could not be confirmed. Check Sent before retrying.",502);
     }
     try {
       await env.DB.batch([
