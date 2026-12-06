@@ -1078,7 +1078,11 @@ private fun InboxScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (selected.isNotEmpty()) {
-                        IconButton(onClick = { selected = emptySet() }) {
+                        IconButton(onClick = {
+                            bulkMenuOpen = false
+                            confirmBulkPermanentDelete = false
+                            selected = emptySet()
+                        }) {
                             Icon(Icons.Default.ArrowBack, contentDescription = "Clear selection")
                         }
                         Text(
@@ -1088,29 +1092,42 @@ private fun InboxScreen(
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        IconButton(onClick = {
-                            onBulkAction(selected.toList(), if (selected.all { threads.getOrNull(it)?.unread == true }) "read" else "unread")
-                            selected = emptySet()
-                        }) {
-                            Icon(
-                                if (selected.all { threads.getOrNull(it)?.unread == true }) Icons.Default.Email else Icons.Default.MarkEmailUnread,
-                                contentDescription = if (selected.all { threads.getOrNull(it)?.unread == true }) "Mark as read" else "Mark as unread"
-                            )
-                        }
-                        if (selectedFolder != "Trash") {
+                        if (selectedFolder == "Trash") {
+                            IconButton(onClick = {
+                                onBulkAction(selected.toList(), "restore")
+                                selected = emptySet()
+                            }) {
+                                Icon(Icons.Default.Inbox, contentDescription = "Restore")
+                            }
+                            IconButton(onClick = { confirmBulkPermanentDelete = true }) {
+                                Icon(Icons.Default.DeleteForever, contentDescription = "Delete permanently")
+                            }
+                        } else {
                             IconButton(onClick = {
                                 onBulkAction(selected.toList(), if (selectedFolder == "Archive") "unarchive" else "archive")
                                 selected = emptySet()
                             }) {
-                                Icon(Icons.Default.Archive, contentDescription = if (selectedFolder == "Archive") "Restore from archive" else "Archive")
+                                Icon(Icons.Default.Archive,
+                                    contentDescription = if (selectedFolder == "Archive") "Restore from archive" else "Archive")
+                            }
+                            IconButton(onClick = {
+                                onBulkAction(selected.toList(), "delete")
+                                selected = emptySet()
+                            }) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = "Delete")
                             }
                         }
                         IconButton(onClick = {
-                            onBulkAction(selected.toList(), if (selectedFolder == "Trash") "restore" else "delete")
+                            onBulkAction(selected.toList(),
+                                if (selected.all { threads.getOrNull(it)?.unread == true }) "read" else "unread")
                             selected = emptySet()
                         }) {
-                            Icon(if (selectedFolder == "Trash") Icons.Default.Inbox else Icons.Default.DeleteOutline,
-                                contentDescription = if (selectedFolder == "Trash") "Restore" else "Delete")
+                            Icon(
+                                if (selected.all { threads.getOrNull(it)?.unread == true })
+                                    Icons.Default.Email else Icons.Default.MarkEmailUnread,
+                                contentDescription = if (selected.all { threads.getOrNull(it)?.unread == true })
+                                    "Mark as read" else "Mark as unread"
+                            )
                         }
                         Box {
                             IconButton(onClick = { bulkMenuOpen = true }) {
@@ -1124,7 +1141,10 @@ private fun InboxScreen(
                                 if (selectedFolder != "Trash") {
                                     DropdownMenuItem(text = { Text("Move to spam") }, leadingIcon = { Icon(Icons.Default.Report, null) },
                                         onClick = { bulkMenuOpen = false; onBulkAction(selected.toList(), "spam"); selected = emptySet() })
-                                } else {
+                                }
+                            }
+                        }
+                    } else {
                                     DropdownMenuItem(text = { Text("Delete permanently") }, leadingIcon = { Icon(Icons.Default.DeleteForever, null) },
                                         onClick = { bulkMenuOpen = false; confirmBulkPermanentDelete = true })
                                 }
