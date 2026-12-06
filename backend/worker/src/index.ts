@@ -662,18 +662,14 @@ async function api(request: Request, env: Env): Promise<Response> {
     // Backfill one sync event for legacy threads created before event-based
     // sync was introduced. New mutations write their own sequence event.
     if (!cursor) {
-      const missing = await env.DB.prepare(`SELECT t.id FROM threads t
+      const now = new Date().toISOString();
+      await env.DB.prepare(`INSERT INTO sync_events
+        (user_id,entity_type,entity_id,operation,payload_json,created_at)
+        SELECT t.user_id,'thread',t.id,'upsert','{}',? FROM threads t
         WHERE t.user_id=? AND NOT EXISTS (
           SELECT 1 FROM sync_events s
           WHERE s.user_id=t.user_id AND s.entity_type='thread' AND s.entity_id=t.id
-        )`).bind(userId).all<{id:string}>();
-      if (missing.results.length) {
-        const now = new Date().toISOString();
-        await env.DB.batch(missing.results.map(thread =>
-          env.DB.prepare("INSERT INTO sync_events (user_id,entity_type,entity_id,operation,payload_json,created_at) VALUES (?,'thread',?,'upsert','{}',?)")
-            .bind(userId,thread.id,now)
-        ));
-      }
+        )`).bind(now,userId).run();
     }
 
     const rows = await env.DB.prepare(`SELECT t.id,t.mailbox_id,t.subject,t.snippet,t.last_message_at,
