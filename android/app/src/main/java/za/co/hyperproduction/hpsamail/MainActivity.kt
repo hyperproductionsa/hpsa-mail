@@ -1463,7 +1463,7 @@ private fun ComposeScreen(
             ?: if (mode == ComposeMode.ReplyAll) initialCc else "")
     }
     var bcc by remember(draft) { mutableStateOf(jsonArrayStrings(draft?.optString("bcc_json").orEmpty()).joinToString(", ")) }
-    var showCc by remember(draft) { mutableStateOf(cc.isNotBlank()) }
+    var showCc by remember(draft, mode, initialCc) { mutableStateOf(cc.isNotBlank()) }
     var showBcc by remember(draft) { mutableStateOf(bcc.isNotBlank()) }
     var subject by remember(mode, initialSubject, draft) {
         mutableStateOf(
