@@ -16,7 +16,6 @@ import androidx.work.WorkerParameters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.time.Instant
 
 class MailSyncWorker(
     appContext: Context,
@@ -28,27 +27,33 @@ class MailSyncWorker(
         if (!MailApi.hasSession(context)) return@withContext Result.success()
 
         val preferences = context.getSharedPreferences("hpsa_mail_sync", Context.MODE_PRIVATE)
-        val cursor = preferences.getString("last_sync_cursor", "").orEmpty()
+        var cursor = preferences.getString("last_sync_cursor", "").orEmpty()
 
         try {
-            val response = MailApi.sync(context, cursor)
-            val changes = response.optJSONArray("changes")
-            if (changes != null) {
-                for (index in 0 until changes.length()) {
-                    val item = changes.optJSONObject(index) ?: continue
-                    val threadId = item.optString("id")
-                    val messageCount = item.optInt("message_count")
-                    val previousCount = preferences.getInt("message_count_$threadId", 0)
-                    if (messageCount > previousCount && item.optInt("is_read") == 0 && item.optString("folder_key") == "inbox") {
-                        notifyNewMail(context, item)
+            var hasMore: Boolean
+            var pages = 0
+            do {
+                val response = MailApi.sync(context, cursor)
+                val changes = response.optJSONArray("changes")
+                if (changes != null) {
+                    for (index in 0 until changes.length()) {
+                        val item = changes.optJSONObject(index) ?: continue
+                        val threadId = item.optString("id")
+                        val messageCount = item.optInt("message_count")
+                        val previousCount = preferences.getInt("message_count_$threadId", 0)
+                        if (messageCount > previousCount && item.optInt("is_read") == 0 && item.optString("folder_key") == "inbox") {
+                            notifyNewMail(context, item)
+                        }
+                        if (threadId.isNotBlank()) preferences.edit().putInt("message_count_$threadId", messageCount).apply()
                     }
-                    if (threadId.isNotBlank()) preferences.edit().putInt("message_count_$threadId", messageCount).apply()
                 }
-            }
-            val nextCursor = response.optString("nextCursor", cursor)
-            preferences.edit()
-                .putString("last_sync_cursor", nextCursor)
-                .apply()
+                val nextCursor = response.optString("nextCursor", cursor)
+                if (nextCursor == cursor && (changes == null || changes.length() == 0)) break
+                cursor = nextCursor
+                preferences.edit().putString("last_sync_cursor", cursor).apply()
+                hasMore = response.optBoolean("hasMore")
+                pages++
+            } while (hasMore && pages < 5)
             Result.success()
         } catch (_: Exception) {
             Result.retry()
