@@ -607,6 +607,7 @@ export default {
     const to = addresses(email.to);
     const cc = addresses(email.cc);
     const bcc = addresses(email.bcc);
+    const replyTo = addresses(email.replyTo);
     if (!to.some(address => address.toLowerCase() === recipient)) to.push(recipient);
 
     const references = Array.isArray(email.references)
@@ -651,7 +652,7 @@ export default {
       inReplyTo: email.inReplyTo || "",
       references,
       date: email.date || "",
-      replyTo: ""
+      replyTo: replyTo[0] || ""
     };
     const bodyText = email.text || "";
     const bodyHtml = email.html || "";
