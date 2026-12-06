@@ -936,7 +936,11 @@ export default {
             WHERE id=? AND user_id=? AND mailbox_id=?`)
             .bind(threadId,threadId,orphan.thread_id,orphan.thread_id,new Date().toISOString(),threadId,mailbox.user_id,mailbox.id),
           env.DB.prepare("UPDATE threads SET is_archived=1,is_starred=0,is_important=0,message_count=0,updated_at=? WHERE id=? AND user_id=? AND mailbox_id=?")
-            .bind(new Date().toISOString(),orphan.thread_id,mailbox.user_id,mailbox.id)
+            .bind(now,orphan.thread_id,mailbox.user_id,mailbox.id),
+          env.DB.prepare("INSERT INTO sync_events (user_id,entity_type,entity_id,operation,payload_json,created_at) VALUES (?,'thread',?,'upsert','{}',?)")
+            .bind(mailbox.user_id,threadId,now),
+          env.DB.prepare("INSERT INTO sync_events (user_id,entity_type,entity_id,operation,payload_json,created_at) VALUES (?,'thread',?,'upsert','{}',?)")
+            .bind(mailbox.user_id,orphan.thread_id,now)
         ]);
       }
     }
