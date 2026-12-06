@@ -955,11 +955,13 @@ private fun InboxScreen(
                                 contentDescription = if (selected.all { threads.getOrNull(it)?.unread == true }) "Mark as read" else "Mark as unread"
                             )
                         }
-                        IconButton(onClick = {
-                            onBulkAction(selected.toList(), if (selectedFolder == "Archive") "unarchive" else "archive")
-                            selected = emptySet()
-                        }) {
-                            Icon(Icons.Default.Archive, contentDescription = if (selectedFolder == "Archive") "Restore from archive" else "Archive")
+                        if (selectedFolder != "Trash") {
+                            IconButton(onClick = {
+                                onBulkAction(selected.toList(), if (selectedFolder == "Archive") "unarchive" else "archive")
+                                selected = emptySet()
+                            }) {
+                                Icon(Icons.Default.Archive, contentDescription = if (selectedFolder == "Archive") "Restore from archive" else "Archive")
+                            }
                         }
                         IconButton(onClick = {
                             onBulkAction(selected.toList(), if (selectedFolder == "Trash") "restore" else "delete")
@@ -1239,15 +1241,17 @@ private fun ThreadScreen(
         ) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = onArchive) {
-                Icon(Icons.Default.Archive, contentDescription = "Archive or restore")
+            if (!isTrashFolder) {
+                IconButton(onClick = onArchive) {
+                    Icon(Icons.Default.Archive, contentDescription = "Archive or restore")
+                }
             }
             IconButton(onClick = onToggleImportant) {
                 Icon(Icons.Default.LabelImportant, contentDescription = "Important",
                     tint = if (thread.important) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onMarkUnread) { Icon(Icons.Default.MarkEmailUnread, contentDescription = "Mark unread") }
-            IconButton(onClick = onMarkSpam) { Icon(Icons.Default.Report, contentDescription = "Mark as spam") }
+            if (!isTrashFolder) IconButton(onClick = onMarkSpam) { Icon(Icons.Default.Report, contentDescription = "Mark as spam") }
             if (isTrashFolder) {
                 IconButton(onClick = onRestore) {
                     Icon(Icons.Default.Inbox, contentDescription = "Restore thread")
