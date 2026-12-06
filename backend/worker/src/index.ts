@@ -646,24 +646,31 @@ export default {
 
     const attachmentMetadata: Array<{id:string;name:string;contentType:string;size:number}> = [];
     const statements: D1PreparedStatement[] = [];
-    for (const [index, attachment] of (email.attachments || []).slice(0, 50).entries()) {
-      const attachmentId = id();
-      const fileName = attachment.filename || `attachment-${index + 1}`;
-      const contentType = attachment.mimeType || "application/octet-stream";
-      const objectKey = mailbox.user_id + "/inbound/" + messageId + "/" + attachmentId;
-      const content = attachment.content;
-      const size = content.byteLength;
-      await env.ATTACHMENTS.put(objectKey, content, {
-        httpMetadata: { contentType },
-        customMetadata: { userId: mailbox.user_id, fileName }
-      });
-      storedObjectKeys.push(objectKey);
-      attachmentMetadata.push({ id: attachmentId, name: fileName, contentType, size });
-      statements.push(env.DB.prepare(`INSERT INTO attachments
-        (id,user_id,object_key,file_name,content_type,size_bytes,created_at)
-        VALUES (?,?,?,?,?,?,?)`).bind(
-          attachmentId, mailbox.user_id, objectKey, fileName, contentType, size, now
-        ));
+    try {
+      for (const [index, attachment] of (email.attachments || []).slice(0, 50).entries()) {
+        const attachmentId = id();
+        const fileName = attachment.filename || `attachment-${index + 1}`;
+        const contentType = attachment.mimeType || "application/octet-stream";
+        const objectKey = mailbox.user_id + "/inbound/" + messageId + "/" + attachmentId;
+        const content = attachment.content;
+        const size = content.byteLength;
+        await env.ATTACHMENTS.put(objectKey, content, {
+          httpMetadata: { contentType },
+          customMetadata: { userId: mailbox.user_id, fileName }
+        });
+        storedObjectKeys.push(objectKey);
+        attachmentMetadata.push({ id: attachmentId, name: fileName, contentType, size });
+        statements.push(env.DB.prepare(`INSERT INTO attachments
+          (id,user_id,object_key,file_name,content_type,size_bytes,created_at)
+          VALUES (?,?,?,?,?,?,?)`).bind(
+            attachmentId, mailbox.user_id, objectKey, fileName, contentType, size, now
+          ));
+      }
+    } catch (error) {
+      // A failed R2 attachment write must also clean the raw EML and any
+      // earlier attachments from this same, not-yet-committed message.
+      await Promise.allSettled(storedObjectKeys.map(key => env.ATTACHMENTS.delete(key)));
+      throw error;
     }
 
     const headers = {
