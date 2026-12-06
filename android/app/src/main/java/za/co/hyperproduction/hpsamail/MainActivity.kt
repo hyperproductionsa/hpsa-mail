@@ -889,6 +889,70 @@ private fun HpsaMailApp() {
     }
 }
 
+@Composable
+private fun SettingsScreen(
+    themeMode: String,
+    onThemeModeChange: (String) -> Unit,
+    notificationsEnabled: Boolean,
+    onNotificationsChange: (Boolean) -> Unit,
+    syncIntervalMinutes: Int,
+    onSyncIntervalChange: (Int) -> Unit,
+    onBack: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Row(
+            Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+            }
+            Text("Settings", fontSize = 20.sp, fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface)
+        }
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+            Text("Appearance", fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
+            listOf("system" to "System default", "light" to "Light", "dark" to "Dark").forEach { (value, label) ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { onThemeModeChange(value) }.padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(selected = themeMode == value, onClick = { onThemeModeChange(value) })
+                    Text(label, Modifier.padding(start = 10.dp), color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 14.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            Text("Notifications", fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface)
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("New email notifications", color = MaterialTheme.colorScheme.onSurface)
+                    Text("Show a notification when new mail arrives",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = notificationsEnabled, onCheckedChange = onNotificationsChange)
+            }
+            HorizontalDivider(Modifier.padding(vertical = 14.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            Text("Background sync", fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface)
+            Text("Check for new mail while the app is closed",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+            listOf(15 to "Every 15 minutes", 30 to "Every 30 minutes", 60 to "Every hour").forEach { (value, label) ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { onSyncIntervalChange(value) }.padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(selected = syncIntervalMinutes == value, onClick = { onSyncIntervalChange(value) })
+                    Text(label, Modifier.padding(start = 10.dp), color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun InboxScreen(
