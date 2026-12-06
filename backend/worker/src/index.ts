@@ -121,7 +121,6 @@ async function sendViaBrevoSmtp(
   // BCC recipients are delivered through SMTP RCPT TO. The library also
   // generates a BCC header, so override it with a generic group to protect
   // blind-copy addresses from appearing in the delivered message headers.
-  let smtpResponse = "";
   const mailer = await WorkerMailer.connect({
     host: "smtp-relay.brevo.com",
     port: 587,
@@ -137,6 +136,7 @@ async function sendViaBrevoSmtp(
     hooks: { onSent: (_email, response) => { smtpResponse = response; } }
   });
 
+  let smtpResponse = "";
   try {
     await mailer.send({
       from: { email: senderEmail, name: senderName },
@@ -462,8 +462,8 @@ async function api(request: Request, env: Env): Promise<Response> {
       return fail("This message is already being processed or has an uncertain delivery result. Check Sent before retrying.",409);
     }
     const outboxId = id();
-    const reserved = await env.DB.prepare("INSERT INTO outbox (id,user_id,mailbox_id,thread_id,idempotency_key,status,created_at,updated_at) VALUES (?,?,?,?,?,'processing',?,?) ON CONFLICT(idempotency_key) DO NOTHING")
-      .bind(outboxId,userId,input.mailboxId,null,idempotencyKey,now,now).run();
+    const reserved = await env.DB.prepare("INSERT INTO outbox (id,user_id,mailbox_id,thread_id,message_id,provider_message_id,idempotency_key,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'processing',?,?) ON CONFLICT(idempotency_key) DO NOTHING")
+      .bind(outboxId,userId,input.mailboxId,threadId,messageId,rfcMessageId,idempotencyKey,now,now).run();
     if ((reserved.meta?.changes || 0) !== 1) {
       const raced = await env.DB.prepare("SELECT status,thread_id,message_id FROM outbox WHERE idempotency_key=?").bind(idempotencyKey).first<{status:string;thread_id:string|null;message_id:string|null}>();
       if (raced && (raced.status === "accepted" || raced.status === "delivered")) return json({ok:true,duplicate:true,threadId:raced.thread_id,messageId:raced.message_id},202);
@@ -484,16 +484,25 @@ async function api(request: Request, env: Env): Promise<Response> {
       console.error(JSON.stringify({ event:"outbound_delivery_failed", outboxId }));
       return fail("Email delivery could not be confirmed. Check Sent before retrying.",502);
     }
-    await env.DB.batch([
-      env.DB.prepare("INSERT INTO threads (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key,updated_at) VALUES (?,?,?,?,?,?,1,1,'sent',?) ON CONFLICT(id) DO UPDATE SET snippet=excluded.snippet,last_message_at=excluded.last_message_at,message_count=threads.message_count+1,updated_at=excluded.updated_at")
-        .bind(threadId,userId,input.mailboxId,subject || "(no subject)",bodyText.slice(0,180),now,now),
-      env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,provider_message_id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,sent_at,is_read,headers_json,attachment_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)")
-        .bind(messageId,userId,threadId,input.mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(to),JSON.stringify(cc),JSON.stringify(bcc),subject,bodyText,bodyHtml,now,JSON.stringify({messageId:rfcMessageId,inReplyTo:threadingHeaders.inReplyTo || "",references:threadingHeaders.references}),JSON.stringify(attachmentRows.results.map(row => ({id:row.id,name:row.file_name,contentType:row.content_type,size:row.size_bytes})))),
-      ...attachmentIds.map(attachmentId => env.DB.prepare("UPDATE attachments SET message_id=?,draft_id=NULL WHERE id=? AND user_id=?").bind(messageId,attachmentId,userId)),
-      ...(input.draftId ? [env.DB.prepare("DELETE FROM drafts WHERE id=? AND user_id=?").bind(input.draftId,userId)] : [])
-    ]);
-    await env.DB.prepare("UPDATE outbox SET status='accepted',thread_id=?,message_id=?,provider_message_id=?,accepted_at=?,updated_at=? WHERE id=?")
-      .bind(threadId,messageId,rfcMessageId,now,now,outboxId).run();
+    try {
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO threads (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key,updated_at) VALUES (?,?,?,?,?,?,1,1,'sent',?) ON CONFLICT(id) DO UPDATE SET snippet=excluded.snippet,last_message_at=excluded.last_message_at,message_count=threads.message_count+1,updated_at=excluded.updated_at")
+          .bind(threadId,userId,input.mailboxId,subject || "(no subject)",bodyText.slice(0,180),now,now),
+        env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,provider_message_id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,sent_at,is_read,headers_json,attachment_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)")
+          .bind(messageId,userId,threadId,input.mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(to),JSON.stringify(cc),JSON.stringify(bcc),subject,bodyText,bodyHtml,now,JSON.stringify({messageId:rfcMessageId,inReplyTo:threadingHeaders.inReplyTo || "",references:threadingHeaders.references}),JSON.stringify(attachmentRows.results.map(row => ({id:row.id,name:row.file_name,contentType:row.content_type,size:row.size_bytes})))),
+        ...attachmentIds.map(attachmentId => env.DB.prepare("UPDATE attachments SET message_id=?,draft_id=NULL WHERE id=? AND user_id=?").bind(messageId,attachmentId,userId)),
+        ...(input.draftId ? [env.DB.prepare("DELETE FROM drafts WHERE id=? AND user_id=?").bind(input.draftId,userId)] : []),
+        env.DB.prepare("UPDATE outbox SET status='accepted',thread_id=?,message_id=?,provider_message_id=?,accepted_at=?,updated_at=? WHERE id=?")
+          .bind(threadId,messageId,rfcMessageId,now,now,outboxId)
+      ]);
+    } catch (archiveError) {
+      // SMTP has already returned its final 2xx response. Never automatically
+      // submit this message again just because the local archive failed.
+      await env.DB.prepare("UPDATE outbox SET status='uncertain',last_error=?,updated_at=? WHERE id=?")
+        .bind("SMTP accepted the message, but the local Sent archive did not complete.",new Date().toISOString(),outboxId).run().catch(() => undefined);
+      console.error(JSON.stringify({event:"outbound_archive_failed_after_smtp_accept",outboxId}));
+      return fail("The mail server accepted the message, but HPSA Mail could not finish saving it. Do not resend yet.",502);
+    }
     return json({ ok: true, threadId, messageId, rfcMessageId, idempotencyKey, smtpAccepted: true, smtpResponse }, 202);
   }
 
