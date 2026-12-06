@@ -700,9 +700,6 @@ export default {
       : now;
     const messageId = id();
     const rawKey = mailbox.user_id + "/inbound/" + messageId + ".eml";
-    await env.ATTACHMENTS.put(rawKey, raw, {
-      httpMetadata: { contentType: "message/rfc822" }
-    });
     // Track every R2 object created during this archive so a failed D1 batch
     // cannot leave inaccessible raw-message or attachment objects behind.
     const storedObjectKeys = [rawKey];
@@ -755,6 +752,9 @@ export default {
 
     const attachmentMetadata: Array<{id:string;name:string;contentType:string;size:number;contentId?:string|null;disposition?:string|null}> = [];
     const statements: D1PreparedStatement[] = [];
+    await env.ATTACHMENTS.put(rawKey, raw, {
+      httpMetadata: { contentType: "message/rfc822" }
+    });
     try {
       for (const [index, attachment] of (email.attachments || []).entries()) {
         const attachmentId = id();
