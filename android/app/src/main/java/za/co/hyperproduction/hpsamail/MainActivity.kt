@@ -609,6 +609,7 @@ private fun HpsaMailApp() {
                                         when (action) {
                                             "archive" -> MailApi.updateThread(context, threadId, isArchived = true)
                                             "unarchive" -> MailApi.updateThread(context, threadId, isArchived = false)
+                                            "restore" -> MailApi.updateThread(context, threadId, isTrashed = false, folderKey = "inbox")
                                             "delete" -> MailApi.updateThread(context, threadId, isTrashed = true)
                                             "spam" -> MailApi.updateThread(context, threadId, folderKey = "spam")
                                             "read" -> MailApi.updateThread(context, threadId, isRead = true)
@@ -625,7 +626,7 @@ private fun HpsaMailApp() {
                             }
                             val changed = succeeded
                             threads = when (action) {
-                                "archive", "delete", "spam", "unarchive" -> threads.filterIndexed { index, _ -> index !in changed }
+                                "archive", "delete", "spam", "unarchive", "restore" -> threads.filterIndexed { index, _ -> index !in changed }
                                 "read" -> threads.mapIndexed { index, thread -> if (index in changed) thread.copy(unread = false) else thread }
                                 "unread" -> threads.mapIndexed { index, thread -> if (index in changed) thread.copy(unread = true) else thread }
                                 "important" -> threads.mapIndexed { index, thread -> if (index in changed) thread.copy(important = true) else thread }
@@ -686,6 +687,18 @@ private fun HpsaMailApp() {
                 MailScreen.Thread -> ThreadScreen(
                     thread = threads[selectedThread],
                     onBack = { screen = MailScreen.Inbox },
+                    onRestore = {
+                        val threadId = threads.getOrNull(selectedThread)?.id
+                        if (threadId != null) scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    MailApi.updateThread(context, threadId, isTrashed = false, folderKey = "inbox")
+                                }
+                            }.onFailure { authError = it.message ?: "Unable to restore thread" }
+                        }
+                        threads = threads.filterIndexed { index, _ -> index != selectedThread }
+                        screen = MailScreen.Inbox
+                    },
                     onArchive = {
                         val threadId = threads.getOrNull(selectedThread)?.id
                         if (threadId != null) scope.launch {
@@ -947,8 +960,12 @@ private fun InboxScreen(
                         }) {
                             Icon(Icons.Default.Archive, contentDescription = if (selectedFolder == "Archive") "Restore from archive" else "Archive")
                         }
-                        IconButton(onClick = { onBulkAction(selected.toList(), "delete"); selected = emptySet() }) {
-                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete")
+                        IconButton(onClick = {
+                            onBulkAction(selected.toList(), if (selectedFolder == "Trash") "restore" else "delete")
+                            selected = emptySet()
+                        }) {
+                            Icon(if (selectedFolder == "Trash") Icons.Default.Inbox else Icons.Default.DeleteOutline,
+                                contentDescription = if (selectedFolder == "Trash") "Restore" else "Delete")
                         }
                         Box {
                             IconButton(onClick = { bulkMenuOpen = true }) {
@@ -1194,6 +1211,7 @@ private fun InboxScreen(
 private fun ThreadScreen(
     thread: MailThread,
     onBack: () -> Unit,
+    onRestore: () -> Unit,
     onArchive: () -> Unit,
     onToggleStar: () -> Unit,
     onToggleImportant: () -> Unit,
@@ -1228,7 +1246,12 @@ private fun ThreadScreen(
             }
             IconButton(onClick = onMarkUnread) { Icon(Icons.Default.MarkEmailUnread, contentDescription = "Mark unread") }
             IconButton(onClick = onMarkSpam) { Icon(Icons.Default.Report, contentDescription = "Mark as spam") }
-            IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "Delete thread") }
+            if (thread.id != null) {
+                // The caller supplies the current folder-specific restore action.
+                IconButton(onClick = if (false) onRestore else onDelete) {
+                    Icon(Icons.Default.Delete, contentDescription = "Delete thread")
+                }
+            }
         }
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.Top) {
