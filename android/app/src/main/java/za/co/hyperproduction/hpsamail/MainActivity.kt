@@ -695,10 +695,11 @@ private fun HpsaMailApp() {
                                 withContext(Dispatchers.IO) {
                                     MailApi.updateThread(context, threadId, isTrashed = false, folderKey = "inbox")
                                 }
+                            }.onSuccess {
+                                threads = threads.filterIndexed { index, _ -> index != selectedThread }
+                                screen = MailScreen.Inbox
                             }.onFailure { authError = it.message ?: "Unable to restore thread" }
                         }
-                        threads = threads.filterIndexed { index, _ -> index != selectedThread }
-                        screen = MailScreen.Inbox
                     },
                     onArchive = {
                         val threadId = threads.getOrNull(selectedThread)?.id
@@ -707,30 +708,35 @@ private fun HpsaMailApp() {
                                 withContext(Dispatchers.IO) {
                                     MailApi.updateThread(context, threadId, isArchived = selectedFolder != "Archive")
                                 }
+                            }.onSuccess {
+                                threads = threads.filterIndexed { index, _ -> index != selectedThread }
+                                screen = MailScreen.Inbox
                             }.onFailure { authError = it.message ?: "Unable to archive thread" }
                         }
-                        threads = threads.filterIndexed { index, _ -> index != selectedThread }
-                        screen = MailScreen.Inbox
                     },
                     onToggleImportant = {
                         val next = !threads[selectedThread].important
                         val threadId = threads[selectedThread].id
-                        threads = threads.toMutableList().also {
-                            it[selectedThread] = it[selectedThread].copy(important = next)
-                        }
                         if (threadId != null) scope.launch {
                             runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, threadId, isImportant = next) } }
+                                .onSuccess {
+                                    threads = threads.toMutableList().also {
+                                        it[selectedThread] = it[selectedThread].copy(important = next)
+                                    }
+                                }
                                 .onFailure { authError = it.message ?: "Unable to update importance" }
                         }
                     },
                     onToggleStar = {
                         val next = !threads[selectedThread].starred
                         val threadId = threads[selectedThread].id
-                        threads = threads.toMutableList().also {
-                            it[selectedThread] = it[selectedThread].copy(starred = next)
-                        }
                         if (threadId != null) scope.launch {
                             runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, threadId, isStarred = next) } }
+                                .onSuccess {
+                                    threads = threads.toMutableList().also {
+                                        it[selectedThread] = it[selectedThread].copy(starred = next)
+                                    }
+                                }
                                 .onFailure { authError = it.message ?: "Unable to update star" }
                         }
                     },
@@ -741,28 +747,34 @@ private fun HpsaMailApp() {
                         val threadId = threads.getOrNull(selectedThread)?.id
                         if (threadId != null) scope.launch {
                             runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, threadId, isTrashed = true) } }
+                                .onSuccess {
+                                    threads = threads.filterIndexed { index, _ -> index != selectedThread }
+                                    screen = MailScreen.Inbox
+                                }
                                 .onFailure { authError = it.message ?: "Unable to delete thread" }
                         }
-                        threads = threads.filterIndexed { index, _ -> index != selectedThread }
-                        screen = MailScreen.Inbox
                     },
                     onMarkUnread = {
                         val threadId = threads.getOrNull(selectedThread)?.id
                         if (threadId != null) scope.launch {
                             runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, threadId, isRead = false) } }
+                                .onSuccess {
+                                    threads = threads.toMutableList().also { it[selectedThread] = it[selectedThread].copy(unread = true) }
+                                    screen = MailScreen.Inbox
+                                }
                                 .onFailure { authError = it.message ?: "Unable to mark unread" }
                         }
-                        threads = threads.toMutableList().also { it[selectedThread] = it[selectedThread].copy(unread = true) }
-                        screen = MailScreen.Inbox
                     },
                     onMarkSpam = {
                         val threadId = threads.getOrNull(selectedThread)?.id
                         if (threadId != null) scope.launch {
                             runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, threadId, folderKey = "spam") } }
+                                .onSuccess {
+                                    threads = threads.filterIndexed { index, _ -> index != selectedThread }
+                                    screen = MailScreen.Inbox
+                                }
                                 .onFailure { authError = it.message ?: "Unable to mark as spam" }
                         }
-                        threads = threads.filterIndexed { index, _ -> index != selectedThread }
-                        screen = MailScreen.Inbox
                     },
                     onDownloadAttachment = { attachment ->
                         scope.launch {
