@@ -548,7 +548,11 @@ async function api(request: Request, env: Env): Promise<Response> {
         ...staleDraftAttachments.map(attachment => env.DB.prepare("DELETE FROM attachments WHERE id=? AND user_id=? AND draft_id=?").bind(attachment.id,userId,input.draftId)),
         ...(input.draftId ? [env.DB.prepare("DELETE FROM drafts WHERE id=? AND user_id=?").bind(input.draftId,userId)] : []),
         env.DB.prepare("UPDATE outbox SET status='accepted',thread_id=?,message_id=?,provider_message_id=?,accepted_at=?,updated_at=? WHERE id=?")
-          .bind(threadId,messageId,rfcMessageId,now,now,outboxId)
+          .bind(threadId,messageId,rfcMessageId,now,now,outboxId),
+        env.DB.prepare(`INSERT INTO delivery_events
+          (id,provider,provider_event_id,outbox_id,message_id,recipient,event_type,event_at,payload_json,created_at)
+          VALUES (?,'brevo',?,?,?,NULL,'accepted',?,?,?)`)
+          .bind(id(),"smtp-accepted:"+rfcMessageId,outboxId,messageId,now,JSON.stringify({smtpResponse}),now)
       ]);
       await Promise.allSettled(staleDraftAttachments.map(attachment => env.ATTACHMENTS.delete(attachment.object_key)));
     } catch (archiveError) {
