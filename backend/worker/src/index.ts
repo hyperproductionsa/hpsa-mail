@@ -594,6 +594,9 @@ export default {
     await env.ATTACHMENTS.put(rawKey, raw, {
       httpMetadata: { contentType: "message/rfc822" }
     });
+    // Track every R2 object created during this archive so a failed D1 batch
+    // cannot leave inaccessible raw-message or attachment objects behind.
+    const storedObjectKeys = [rawKey];
 
     const subject = email.subject || message.headers.get("subject") || "(no subject)";
     const fromEmail = email.from?.address || message.from;
@@ -624,15 +627,18 @@ export default {
         LIMIT 1`)
         .bind(mailbox.user_id, mailbox.id, parentMessageId)
         .first<{thread_id:string}>();
-      if (!parent) {
-        parent = await env.DB.prepare(`SELECT thread_id FROM messages
-          WHERE user_id=? AND mailbox_id=?
-            AND EXISTS (
-              SELECT 1 FROM json_each(json_extract(headers_json,'$.references'))
-              WHERE value=?
-            )
+      if (!parent && references.length) {
+        // References is an ordered ancestor chain. Match the nearest ancestor
+        // that already exists in this mailbox, rather than searching for the
+        // new message's own References array to contain the missing parent ID.
+        parent = await env.DB.prepare(`SELECT m.thread_id FROM messages m
+          JOIN json_each(?) r
+            ON json_extract(m.headers_json,'$.messageId')=r.value
+          WHERE m.user_id=? AND m.mailbox_id=?
+          ORDER BY CAST(r.key AS INTEGER) DESC,
+            COALESCE(m.sent_at,m.received_at) DESC
           LIMIT 1`)
-          .bind(mailbox.user_id, mailbox.id, parentMessageId)
+          .bind(JSON.stringify(references), mailbox.user_id, mailbox.id)
           .first<{thread_id:string}>();
       }
     }
@@ -651,6 +657,7 @@ export default {
         httpMetadata: { contentType },
         customMetadata: { userId: mailbox.user_id, fileName }
       });
+      storedObjectKeys.push(objectKey);
       attachmentMetadata.push({ id: attachmentId, name: fileName, contentType, size });
       statements.push(env.DB.prepare(`INSERT INTO attachments
         (id,user_id,object_key,file_name,content_type,size_bytes,created_at)
@@ -702,7 +709,14 @@ export default {
           id(), mailbox.user_id, fromName, fromEmail, now, now
         ));
 
-    await env.DB.batch(statements);
+    try {
+      await env.DB.batch(statements);
+    } catch (error) {
+      // D1 batch writes are atomic, but R2 is a separate service. Remove the
+      // objects written for this message if the relational archive fails.
+      await Promise.allSettled(storedObjectKeys.map(key => env.ATTACHMENTS.delete(key)));
+      throw error;
+    }
 
     // Forward only after the local archive is complete. If forwarding throws,
     // the platform can retry; the Message-ID deduplication path above will
