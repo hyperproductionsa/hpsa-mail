@@ -689,6 +689,7 @@ private fun HpsaMailApp() {
                                 }
                             }.onFailure { authError = it.message ?: "Unable to archive thread" }
                         }
+                        threads = threads.filterIndexed { index, _ -> index != selectedThread }
                         screen = MailScreen.Inbox
                     },
                     onToggleImportant = {
@@ -848,6 +849,7 @@ private fun InboxScreen(
     val folders = listOf("Inbox", "Starred", "Important", "Sent", "Drafts", "Archive", "Spam", "Trash")
     var bulkMenuOpen by remember { mutableStateOf(false) }
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
+    LaunchedEffect(threads) { selected = emptySet() }
 
     val visibleThreads = threads.mapIndexed { index, thread -> index to thread }.filter { (_, thread) ->
         val inFolder = when (selectedFolder) {
@@ -1110,11 +1112,15 @@ private fun InboxScreen(
                                     .combinedClickable(
                                         onClick = {
                                             if (selected.isNotEmpty()) {
-                                                selected = if (isSelected) selected - index else selected + index
+                                                if (!thread.id.orEmpty().startsWith("draft:")) {
+                                                    selected = if (isSelected) selected - index else selected + index
+                                                }
                                             } else onOpen(index)
                                         },
                                         onLongClick = {
-                                            selected = if (isSelected) selected - index else selected + index
+                                            if (!thread.id.orEmpty().startsWith("draft:")) {
+                                                selected = if (isSelected) selected - index else selected + index
+                                            }
                                         }
                                     )
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
