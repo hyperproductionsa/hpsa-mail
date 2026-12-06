@@ -47,6 +47,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -662,6 +663,17 @@ private fun HpsaMailApp() {
                 MailScreen.Thread -> ThreadScreen(
                     thread = threads[selectedThread],
                     onBack = { screen = MailScreen.Inbox },
+                    onToggleImportant = {
+                        val next = !threads[selectedThread].important
+                        val threadId = threads[selectedThread].id
+                        threads = threads.toMutableList().also {
+                            it[selectedThread] = it[selectedThread].copy(important = next)
+                        }
+                        if (threadId != null) scope.launch {
+                            runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, threadId, isImportant = next) } }
+                                .onFailure { authError = it.message ?: "Unable to update importance" }
+                        }
+                    },
                     onToggleStar = {
                         val next = !threads[selectedThread].starred
                         val threadId = threads[selectedThread].id
@@ -729,7 +741,8 @@ private fun HpsaMailApp() {
                     mailboxes = mailboxes,
                     selectedMailboxId = selectedMailboxId,
                     onMailboxChange = { selectedMailboxId = it },
-                    initialTo = if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll) threads[selectedThread].messages.first().email else "",
+                    initialTo = if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll)
+                        threads[selectedThread].messages.lastOrNull { it.sender != "Me" }?.email.orEmpty() else "",
                     initialSubject = if (composeMode != ComposeMode.New) threads[selectedThread].subject else "",
                     quote = if (composeMode != ComposeMode.New) {
                         val latest = threads[selectedThread].messages.last()
@@ -1131,6 +1144,7 @@ private fun ThreadScreen(
     thread: MailThread,
     onBack: () -> Unit,
     onToggleStar: () -> Unit,
+    onToggleImportant: () -> Unit,
     onReply: () -> Unit,
     onReplyAll: () -> Unit,
     onForward: () -> Unit,
@@ -1139,7 +1153,6 @@ private fun ThreadScreen(
     onMarkSpam: () -> Unit,
     onDownloadAttachment: (MailAttachment) -> Unit
 ) {
-    var important by remember { mutableStateOf(true) }
     val initiallyExpanded = remember(thread) {
         val lastSent = thread.messages.indexOfLast { it.sender == "Me" }
         setOf(if (lastSent >= 0) lastSent else thread.messages.lastIndex)
@@ -1153,9 +1166,9 @@ private fun ThreadScreen(
         ) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = { important = !important }) {
+            IconButton(onClick = onToggleImportant) {
                 Icon(Icons.Default.LabelImportant, contentDescription = "Important",
-                    tint = if (important) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    tint = if (thread.important) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onMarkUnread) { Icon(Icons.Default.MarkEmailUnread, contentDescription = "Mark unread") }
             IconButton(onClick = onMarkSpam) { Icon(Icons.Default.Report, contentDescription = "Mark as spam") }
@@ -1375,10 +1388,10 @@ private fun ComposeScreen(
     var underlineActive by remember { mutableStateOf(false) }
     var strikeActive by remember { mutableStateOf(false) }
     var listActive by remember { mutableStateOf(false) }
+    var discarded by remember(draftId) { mutableStateOf(false) }
 
-
-    LaunchedEffect(selectedMailboxId, selectedRecipients.toList(), cc, bcc, subject, body, uploadedAttachments, currentMode) {
-        if (selectedMailboxId.isNotBlank() && (selectedRecipients.isNotEmpty() || subject.isNotBlank() || body.isNotBlank())) {
+    LaunchedEffect(selectedMailboxId, selectedRecipients.toList(), cc, bcc, subject, body, uploadedAttachments, currentMode, discarded) {
+        if (!discarded && selectedMailboxId.isNotBlank() && (selectedRecipients.isNotEmpty() || subject.isNotBlank() || body.isNotBlank() || uploadedAttachments.isNotEmpty())) {
             kotlinx.coroutines.delay(900)
             runCatching {
                 withContext(Dispatchers.IO) {
@@ -1467,11 +1480,12 @@ private fun ComposeScreen(
                         text = { Text("Discard") },
                         leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
                         onClick = {
-                            composeScope.launch { runCatching { withContext(Dispatchers.IO) { MailApi.deleteDraft(context, draftId) } } }
-                            selectedRecipients.clear(); recipientQuery = ""; recipientPicking = false
-                            uploadedAttachments = emptyList()
-                            cc = ""; bcc = ""; subject = ""; body = ""
-                            showQuote = false; composeMenu = false
+                            discarded = true
+                            composeMenu = false
+                            composeScope.launch {
+                                runCatching { withContext(Dispatchers.IO) { MailApi.deleteDraft(context, draftId) } }
+                                onBack()
+                            }
                         }
                     )
                 }
