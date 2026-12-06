@@ -136,6 +136,8 @@ private data class MailMessage(
     val snippet: String,
     val body: String,
     val avatar: Color,
+    val cc: String = "",
+    val bodyHtml: String = "",
     val quoted: QuoteNode? = null,
     val rfcMessageId: String? = null,
     val attachments: List<MailAttachment> = emptyList()
@@ -307,8 +309,17 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
                 add(MailAttachment(item.optString("id"), item.optString("name"), item.optString("contentType"), item.optLong("size")))
             }
         }
-        messagesById[messageId] = MailMessage(sender, from, to, formatMailDate(rawDate),
+        val ccRecipients = runCatching { JSONArray(row.optString("cc_json", "[]")) }
+            .getOrDefault(JSONArray()).let { array ->
+                (0 until array.length()).map { array.optString(it) }.filter { it.isNotBlank() }.joinToString(", ")
+            }
+        val toRecipients = runCatching { JSONArray(row.optString("to_json", "[]")) }
+            .getOrDefault(JSONArray()).let { array ->
+                (0 until array.length()).map { array.optString(it) }.filter { it.isNotBlank() }.joinToString(", ")
+            }
+        messagesById[messageId] = MailMessage(sender, from, toRecipients.ifBlank { to }, formatMailDate(rawDate),
             body.lineSequence().firstOrNull().orEmpty(), body, Color(0xFF756D18),
+            cc = ccRecipients, bodyHtml = row.optString("body_html"),
             rfcMessageId = messageId.takeIf { it.isNotBlank() }, attachments = attachments)
     }
     val rowByMessageId = parsedRows.associateBy { row ->
@@ -743,6 +754,13 @@ private fun HpsaMailApp() {
                     onMailboxChange = { selectedMailboxId = it },
                     initialTo = if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll)
                         threads[selectedThread].messages.lastOrNull { it.sender != "Me" }?.email.orEmpty() else "",
+                    initialCc = if (composeMode == ComposeMode.ReplyAll) {
+                        val source = threads[selectedThread].messages.lastOrNull { it.sender != "Me" }
+                        source?.recipient.orEmpty().split(",").map { it.trim() }
+                            .plus(source?.cc.orEmpty().split(",").map { it.trim() })
+                            .filter { it.isNotBlank() && !it.equals(source?.email, true) && !it.equals(mailboxes.firstOrNull { box -> box.id == selectedMailboxId }?.email, true) }
+                            .distinct().joinToString(", ")
+                    } else "",
                     initialSubject = if (composeMode != ComposeMode.New) threads[selectedThread].subject else "",
                     quote = if (composeMode != ComposeMode.New) {
                         val latest = threads[selectedThread].messages.last()
@@ -1213,8 +1231,32 @@ private fun ThreadScreen(
                         }
                     }
                     if (isExpanded) {
-                        Text(message.body, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
-                            fontSize = 14.sp, lineHeight = 22.sp, color = MaterialTheme.colorScheme.onSurface)
+                        if (message.bodyHtml.isNotBlank()) {
+                            androidx.compose.ui.viewinterop.AndroidView(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
+                                factory = { viewContext ->
+                                    android.widget.TextView(viewContext).apply {
+                                        textSize = 14f
+                                        setTextColor(android.graphics.Color.argb(
+                                            (MaterialTheme.colorScheme.onSurface.alpha * 255).toInt(),
+                                            (MaterialTheme.colorScheme.onSurface.red * 255).toInt(),
+                                            (MaterialTheme.colorScheme.onSurface.green * 255).toInt(),
+                                            (MaterialTheme.colorScheme.onSurface.blue * 255).toInt()
+                                        ))
+                                        setLineSpacing(0f, 1.35f)
+                                    }
+                                },
+                                update = { textView ->
+                                    textView.text = android.text.Html.fromHtml(
+                                        message.bodyHtml,
+                                        android.text.Html.FROM_HTML_MODE_COMPACT
+                                    )
+                                }
+                            )
+                        } else {
+                            Text(message.body, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
+                                fontSize = 14.sp, lineHeight = 22.sp, color = MaterialTheme.colorScheme.onSurface)
+                        }
                         message.attachments.forEach { attachment ->
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
@@ -1306,6 +1348,7 @@ private fun ComposeScreen(
     selectedMailboxId: String,
     onMailboxChange: (String) -> Unit,
     initialTo: String,
+    initialCc: String = "",
     initialSubject: String,
     quote: QuoteNode?,
     onBack: () -> Unit,
@@ -1345,7 +1388,10 @@ private fun ComposeScreen(
     val selectedMailbox = mailboxes.firstOrNull { it.id == selectedMailboxId }
     val queryIsEmail = android.util.Patterns.EMAIL_ADDRESS.matcher(recipientQuery.trim()).matches()
     val canAddTypedAddress = recipientQuery.isNotBlank() && !matchingContacts.any { it.email.equals(recipientQuery.trim(), true) } && !selectedRecipients.any { it.first.equals(recipientQuery.trim(), true) }
-    var cc by remember(draft) { mutableStateOf(jsonArrayStrings(draft?.optString("cc_json").orEmpty()).joinToString(", ")) }
+    var cc by remember(draft, mode, initialCc) {
+        mutableStateOf(draft?.let { jsonArrayStrings(it.optString("cc_json")).joinToString(", ") }
+            ?: if (mode == ComposeMode.ReplyAll) initialCc else "")
+    }
     var bcc by remember(draft) { mutableStateOf(jsonArrayStrings(draft?.optString("bcc_json").orEmpty()).joinToString(", ")) }
     var showCc by remember(draft) { mutableStateOf(cc.isNotBlank()) }
     var showBcc by remember(draft) { mutableStateOf(bcc.isNotBlank()) }
@@ -1418,6 +1464,7 @@ private fun ComposeScreen(
         when (next) {
             ComposeMode.Reply, ComposeMode.ReplyAll -> {
                 if (initialTo.isNotBlank()) selectedRecipients.add(initialTo to initialTo)
+                cc = if (next == ComposeMode.ReplyAll) initialCc else ""
                 subject = if (initialSubject.startsWith("Re:", true)) initialSubject else "Re: $initialSubject"
             }
             ComposeMode.Forward -> {
