@@ -563,11 +563,19 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   if (method === "GET" && path.startsWith("/api/attachments/")) {
     const attachmentId = routeId(path,"/api/attachments/");
-    const row = await env.DB.prepare("SELECT object_key,file_name,content_type FROM attachments WHERE id=? AND user_id=?").bind(attachmentId,userId).first<{object_key:string;file_name:string;content_type:string}>();
+    const row = await env.DB.prepare("SELECT object_key,file_name,content_type,content_id,content_disposition,is_inline FROM attachments WHERE id=? AND user_id=?").bind(attachmentId,userId).first<{object_key:string;file_name:string;content_type:string;content_id:string|null;content_disposition:string|null;is_inline:number}>();
     if (!row) return fail("Attachment not found",404);
     const object = await env.ATTACHMENTS.get(row.object_key);
     if (!object) return fail("Attachment content not found",404);
-    return new Response(object.body,{headers:{"content-type":row.content_type,"content-disposition":'attachment; filename="'+row.file_name.replace(/["\r\n]/g,"")+'"',"cache-control":"private, no-store"}});
+    const headers = new Headers({
+      "content-type":row.content_type,
+      "content-disposition":'attachment; filename="'+row.file_name.replace(/["\r\n]/g,"")+'"',
+      "cache-control":"private, no-store"
+    });
+    if (row.content_id) headers.set("x-hpsa-content-id",row.content_id);
+    if (row.content_disposition) headers.set("x-hpsa-content-disposition",row.content_disposition);
+    if (row.is_inline) headers.set("x-hpsa-inline","true");
+    return new Response(object.body,{headers});
   }
 
   if (method === "GET" && path === "/api/sync") {
@@ -721,9 +729,18 @@ export default {
           disposition: attachment.disposition || null
         });
         statements.push(env.DB.prepare(`INSERT INTO attachments
-          (id,user_id,object_key,file_name,content_type,size_bytes,created_at)
-          VALUES (?,?,?,?,?,?,?)`).bind(
-            attachmentId, mailbox.user_id, objectKey, fileName, contentType, size, now
+          (id,user_id,object_key,file_name,content_type,size_bytes,created_at,
+           content_disposition,content_id,is_inline,metadata_json)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?)`).bind(
+            attachmentId, mailbox.user_id, objectKey, fileName, contentType, size, now,
+            attachment.disposition || null, attachment.contentId || null,
+            attachment.related ? 1 : 0,
+            JSON.stringify({
+              related: !!attachment.related,
+              description: attachment.description || null,
+              method: attachment.method || null,
+              rfc822DepthExceeded: !!attachment.rfc822DepthExceeded
+            })
           ));
       }
     } catch (error) {
