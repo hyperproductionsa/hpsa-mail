@@ -613,6 +613,8 @@ async function api(request: Request, env: Env): Promise<Response> {
         .bind(threadId,userId),
       env.DB.prepare("DELETE FROM attachments WHERE user_id=? AND message_id IN (SELECT id FROM messages WHERE thread_id=? AND user_id=?)")
         .bind(userId,threadId,userId),
+      env.DB.prepare("UPDATE messages SET parent_message_id=NULL WHERE thread_id=? AND user_id=?")
+        .bind(threadId,userId),
       env.DB.prepare("DELETE FROM messages WHERE thread_id=? AND user_id=?").bind(threadId,userId),
       env.DB.prepare("UPDATE drafts SET thread_id=NULL,updated_at=? WHERE thread_id=? AND user_id=?")
         .bind(new Date().toISOString(),threadId,userId),
