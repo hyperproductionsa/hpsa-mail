@@ -231,6 +231,9 @@ async function api(request: Request, env: Env): Promise<Response> {
     const now = new Date().toISOString();
     const activeLock = await env.DB.prepare("SELECT locked_until FROM login_attempts WHERE attempt_key=? AND locked_until>?").bind(attemptKey,now).first<{locked_until:string}>();
     if (activeLock) return fail("Too many login attempts. Try again later.",429);
+    // Expired cooldowns start a fresh attempt window instead of immediately re-locking.
+    await env.DB.prepare("UPDATE login_attempts SET attempt_count=0,window_started_at=?,locked_until=NULL,updated_at=? WHERE attempt_key=? AND locked_until IS NOT NULL AND locked_until<=?")
+      .bind(now,now,attemptKey,now).run();
     const user = await env.DB.prepare("SELECT id,password_salt,password_hash,email,display_name FROM users WHERE email=? AND status='active'")
       .bind(email).first<{ id: string; password_salt: string; password_hash: string; email: string; display_name: string }>();
     const computed = user ? await passwordHash(input.password || "", fromB64url(user.password_salt)) : null;
@@ -353,14 +356,6 @@ async function api(request: Request, env: Env): Promise<Response> {
         await env.DB.prepare("DELETE FROM attachments WHERE id=? AND user_id=?").bind(attachment.id,userId).run();
       }
     }
-    const previousDraftAttachments = await env.DB.prepare("SELECT id,object_key FROM attachments WHERE user_id=? AND draft_id=?")
-      .bind(userId,draftId).all<{id:string;object_key:string}>();
-    for (const attachment of previousDraftAttachments.results) {
-      if (!attachmentIds.includes(attachment.id)) {
-        await env.ATTACHMENTS.delete(attachment.object_key);
-        await env.DB.prepare("DELETE FROM attachments WHERE id=? AND user_id=?").bind(attachment.id,userId).run();
-      }
-    }
     const now = new Date().toISOString();
     await env.DB.prepare(`INSERT INTO drafts (id,user_id,mailbox_id,thread_id,to_json,cc_json,bcc_json,subject,body_text,body_html,attachment_ids_json,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET to_json=excluded.to_json,cc_json=excluded.cc_json,bcc_json=excluded.bcc_json,subject=excluded.subject,body_text=excluded.body_text,body_html=excluded.body_html,attachment_ids_json=excluded.attachment_ids_json,updated_at=excluded.updated_at WHERE drafts.user_id=excluded.user_id AND drafts.mailbox_id=excluded.mailbox_id`)
@@ -391,14 +386,17 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   if (method === "POST" && path === "/api/send") {
     const input = await body<{ mailboxId: string; threadId?: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; bodyText: string; bodyHtml?: string; draftId?: string; attachmentIds?: string[]; idempotencyKey?: string }>(request);
-    if (!input.to?.length || !input.subject?.trim() && !input.bodyText?.trim()) return fail("Recipients and message content are required");
+    const to = Array.isArray(input.to) ? input.to.map(address => typeof address === "string" ? address.trim() : "") : [];
+    const cc = Array.isArray(input.cc) ? input.cc.map(address => typeof address === "string" ? address.trim() : "") : [];
+    const bcc = Array.isArray(input.bcc) ? input.bcc.map(address => typeof address === "string" ? address.trim() : "") : [];
+    const subject = typeof input.subject === "string" ? input.subject.trim() : "";
+    const bodyText = typeof input.bodyText === "string" ? input.bodyText : "";
+    const bodyHtml = typeof input.bodyHtml === "string" ? input.bodyHtml : "";
+    if (!to.length || (!subject && !bodyText.trim() && !bodyHtml.trim())) return fail("Recipients and message content are required");
     const mailbox = await env.DB.prepare("SELECT email,name FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(input.mailboxId,userId).first<{email:string;name:string}>();
     if (!mailbox) return fail("Mailbox not found",404);
-    const to = input.to || [];
-    const cc = input.cc || [];
-    const bcc = input.bcc || [];
     const allRecipients = [...to,...cc,...bcc];
-    if (allRecipients.some(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return fail("One or more recipient addresses are invalid");
+    if (allRecipients.some(address => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address))) return fail("One or more recipient addresses are invalid");
     const attachmentIds = [...new Set(input.attachmentIds || [])];
     if (attachmentIds.length > 20) return fail("A maximum of 20 attachments is allowed",413);
     const attachmentRows = attachmentIds.length
@@ -452,22 +450,23 @@ async function api(request: Request, env: Env): Promise<Response> {
 
     try {
       await sendViaBrevoSmtp(env, mailbox.email, mailbox.name, to, cc, bcc,
-      input.subject || "(no subject)",
-      input.bodyHtml || input.bodyText.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/\n/g,"<br>"),
-      input.bodyText || "",
+      subject || "(no subject)",
+      bodyHtml || bodyText.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/\n/g,"<br>"),
+      bodyText,
       rfcMessageId,
       threadingHeaders,
       outgoingAttachments);
     } catch (error) {
       await env.DB.prepare("UPDATE outbox SET status='failed',attempt_count=attempt_count+1,last_error=?,updated_at=? WHERE id=?")
         .bind((error instanceof Error ? error.message : "SMTP delivery failed").slice(0,1000),new Date().toISOString(),outboxId).run();
-      throw error;
+      console.error(JSON.stringify({ event:"outbound_delivery_failed", outboxId }));
+      return fail("Email delivery could not be confirmed. Check Sent before retrying.",502);
     }
     await env.DB.batch([
       env.DB.prepare("INSERT INTO threads (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key,updated_at) VALUES (?,?,?,?,?,?,1,1,'sent',?) ON CONFLICT(id) DO UPDATE SET snippet=excluded.snippet,last_message_at=excluded.last_message_at,message_count=threads.message_count+1,updated_at=excluded.updated_at")
-        .bind(threadId,userId,input.mailboxId,input.subject || "(no subject)",(input.bodyText || "").slice(0,180),now,now),
+        .bind(threadId,userId,input.mailboxId,subject || "(no subject)",bodyText.slice(0,180),now,now),
       env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,provider_message_id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,sent_at,is_read,headers_json,attachment_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)")
-        .bind(messageId,userId,threadId,input.mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(input.to),JSON.stringify(input.cc||[]),JSON.stringify(input.bcc||[]),input.subject || "",input.bodyText || "",input.bodyHtml || "",now,JSON.stringify({messageId:rfcMessageId,inReplyTo:threadingHeaders.inReplyTo || "",references:threadingHeaders.references}),JSON.stringify(attachmentRows.results.map(row => ({id:row.id,name:row.file_name,contentType:row.content_type,size:row.size_bytes})))),
+        .bind(messageId,userId,threadId,input.mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(to),JSON.stringify(cc),JSON.stringify(bcc),subject,bodyText,bodyHtml,now,JSON.stringify({messageId:rfcMessageId,inReplyTo:threadingHeaders.inReplyTo || "",references:threadingHeaders.references}),JSON.stringify(attachmentRows.results.map(row => ({id:row.id,name:row.file_name,contentType:row.content_type,size:row.size_bytes})))),
       ...attachmentIds.map(attachmentId => env.DB.prepare("UPDATE attachments SET message_id=?,draft_id=NULL WHERE id=? AND user_id=?").bind(messageId,attachmentId,userId)),
       ...(input.draftId ? [env.DB.prepare("DELETE FROM drafts WHERE id=? AND user_id=?").bind(input.draftId,userId)] : [])
     ]);
@@ -555,13 +554,6 @@ export default {
 
     if (!mailbox) {
       await message.forward("hyperproductionsa@gmail.com");
-
-    const inboundMessageId = email.messageId || message.headers.get("message-id") || "";
-    if (inboundMessageId) {
-      const duplicate = await env.DB.prepare("SELECT id FROM messages WHERE mailbox_id=? AND json_extract(headers_json,'$.messageId')=? LIMIT 1")
-        .bind(mailbox.id,inboundMessageId).first();
-      if (duplicate) return;
-    }
       return;
     }
 
@@ -572,6 +564,13 @@ export default {
       maxPartCount: 1000,
       maxRfc822NestingDepth: 3
     });
+
+    const inboundMessageId = email.messageId || message.headers.get("message-id") || "";
+    if (inboundMessageId) {
+      const duplicate = await env.DB.prepare("SELECT id FROM messages WHERE mailbox_id=? AND json_extract(headers_json,'$.messageId')=? LIMIT 1")
+        .bind(mailbox.id,inboundMessageId).first();
+      if (duplicate) return;
+    }
 
     // Keep the Gmail copy independent from the app's D1/R2 archive.
     await message.forward("hyperproductionsa@gmail.com");
@@ -598,7 +597,7 @@ export default {
     const to = addresses(email.to);
     const cc = addresses(email.cc);
     const bcc = addresses(email.bcc);
-    if (!to.includes(recipient)) to.push(recipient);
+    if (!to.some(address => address.toLowerCase() === recipient)) to.push(recipient);
 
     const references = Array.isArray(email.references)
       ? email.references
@@ -649,7 +648,8 @@ export default {
 
     if (parent) {
       statements.unshift(env.DB.prepare(`UPDATE threads SET
-        subject=?,snippet=?,last_message_at=?,message_count=message_count+1,is_read=0,updated_at=?
+        subject=?,snippet=?,last_message_at=?,message_count=message_count+1,is_read=0,
+        folder_key='inbox',is_archived=0,updated_at=?
         WHERE id=? AND user_id=? AND mailbox_id=?`).bind(subject, snippet, receivedAt, now, threadId, mailbox.user_id, mailbox.id));
     } else {
       statements.unshift(env.DB.prepare(`INSERT INTO threads
