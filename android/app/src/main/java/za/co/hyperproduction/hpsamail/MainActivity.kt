@@ -595,9 +595,12 @@ private fun HpsaMailApp() {
                     onSearchChange = { inboxSearchQuery = it },
                     onFolderChange = { selectedFolder = it },
                     onBulkAction = { indices, action ->
-                        val targets = indices.distinct().filter { it in threads.indices }
+                        val targets = indices.distinct().filter {
+                            it in threads.indices && !threads[it].id.orEmpty().startsWith("draft:")
+                        }
                         scope.launch {
                             val failures = mutableListOf<String>()
+                            val succeeded = mutableSetOf<Int>()
                             targets.forEach { index ->
                                 val thread = threads.getOrNull(index) ?: return@forEach
                                 val threadId = thread.id ?: return@forEach
@@ -616,16 +619,18 @@ private fun HpsaMailApp() {
                                             "star_off" -> MailApi.updateThread(context, threadId, isStarred = false)
                                         }
                                     }
-                                }.onFailure { failures += (it.message ?: "An action failed") }
+                                }.onSuccess { succeeded += index }
+                                    .onFailure { failures += (it.message ?: "An action failed") }
                             }
+                            val changed = succeeded
                             threads = when (action) {
-                                "archive", "delete", "spam", "unarchive" -> threads.filterIndexed { index, _ -> index !in targets }
-                                "read" -> threads.mapIndexed { index, thread -> if (index in targets) thread.copy(unread = false) else thread }
-                                "unread" -> threads.mapIndexed { index, thread -> if (index in targets) thread.copy(unread = true) else thread }
-                                "important" -> threads.mapIndexed { index, thread -> if (index in targets) thread.copy(important = true) else thread }
-                                "not_important" -> threads.mapIndexed { index, thread -> if (index in targets) thread.copy(important = false) else thread }
-                                "star_on" -> threads.mapIndexed { index, thread -> if (index in targets) thread.copy(starred = true) else thread }
-                                "star_off" -> threads.mapIndexed { index, thread -> if (index in targets) thread.copy(starred = false) else thread }
+                                "archive", "delete", "spam", "unarchive" -> threads.filterIndexed { index, _ -> index !in changed }
+                                "read" -> threads.mapIndexed { index, thread -> if (index in changed) thread.copy(unread = false) else thread }
+                                "unread" -> threads.mapIndexed { index, thread -> if (index in changed) thread.copy(unread = true) else thread }
+                                "important" -> threads.mapIndexed { index, thread -> if (index in changed) thread.copy(important = true) else thread }
+                                "not_important" -> threads.mapIndexed { index, thread -> if (index in changed) thread.copy(important = false) else thread }
+                                "star_on" -> threads.mapIndexed { index, thread -> if (index in changed) thread.copy(starred = true) else thread }
+                                "star_off" -> threads.mapIndexed { index, thread -> if (index in changed) thread.copy(starred = false) else thread }
                                 else -> threads
                             }
                             if (failures.isNotEmpty()) authError = failures.first()
