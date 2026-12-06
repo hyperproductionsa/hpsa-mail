@@ -1,6 +1,8 @@
 import PostalMime from "postal-mime";
 import {
   WorkerMailer,
+  InvalidEmailError,
+  InvalidContentError,
   SmtpAuthError,
   SmtpConnectionError,
   SmtpRecipientError
@@ -539,7 +541,9 @@ async function api(request: Request, env: Env): Promise<Response> {
       // These errors occur before SMTP DATA is accepted, so retrying the same
       // idempotency key is safe. Timeouts and generic failures remain deferred
       // because the server may have accepted the message before the socket died.
-      const safeToRetry = error instanceof SmtpAuthError ||
+      const safeToRetry = error instanceof InvalidEmailError ||
+        error instanceof InvalidContentError ||
+        error instanceof SmtpAuthError ||
         error instanceof SmtpConnectionError ||
         error instanceof SmtpRecipientError;
       const nextStatus = safeToRetry ? "failed" : "deferred";
