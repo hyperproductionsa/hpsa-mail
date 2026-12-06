@@ -577,6 +577,42 @@ private fun HpsaMailApp() {
                     threads = threads,
                     selectedFolder = selectedFolder,
                     onFolderChange = { selectedFolder = it },
+                    onBulkAction = { indices, action ->
+                        val targets = indices.distinct().filter { it in threads.indices }
+                        scope.launch {
+                            val failures = mutableListOf<String>()
+                            targets.forEach { index ->
+                                val thread = threads.getOrNull(index) ?: return@forEach
+                                val threadId = thread.id ?: return@forEach
+                                runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        when (action) {
+                                            "archive" -> MailApi.updateThread(context, threadId, isArchived = true)
+                                            "delete" -> MailApi.updateThread(context, threadId, isTrashed = true)
+                                            "spam" -> MailApi.updateThread(context, threadId, folderKey = "spam")
+                                            "read" -> MailApi.updateThread(context, threadId, isRead = true)
+                                            "unread" -> MailApi.updateThread(context, threadId, isRead = false)
+                                            "important" -> MailApi.updateThread(context, threadId, isImportant = true)
+                                            "not_important" -> MailApi.updateThread(context, threadId, isImportant = false)
+                                            "star_on" -> MailApi.updateThread(context, threadId, isStarred = true)
+                                            "star_off" -> MailApi.updateThread(context, threadId, isStarred = false)
+                                        }
+                                    }
+                                }.onFailure { failures += (it.message ?: "An action failed") }
+                            }
+                            threads = when (action) {
+                                "archive", "delete", "spam" -> threads.filterIndexed { index, _ -> index !in targets }
+                                "read" -> threads.mapIndexed { index, thread -> if (index in targets) thread.copy(unread = false) else thread }
+                                "unread" -> threads.mapIndexed { index, thread -> if (index in targets) thread.copy(unread = true) else thread }
+                                "important" -> threads.mapIndexed { index, thread -> if (index in targets) thread.copy(important = true) else thread }
+                                "not_important" -> threads.mapIndexed { index, thread -> if (index in targets) thread.copy(important = false) else thread }
+                                "star_on" -> threads.mapIndexed { index, thread -> if (index in targets) thread.copy(starred = true) else thread }
+                                "star_off" -> threads.mapIndexed { index, thread -> if (index in targets) thread.copy(starred = false) else thread }
+                                else -> threads
+                            }
+                            if (failures.isNotEmpty()) authError = failures.first()
+                        }
+                    },
                     onOpen = { index ->
                         selectedThread = index
                         val threadId = threads.getOrNull(index)?.id
@@ -745,6 +781,7 @@ private fun InboxScreen(
     threads: List<MailThread>,
     selectedFolder: String,
     onFolderChange: (String) -> Unit,
+    onBulkAction: (List<Int>, String) -> Unit,
     onOpen: (Int) -> Unit,
     onCompose: () -> Unit,
     profileName: String,
@@ -760,6 +797,8 @@ private fun InboxScreen(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val folders = listOf("Inbox", "Starred", "Important", "Sent", "Drafts", "Spam", "Trash")
+    var bulkMenuOpen by remember { mutableStateOf(false) }
+    BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
 
     val visibleThreads = threads.mapIndexed { index, thread -> index to thread }.filter { (_, thread) ->
         val inFolder = when (selectedFolder) {
@@ -822,9 +861,49 @@ private fun InboxScreen(
                 Row(
                     Modifier.fillMaxWidth().widthIn(max = 720.dp)
                         .align(Alignment.CenterHorizontally)
-                        .height(72.dp).padding(horizontal = 16.dp),
+                        .height(72.dp).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (selected.isNotEmpty()) {
+                        IconButton(onClick = { selected = emptySet() }) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = "Clear selection")
+                        }
+                        Text(
+                            selected.size.toString(),
+                            modifier = Modifier.weight(1f),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        IconButton(onClick = {
+                            onBulkAction(selected.toList(), if (selected.all { threads.getOrNull(it)?.unread == true }) "read" else "unread")
+                            selected = emptySet()
+                        }) {
+                            Icon(
+                                if (selected.all { threads.getOrNull(it)?.unread == true }) Icons.Default.Email else Icons.Default.MarkEmailUnread,
+                                contentDescription = if (selected.all { threads.getOrNull(it)?.unread == true }) "Mark as read" else "Mark as unread"
+                            )
+                        }
+                        IconButton(onClick = { onBulkAction(selected.toList(), "archive"); selected = emptySet() }) {
+                            Icon(Icons.Default.Archive, contentDescription = "Archive")
+                        }
+                        IconButton(onClick = { onBulkAction(selected.toList(), "delete"); selected = emptySet() }) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete")
+                        }
+                        Box {
+                            IconButton(onClick = { bulkMenuOpen = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "More selection actions")
+                            }
+                            DropdownMenu(expanded = bulkMenuOpen, onDismissRequest = { bulkMenuOpen = false }) {
+                                DropdownMenuItem(text = { Text("Mark important") }, leadingIcon = { Icon(Icons.Default.LabelImportant, null) },
+                                    onClick = { bulkMenuOpen = false; onBulkAction(selected.toList(), "important"); selected = emptySet() })
+                                DropdownMenuItem(text = { Text("Mark not important") }, leadingIcon = { Icon(Icons.Default.LabelImportant, null) },
+                                    onClick = { bulkMenuOpen = false; onBulkAction(selected.toList(), "not_important"); selected = emptySet() })
+                                DropdownMenuItem(text = { Text("Move to spam") }, leadingIcon = { Icon(Icons.Default.Report, null) },
+                                    onClick = { bulkMenuOpen = false; onBulkAction(selected.toList(), "spam"); selected = emptySet() })
+                            }
+                        }
+                    } else {
                     IconButton(onClick = { scope.launch { drawerState.open() } }) {
                         Icon(Icons.Default.Menu, contentDescription = "Open folders")
                     }
@@ -945,6 +1024,7 @@ private fun InboxScreen(
                             }
                         }
                     }
+                    }
                 }
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
@@ -952,12 +1032,7 @@ private fun InboxScreen(
                 ) {
                     Text(selectedFolder.uppercase(), style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 1.sp)
-                    if (selected.isNotEmpty()) {
-                        Spacer(Modifier.weight(1f))
-                        Text("${selected.size} selected", style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary)
-                        TextButton(onClick = { selected = emptySet() }) { Text("Clear") }
-                    }
+
                 }
                 LazyColumn(
                     Modifier.weight(1f),
@@ -1012,13 +1087,24 @@ private fun InboxScreen(
                                         Text(thread.snippet, Modifier.weight(1f), fontSize = 13.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Icon(
-                                            if (thread.starred) Icons.Default.Star else Icons.Default.StarBorder,
-                                            contentDescription = "Star",
-                                            tint = if (thread.starred) MaterialTheme.colorScheme.primary
-                                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                        IconButton(
+                                            onClick = {
+                                                val next = !thread.starred
+                                                val threadId = thread.id
+                                                if (threadId != null && !threadId.startsWith("draft:")) {
+                                                    onBulkAction(listOf(index), if (next) "star_on" else "star_off")
+                                                }
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                if (thread.starred) Icons.Default.Star else Icons.Default.StarBorder,
+                                                contentDescription = if (thread.starred) "Unstar" else "Star",
+                                                tint = if (thread.starred) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
