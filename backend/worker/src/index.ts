@@ -1,5 +1,10 @@
 import PostalMime from "postal-mime";
-import { WorkerMailer } from "@workermailer/smtp";
+import {
+  WorkerMailer,
+  SmtpAuthError,
+  SmtpConnectionError,
+  SmtpRecipientError
+} from "@workermailer/smtp";
 
 export interface Env {
   DB: D1Database;
@@ -464,21 +469,31 @@ async function api(request: Request, env: Env): Promise<Response> {
     // older clients by generating one when they do not.
     const suppliedKey = (input.draftId || input.idempotencyKey || id()).trim();
     const idempotencyKey = userId + ":" + suppliedKey;
-    const previousSend = await env.DB.prepare("SELECT status,thread_id,message_id FROM outbox WHERE idempotency_key=?")
-      .bind(idempotencyKey).first<{status:string;thread_id:string|null;message_id:string|null}>();
+    const previousSend = await env.DB.prepare("SELECT id,status,thread_id,message_id,attempt_count FROM outbox WHERE idempotency_key=?")
+      .bind(idempotencyKey).first<{id:string;status:string;thread_id:string|null;message_id:string|null;attempt_count:number}>();
+    let outboxId = "";
     if (previousSend) {
       if (previousSend.status === "accepted" || previousSend.status === "delivered") {
         return json({ ok: true, duplicate: true, threadId: previousSend.thread_id, messageId: previousSend.message_id },202);
       }
-      return fail("This message is already being processed or has an uncertain delivery result. Check Sent before retrying.",409);
-    }
-    const outboxId = id();
-    const reserved = await env.DB.prepare("INSERT INTO outbox (id,user_id,mailbox_id,thread_id,message_id,provider_message_id,idempotency_key,status,created_at,updated_at) VALUES (?,?,?,NULL,NULL,NULL,?,'processing',?,?) ON CONFLICT(idempotency_key) DO NOTHING")
-      .bind(outboxId,userId,input.mailboxId,idempotencyKey,now,now).run();
-    if ((reserved.meta?.changes || 0) !== 1) {
-      const raced = await env.DB.prepare("SELECT status,thread_id,message_id FROM outbox WHERE idempotency_key=?").bind(idempotencyKey).first<{status:string;thread_id:string|null;message_id:string|null}>();
-      if (raced && (raced.status === "accepted" || raced.status === "delivered")) return json({ok:true,duplicate:true,threadId:raced.thread_id,messageId:raced.message_id},202);
-      return fail("A send with this idempotency key is already in progress or has an uncertain result",409);
+      if (previousSend.status === "failed" && previousSend.attempt_count < 5) {
+        const retry = await env.DB.prepare("UPDATE outbox SET status='processing',last_error=NULL,updated_at=? WHERE id=? AND status='failed' AND attempt_count<5")
+          .bind(now,previousSend.id).run();
+        if ((retry.meta?.changes || 0) !== 1) return fail("This message is already being retried",409);
+        outboxId = previousSend.id;
+      } else {
+        return fail("This message is already being processed or has an uncertain delivery result. Check Sent before retrying.",409);
+      }
+    } else {
+      const candidateId = id();
+      const reserved = await env.DB.prepare("INSERT INTO outbox (id,user_id,mailbox_id,thread_id,message_id,provider_message_id,idempotency_key,status,created_at,updated_at) VALUES (?,?,?,NULL,NULL,NULL,?,'processing',?,?) ON CONFLICT(idempotency_key) DO NOTHING")
+        .bind(candidateId,userId,input.mailboxId,idempotencyKey,now,now).run();
+      if ((reserved.meta?.changes || 0) !== 1) {
+        const raced = await env.DB.prepare("SELECT status,thread_id,message_id FROM outbox WHERE idempotency_key=?").bind(idempotencyKey).first<{status:string;thread_id:string|null;message_id:string|null}>();
+        if (raced && (raced.status === "accepted" || raced.status === "delivered")) return json({ok:true,duplicate:true,threadId:raced.thread_id,messageId:raced.message_id},202);
+        return fail("A send with this idempotency key is already in progress or has an uncertain result",409);
+      }
+      outboxId = candidateId;
     }
 
     try {
@@ -490,10 +505,17 @@ async function api(request: Request, env: Env): Promise<Response> {
       threadingHeaders,
       outgoingAttachments);
     } catch (error) {
-      await env.DB.prepare("UPDATE outbox SET status='deferred',attempt_count=attempt_count+1,last_error=?,updated_at=? WHERE id=?")
-        .bind((error instanceof Error ? error.message : "SMTP delivery failed").slice(0,1000),new Date().toISOString(),outboxId).run();
-      console.error(JSON.stringify({ event:"outbound_delivery_failed", outboxId }));
-      return fail("Email delivery could not be confirmed. Check Sent before retrying.",502);
+      // These errors occur before SMTP DATA is accepted, so retrying the same
+      // idempotency key is safe. Timeouts and generic failures remain deferred
+      // because the server may have accepted the message before the socket died.
+      const safeToRetry = error instanceof SmtpAuthError ||
+        error instanceof SmtpConnectionError ||
+        error instanceof SmtpRecipientError;
+      const nextStatus = safeToRetry ? "failed" : "deferred";
+      await env.DB.prepare("UPDATE outbox SET status=?,attempt_count=attempt_count+1,last_error=?,updated_at=? WHERE id=?")
+        .bind(nextStatus,(error instanceof Error ? error.message : "SMTP delivery failed").slice(0,1000),new Date().toISOString(),outboxId).run();
+      console.error(JSON.stringify({ event:"outbound_delivery_failed", outboxId, retryable:safeToRetry }));
+      return fail(safeToRetry ? "SMTP rejected the connection or recipient before message acceptance. You can retry this draft." : "Email delivery could not be confirmed. Check Sent before retrying.",502);
     }
     try {
       await env.DB.batch([
