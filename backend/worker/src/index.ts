@@ -808,6 +808,7 @@ export default {
 
     const attachmentMetadata: Array<{id:string;name:string;contentType:string;size:number;contentId?:string|null;disposition?:string|null}> = [];
     const statements: D1PreparedStatement[] = [];
+    const attachmentStatements: D1PreparedStatement[] = [];
     await env.ATTACHMENTS.put(rawKey, raw, {
       httpMetadata: { contentType: "message/rfc822" }
     });
@@ -833,11 +834,11 @@ export default {
           contentId: attachment.contentId || null,
           disposition: attachment.disposition || null
         });
-        statements.push(env.DB.prepare(`INSERT INTO attachments
-          (id,user_id,object_key,file_name,content_type,size_bytes,created_at,
+        attachmentStatements.push(env.DB.prepare(`INSERT INTO attachments
+          (id,user_id,object_key,file_name,content_type,size_bytes,created_at,message_id,
            content_disposition,content_id,is_inline,metadata_json)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?)`).bind(
-            attachmentId, mailbox.user_id, objectKey, fileName, contentType, size, now,
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).bind(
+            attachmentId, mailbox.user_id, objectKey, fileName, contentType, size, now, messageId,
             attachment.disposition || null, attachment.contentId || null,
             attachment.related ? 1 : 0,
             JSON.stringify({
@@ -891,6 +892,7 @@ export default {
         email.inReplyTo || null, JSON.stringify(references), parent?.id || null,
         null, now
       ));
+    statements.push(...attachmentStatements);
     statements.push(
       ...[
         ...to.map((address,index) => env.DB.prepare("INSERT INTO message_recipients (id,message_id,recipient_type,email,display_name,position,created_at) VALUES (?,?,?,?,?,?,?)").bind(id(),messageId,"to",address,"",index,now)),
