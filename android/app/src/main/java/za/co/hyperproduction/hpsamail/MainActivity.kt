@@ -1001,8 +1001,16 @@ private fun InboxScreen(
     val folders = listOf("Inbox", "Starred", "Important", "Sent", "Drafts", "Archive", "Spam", "Trash")
     var bulkMenuOpen by remember { mutableStateOf(false) }
     var confirmBulkPermanentDelete by remember { mutableStateOf(false) }
-    BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
-    LaunchedEffect(threads) { selected = emptySet() }
+    BackHandler(enabled = selected.isNotEmpty()) {
+        bulkMenuOpen = false
+        confirmBulkPermanentDelete = false
+        selected = emptySet()
+    }
+    // Do not clear selection when a background sync refreshes the thread list.
+    LaunchedEffect(selectedFolder) {
+        selected = emptySet()
+        bulkMenuOpen = false
+    }
 
     val visibleThreads = threads.mapIndexed { index, thread -> index to thread }.filter { (_, thread) ->
         val inFolder = when (selectedFolder) {
