@@ -511,6 +511,7 @@ private fun HpsaMailApp() {
                             "Important" -> "important"
                             "Sent" -> "sent"
                             "Trash" -> "trash"
+                            "Archive" -> "archive"
                             "Spam" -> "spam"
                             "Drafts" -> "drafts"
                             else -> "inbox"
@@ -600,6 +601,7 @@ private fun HpsaMailApp() {
                                     withContext(Dispatchers.IO) {
                                         when (action) {
                                             "archive" -> MailApi.updateThread(context, threadId, isArchived = true)
+                                            "unarchive" -> MailApi.updateThread(context, threadId, isArchived = false)
                                             "delete" -> MailApi.updateThread(context, threadId, isTrashed = true)
                                             "spam" -> MailApi.updateThread(context, threadId, folderKey = "spam")
                                             "read" -> MailApi.updateThread(context, threadId, isRead = true)
@@ -613,7 +615,7 @@ private fun HpsaMailApp() {
                                 }.onFailure { failures += (it.message ?: "An action failed") }
                             }
                             threads = when (action) {
-                                "archive", "delete", "spam" -> threads.filterIndexed { index, _ -> index !in targets }
+                                "archive", "delete", "spam", "unarchive" -> threads.filterIndexed { index, _ -> index !in targets }
                                 "read" -> threads.mapIndexed { index, thread -> if (index in targets) thread.copy(unread = false) else thread }
                                 "unread" -> threads.mapIndexed { index, thread -> if (index in targets) thread.copy(unread = true) else thread }
                                 "important" -> threads.mapIndexed { index, thread -> if (index in targets) thread.copy(important = true) else thread }
@@ -674,6 +676,17 @@ private fun HpsaMailApp() {
                 MailScreen.Thread -> ThreadScreen(
                     thread = threads[selectedThread],
                     onBack = { screen = MailScreen.Inbox },
+                    onArchive = {
+                        val threadId = threads.getOrNull(selectedThread)?.id
+                        if (threadId != null) scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    MailApi.updateThread(context, threadId, isArchived = selectedFolder != "Archive")
+                                }
+                            }.onFailure { authError = it.message ?: "Unable to archive thread" }
+                        }
+                        screen = MailScreen.Inbox
+                    },
                     onToggleImportant = {
                         val next = !threads[selectedThread].important
                         val threadId = threads[selectedThread].id
@@ -827,7 +840,7 @@ private fun InboxScreen(
     var accountOpen by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    val folders = listOf("Inbox", "Starred", "Important", "Sent", "Drafts", "Spam", "Trash")
+    val folders = listOf("Inbox", "Starred", "Important", "Sent", "Drafts", "Archive", "Spam", "Trash")
     var bulkMenuOpen by remember { mutableStateOf(false) }
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
 
@@ -915,8 +928,11 @@ private fun InboxScreen(
                                 contentDescription = if (selected.all { threads.getOrNull(it)?.unread == true }) "Mark as read" else "Mark as unread"
                             )
                         }
-                        IconButton(onClick = { onBulkAction(selected.toList(), "archive"); selected = emptySet() }) {
-                            Icon(Icons.Default.Archive, contentDescription = "Archive")
+                        IconButton(onClick = {
+                            onBulkAction(selected.toList(), if (selectedFolder == "Archive") "unarchive" else "archive")
+                            selected = emptySet()
+                        }) {
+                            Icon(Icons.Default.Archive, contentDescription = if (selectedFolder == "Archive") "Restore from archive" else "Archive")
                         }
                         IconButton(onClick = { onBulkAction(selected.toList(), "delete"); selected = emptySet() }) {
                             Icon(Icons.Default.DeleteOutline, contentDescription = "Delete")
@@ -1161,6 +1177,7 @@ private fun InboxScreen(
 private fun ThreadScreen(
     thread: MailThread,
     onBack: () -> Unit,
+    onArchive: () -> Unit,
     onToggleStar: () -> Unit,
     onToggleImportant: () -> Unit,
     onReply: () -> Unit,
@@ -1185,6 +1202,9 @@ private fun ThreadScreen(
         ) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
             Spacer(Modifier.weight(1f))
+            IconButton(onClick = onArchive) {
+                Icon(Icons.Default.Archive, contentDescription = "Archive or restore")
+            }
             IconButton(onClick = onToggleImportant) {
                 Icon(Icons.Default.LabelImportant, contentDescription = "Important",
                     tint = if (thread.important) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
