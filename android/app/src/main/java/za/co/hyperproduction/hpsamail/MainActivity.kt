@@ -491,14 +491,16 @@ private fun HpsaMailApp() {
         var authBusy by remember { mutableStateOf(false) }
         var authError by remember { mutableStateOf("") }
         var selectedFolder by remember { mutableStateOf("Inbox") }
+        var inboxSearchQuery by remember { mutableStateOf("") }
         var threads by remember { mutableStateOf<List<MailThread>>(emptyList()) }
         var mailboxes by remember { mutableStateOf<List<ApiMailbox>>(emptyList()) }
         var accountProfile by remember { mutableStateOf(JSONObject()) }
         var selectedMailboxId by remember { mutableStateOf("") }
         var selectedDraft by remember { mutableStateOf<JSONObject?>(null) }
         var selectedThread by remember { mutableIntStateOf(0) }
-        LaunchedEffect(authenticated, selectedFolder, selectedMailboxId) {
+        LaunchedEffect(authenticated, selectedFolder, selectedMailboxId, inboxSearchQuery) {
             if (authenticated) {
+                if (inboxSearchQuery.isNotBlank()) kotlinx.coroutines.delay(350)
                 runCatching {
                     withContext(Dispatchers.IO) {
                         val profile = MailApi.me(context)
@@ -522,7 +524,7 @@ private fun HpsaMailApp() {
                                 for (i in 0 until draftRows.length()) draftRows.optJSONObject(i)?.let { add(mailThreadFromDraft(it)) }
                             }
                         } else {
-                            val inbox = MailApi.threads(context, folderKey, mailboxId = activeMailboxId)
+                            val inbox = MailApi.threads(context, folderKey, query = inboxSearchQuery, mailboxId = activeMailboxId)
                             val rows = inbox.optJSONArray("threads") ?: JSONArray()
                             buildList {
                                 for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { add(mailThreadFromSummary(it)) }
@@ -589,6 +591,8 @@ private fun HpsaMailApp() {
                 MailScreen.Inbox -> InboxScreen(
                     threads = threads,
                     selectedFolder = selectedFolder,
+                    searchQuery = inboxSearchQuery,
+                    onSearchChange = { inboxSearchQuery = it },
                     onFolderChange = { selectedFolder = it },
                     onBulkAction = { indices, action ->
                         val targets = indices.distinct().filter { it in threads.indices }
@@ -824,6 +828,8 @@ private fun HpsaMailApp() {
 private fun InboxScreen(
     threads: List<MailThread>,
     selectedFolder: String,
+    searchQuery: String,
+    onSearchChange: (String) -> Unit,
     onFolderChange: (String) -> Unit,
     onBulkAction: (List<Int>, String) -> Unit,
     onOpen: (Int) -> Unit,
@@ -835,7 +841,6 @@ private fun InboxScreen(
     onMailboxSelect: (String) -> Unit,
     onSignOut: () -> Unit
 ) {
-    var search by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf(setOf<Int>()) }
     var accountOpen by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -852,8 +857,8 @@ private fun InboxScreen(
             "Trash" -> true
             else -> true
         }
-        inFolder && (thread.sender.contains(search, true) ||
-            thread.subject.contains(search, true) || thread.snippet.contains(search, true))
+        inFolder && (thread.sender.contains(searchQuery, true) ||
+            thread.subject.contains(searchQuery, true) || thread.snippet.contains(searchQuery, true))
     }
 
     ModalNavigationDrawer(
@@ -962,8 +967,8 @@ private fun InboxScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         BasicTextField(
-                            value = search,
-                            onValueChange = { search = it },
+                            value = searchQuery,
+                            onValueChange = onSearchChange,
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(
@@ -972,7 +977,7 @@ private fun InboxScreen(
                             ),
                             decorationBox = { inner ->
                                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                    if (search.isEmpty()) Text(
+                                    if (searchQuery.isEmpty()) Text(
                                         "Search in emails",
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center
