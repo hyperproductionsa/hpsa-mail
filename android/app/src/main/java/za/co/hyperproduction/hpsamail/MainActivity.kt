@@ -141,7 +141,8 @@ private data class MailMessage(
     val rfcMessageId: String? = null,
     val attachments: List<MailAttachment> = emptyList(),
     val cc: String = "",
-    val bodyHtml: String = ""
+    val bodyHtml: String = "",
+    val replyTo: String = ""
 )
 
 private data class QuoteNode(
@@ -321,6 +322,7 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
         messagesById[messageId] = MailMessage(sender, from, toRecipients.ifBlank { to }, formatMailDate(rawDate),
             body.lineSequence().firstOrNull().orEmpty(), body, Color(0xFF756D18),
             cc = ccRecipients, bodyHtml = row.optString("body_html"),
+            replyTo = headers.optString("replyTo"),
             rfcMessageId = messageId.takeIf { it.isNotBlank() }, attachments = attachments)
     }
     val rowByMessageId = parsedRows.associateBy { row ->
@@ -835,13 +837,20 @@ private fun HpsaMailApp() {
                     mailboxes = mailboxes,
                     selectedMailboxId = selectedMailboxId,
                     onMailboxChange = { selectedMailboxId = it },
-                    initialTo = if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll)
-                        threads[selectedThread].messages.lastOrNull { it.sender != "Me" }?.email.orEmpty() else "",
+                    initialTo = if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll) {
+                        val source = threads[selectedThread].messages.lastOrNull { it.sender != "Me" }
+                        source?.replyTo?.ifBlank { source.email }.orEmpty()
+                    } else "",
                     initialCc = if (composeMode == ComposeMode.ReplyAll) {
                         val source = threads[selectedThread].messages.lastOrNull { it.sender != "Me" }
                         source?.recipient.orEmpty().split(",").map { it.trim() }
                             .plus(source?.cc.orEmpty().split(",").map { it.trim() })
-                            .filter { it.isNotBlank() && !it.equals(source?.email, true) && !it.equals(mailboxes.firstOrNull { box -> box.id == selectedMailboxId }?.email, true) }
+                            .filter {
+                                it.isNotBlank() &&
+                                    !it.equals(source?.email, true) &&
+                                    !it.equals(source?.replyTo?.ifBlank { source.email }, true) &&
+                                    !it.equals(mailboxes.firstOrNull { box -> box.id == selectedMailboxId }?.email, true)
+                            }
                             .distinct().joinToString(", ")
                     } else "",
                     initialSubject = if (composeMode != ComposeMode.New) threads[selectedThread].subject else "",
