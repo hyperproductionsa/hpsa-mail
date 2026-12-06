@@ -979,8 +979,10 @@ private fun InboxScreen(
                                     onClick = { bulkMenuOpen = false; onBulkAction(selected.toList(), "important"); selected = emptySet() })
                                 DropdownMenuItem(text = { Text("Mark not important") }, leadingIcon = { Icon(Icons.Default.LabelImportant, null) },
                                     onClick = { bulkMenuOpen = false; onBulkAction(selected.toList(), "not_important"); selected = emptySet() })
-                                DropdownMenuItem(text = { Text("Move to spam") }, leadingIcon = { Icon(Icons.Default.Report, null) },
-                                    onClick = { bulkMenuOpen = false; onBulkAction(selected.toList(), "spam"); selected = emptySet() })
+                                if (selectedFolder != "Trash") {
+                                    DropdownMenuItem(text = { Text("Move to spam") }, leadingIcon = { Icon(Icons.Default.Report, null) },
+                                        onClick = { bulkMenuOpen = false; onBulkAction(selected.toList(), "spam"); selected = emptySet() })
+                                }
                             }
                         }
                     } else {
