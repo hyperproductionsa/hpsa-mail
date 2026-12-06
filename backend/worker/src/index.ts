@@ -812,7 +812,11 @@ export default {
         const fileName = attachment.filename || `attachment-${index + 1}`;
         const contentType = attachment.mimeType || "application/octet-stream";
         const objectKey = mailbox.user_id + "/inbound/" + messageId + "/" + attachmentId;
-        const content = attachment.content;
+        const content = typeof attachment.content === "string"
+          ? attachment.encoding === "base64"
+            ? Uint8Array.from(atob(attachment.content), character => character.charCodeAt(0))
+            : encoder.encode(attachment.content)
+          : attachment.content;
         const size = content.byteLength;
         await env.ATTACHMENTS.put(objectKey, content, {
           httpMetadata: { contentType },
