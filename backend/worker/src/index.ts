@@ -603,12 +603,10 @@ async function api(request: Request, env: Env): Promise<Response> {
 
     const messageRows = await env.DB.prepare("SELECT id,raw_object_key FROM messages WHERE thread_id=? AND user_id=?")
       .bind(threadId,userId).all<{id:string;raw_object_key:string|null}>();
-    const messageIds = messageRows.results.map(row => row.id);
-    const attachmentRows = messageIds.length
-      ? await env.DB.prepare("SELECT object_key FROM attachments WHERE user_id=? AND message_id IN (" +
-          messageIds.map(() => "?").join(",") + ")")
-          .bind(userId,...messageIds).all<{object_key:string}>()
-      : { results: [] as Array<{object_key:string}> };
+    const attachmentRows = await env.DB.prepare(`SELECT object_key FROM attachments
+      WHERE user_id=? AND message_id IN (
+        SELECT id FROM messages WHERE thread_id=? AND user_id=?
+      )`).bind(userId,threadId,userId).all<{object_key:string}>();
 
     await env.DB.batch([
       env.DB.prepare("DELETE FROM message_recipients WHERE message_id IN (SELECT id FROM messages WHERE thread_id=? AND user_id=?)")
