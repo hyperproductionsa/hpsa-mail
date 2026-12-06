@@ -911,6 +911,7 @@ private fun InboxScreen(
                         "Important" -> Icons.Default.LabelImportant
                         "Sent" -> Icons.Default.Send
                         "Drafts" -> Icons.Default.Edit
+                        "Archive" -> Icons.Default.Archive
                         "Spam" -> Icons.Default.LabelImportant
                         "Trash" -> Icons.Default.DeleteOutline
                         else -> Icons.Default.Inbox
