@@ -622,8 +622,8 @@ private fun HpsaMailApp() {
                                 runCatching {
                                     withContext(Dispatchers.IO) {
                                         when (action) {
-                                            "archive" -> MailApi.updateThread(context, threadId, isArchived = true)
-                                            "unarchive" -> MailApi.updateThread(context, threadId, isArchived = false)
+                                            "archive" -> MailApi.updateThread(context, threadId, isArchived = true, folderKey = "inbox")
+                                            "unarchive" -> MailApi.updateThread(context, threadId, isArchived = false, folderKey = "inbox")
                                             "restore" -> MailApi.updateThread(context, threadId, isTrashed = false, folderKey = "inbox")
                                             "delete" -> MailApi.updateThread(context, threadId, isTrashed = true)
                                             "spam" -> MailApi.updateThread(context, threadId, folderKey = "spam")
@@ -721,7 +721,7 @@ private fun HpsaMailApp() {
                         if (threadId != null) scope.launch {
                             runCatching {
                                 withContext(Dispatchers.IO) {
-                                    MailApi.updateThread(context, threadId, isArchived = selectedFolder != "Archive")
+                                    MailApi.updateThread(context, threadId, isArchived = selectedFolder != "Archive", folderKey = "inbox")
                                 }
                             }.onSuccess {
                                 threads = threads.filterIndexed { index, _ -> index != selectedThread }
@@ -899,7 +899,7 @@ private fun SettingsScreen(
     onSyncIntervalChange: (Int) -> Unit,
     onBack: () -> Unit
 ) {
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).navigationBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
