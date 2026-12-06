@@ -448,8 +448,10 @@ async function api(request: Request, env: Env): Promise<Response> {
     const messageId = id();
     const rfcMessageId = "<" + messageId + "@hyperproduction.co.za>";
 
-    const suppliedKey = (input.draftId || input.idempotencyKey || "").trim();
-    if (!suppliedKey) return fail("A draft ID or stable idempotency key is required to send safely",400);
+    // Draft IDs provide a naturally stable key across retries. Non-draft
+    // clients may supply their own stable key; preserve compatibility for
+    // older clients by generating one when they do not.
+    const suppliedKey = (input.draftId || input.idempotencyKey || id()).trim();
     const idempotencyKey = userId + ":" + suppliedKey;
     const previousSend = await env.DB.prepare("SELECT status,thread_id,message_id FROM outbox WHERE idempotency_key=?")
       .bind(idempotencyKey).first<{status:string;thread_id:string|null;message_id:string|null}>();
@@ -529,8 +531,13 @@ async function api(request: Request, env: Env): Promise<Response> {
     const contentType = /^[A-Za-z0-9.+-]+\/[A-Za-z0-9.+-]+$/.test(file.type) ? file.type : "application/octet-stream";
     const key = userId + "/" + attachmentId;
     await env.ATTACHMENTS.put(key,file.stream(),{ httpMetadata: { contentType }, customMetadata: { userId, fileName } });
-    await env.DB.prepare("INSERT INTO attachments (id,user_id,object_key,file_name,content_type,size_bytes,created_at) VALUES (?,?,?,?,?,?,?)")
-      .bind(attachmentId,userId,key,fileName,contentType,file.size,new Date().toISOString()).run();
+    try {
+      await env.DB.prepare("INSERT INTO attachments (id,user_id,object_key,file_name,content_type,size_bytes,created_at) VALUES (?,?,?,?,?,?,?)")
+        .bind(attachmentId,userId,key,fileName,contentType,file.size,new Date().toISOString()).run();
+    } catch (error) {
+      await env.ATTACHMENTS.delete(key);
+      throw error;
+    }
     return json({ id: attachmentId, name: fileName, contentType, size: file.size },201);
   }
 
