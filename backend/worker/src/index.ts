@@ -463,13 +463,15 @@ async function api(request: Request, env: Env): Promise<Response> {
     }
     const now = new Date().toISOString();
     let threadingHeaders: { inReplyTo?: string; references: string[] } = { references: [] };
+    let parentMessageRowId: string | null = null;
     if (input.threadId) {
       const ownedThread = await env.DB.prepare("SELECT id FROM threads WHERE id=? AND user_id=? AND mailbox_id=?")
         .bind(input.threadId, userId, input.mailboxId).first();
       if (!ownedThread) return fail("Thread not found", 404);
-      const parent = await env.DB.prepare("SELECT headers_json,provider_message_id FROM messages WHERE thread_id=? AND user_id=? ORDER BY COALESCE(sent_at,received_at) DESC LIMIT 1")
-        .bind(input.threadId, userId).first<{headers_json:string;provider_message_id:string|null}>();
+      const parent = await env.DB.prepare("SELECT id,headers_json,provider_message_id FROM messages WHERE thread_id=? AND user_id=? ORDER BY COALESCE(sent_at,received_at) DESC LIMIT 1")
+        .bind(input.threadId, userId).first<{id:string;headers_json:string;provider_message_id:string|null}>();
       if (parent) {
+        parentMessageRowId = parent.id;
         const parentHeaders = (() => { try { return JSON.parse(parent.headers_json || "{}") as {messageId?:string;references?:string[];inReplyTo?:string}; } catch { return {}; } })();
         const parentMessageId = parentHeaders.messageId || parent.provider_message_id || "";
         const previousReferences = Array.isArray(parentHeaders.references) ? parentHeaders.references : [];
@@ -542,8 +544,8 @@ async function api(request: Request, env: Env): Promise<Response> {
       await env.DB.batch([
         env.DB.prepare("INSERT INTO threads (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key,updated_at) VALUES (?,?,?,?,?,?,1,1,'sent',?) ON CONFLICT(id) DO UPDATE SET snippet=excluded.snippet,last_message_at=excluded.last_message_at,message_count=threads.message_count+1,updated_at=excluded.updated_at")
           .bind(threadId,userId,input.mailboxId,subject || "(no subject)",bodyText.slice(0,180),now,now),
-        env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,provider_message_id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,sent_at,is_read,headers_json,attachment_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)")
-          .bind(messageId,userId,threadId,input.mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(to),JSON.stringify(cc),JSON.stringify(bcc),subject,bodyText,bodyHtml,now,JSON.stringify({messageId:rfcMessageId,inReplyTo:threadingHeaders.inReplyTo || "",references:threadingHeaders.references}),JSON.stringify(attachmentRows.results.map(row => ({id:row.id,name:row.file_name,contentType:row.content_type,size:row.size_bytes})))),
+        env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,provider_message_id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,sent_at,is_read,headers_json,attachment_json,message_id,in_reply_to,references_json,parent_message_id,direction,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,'outbound',?)")
+          .bind(messageId,userId,threadId,input.mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(to),JSON.stringify(cc),JSON.stringify(bcc),subject,bodyText,bodyHtml,now,JSON.stringify({messageId:rfcMessageId,inReplyTo:threadingHeaders.inReplyTo || "",references:threadingHeaders.references}),JSON.stringify(attachmentRows.results.map(row => ({id:row.id,name:row.file_name,contentType:row.content_type,size:row.size_bytes}))),rfcMessageId,threadingHeaders.inReplyTo || null,JSON.stringify(threadingHeaders.references),parentMessageRowId,now),
         ...attachmentIds.map(attachmentId => env.DB.prepare("UPDATE attachments SET message_id=?,draft_id=NULL WHERE id=? AND user_id=?").bind(messageId,attachmentId,userId)),
         ...staleDraftAttachments.map(attachment => env.DB.prepare("DELETE FROM attachments WHERE id=? AND user_id=? AND draft_id=?").bind(attachment.id,userId,input.draftId)),
         ...(input.draftId ? [env.DB.prepare("DELETE FROM drafts WHERE id=? AND user_id=?").bind(input.draftId,userId)] : []),
@@ -727,21 +729,21 @@ export default {
       ? email.references
       : typeof email.references === "string" ? email.references.split(/\s+/).filter(Boolean) : [];
     const parentMessageId = email.inReplyTo || references[references.length - 1] || "";
-    let parent: { thread_id: string } | null = null;
+    let parent: { id:string; thread_id: string } | null = null;
     if (parentMessageId) {
       // Prefer the exact In-Reply-To target. Only fall back to a References
       // match when that direct parent has not arrived or is not in this mailbox.
-      parent = await env.DB.prepare(`SELECT thread_id FROM messages
+      parent = await env.DB.prepare(`SELECT id,thread_id FROM messages
         WHERE user_id=? AND mailbox_id=?
           AND json_extract(headers_json,'$.messageId')=?
         LIMIT 1`)
         .bind(mailbox.user_id, mailbox.id, parentMessageId)
-        .first<{thread_id:string}>();
+        .first<{id:string;thread_id:string}>();
       if (!parent && references.length) {
         // References is an ordered ancestor chain. Match the nearest ancestor
         // that already exists in this mailbox, rather than searching for the
         // new message's own References array to contain the missing parent ID.
-        parent = await env.DB.prepare(`SELECT m.thread_id FROM messages m
+        parent = await env.DB.prepare(`SELECT m.id,m.thread_id FROM messages m
           JOIN json_each(?) r
             ON json_extract(m.headers_json,'$.messageId')=r.value
           WHERE m.user_id=? AND m.mailbox_id=?
@@ -749,7 +751,7 @@ export default {
             COALESCE(m.sent_at,m.received_at) DESC
           LIMIT 1`)
           .bind(JSON.stringify(references), mailbox.user_id, mailbox.id)
-          .first<{thread_id:string}>();
+          .first<{id:string;thread_id:string}>();
       }
     }
     const threadId = parent?.thread_id || id();
@@ -826,12 +828,15 @@ export default {
 
     statements.push(env.DB.prepare(`INSERT INTO messages
       (id,user_id,thread_id,mailbox_id,from_name,from_email,to_json,cc_json,bcc_json,
-       subject,body_text,body_html,received_at,is_read,headers_json,attachment_json,raw_object_key)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)`).bind(
+       subject,body_text,body_html,received_at,is_read,headers_json,attachment_json,raw_object_key,
+       message_id,in_reply_to,references_json,parent_message_id,direction,fingerprint,ingestion_status,created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,'inbound',?,'stored',?)`).bind(
         messageId, mailbox.user_id, threadId, mailbox.id, fromName, fromEmail,
         JSON.stringify(to), JSON.stringify(cc), JSON.stringify(bcc), subject,
         bodyText, bodyHtml, receivedAt, JSON.stringify(headers),
-        JSON.stringify(attachmentMetadata), rawKey
+        JSON.stringify(attachmentMetadata), rawKey, inboundMessageId || null,
+        email.inReplyTo || null, JSON.stringify(references), parent?.id || null,
+        fingerprint, now
       ));
 
     statements.push(env.DB.prepare(`INSERT INTO contacts
