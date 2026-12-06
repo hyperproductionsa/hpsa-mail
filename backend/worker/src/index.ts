@@ -647,20 +647,40 @@ async function api(request: Request, env: Env): Promise<Response> {
   }
 
   if (method === "GET" && path === "/api/sync") {
-    const since = url.searchParams.get("since") || "1970-01-01T00:00:00.000Z";
     const cursor = url.searchParams.get("cursor") || "";
-    const [cursorTime,cursorId] = cursor.includes("|") ? cursor.split("|",2) : ["",""];
+    const afterSequence = /^\d+$/.test(cursor) ? Number(cursor) : 0;
     const mailboxId = url.searchParams.get("mailboxId") || "";
     if (mailboxId && !await env.DB.prepare("SELECT id FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(mailboxId,userId).first()) return fail("Mailbox not found",404);
-    const sql = cursorTime
-      ? "SELECT id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,is_starred,is_important,folder_key,updated_at FROM threads WHERE user_id=? AND (?='' OR mailbox_id=?) AND (updated_at>? OR (updated_at=? AND id>?)) ORDER BY updated_at,id LIMIT 201"
-      : "SELECT id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,is_starred,is_important,folder_key,updated_at FROM threads WHERE user_id=? AND (?='' OR mailbox_id=?) AND updated_at>? ORDER BY updated_at,id LIMIT 201";
-    const rows = cursorTime
-      ? await env.DB.prepare(sql).bind(userId,mailboxId,mailboxId,cursorTime,cursorTime,cursorId).all()
-      : await env.DB.prepare(sql).bind(userId,mailboxId,mailboxId,since).all();
-    const page = rows.results.slice(0,200);
-    const last = page[page.length-1] as {id:string;updated_at:string} | undefined;
-    const nextCursor = last ? last.updated_at + "|" + last.id : cursor || "";
+
+    // Backfill one sync event for legacy threads created before event-based
+    // sync was introduced. New mutations write their own sequence event.
+    if (!cursor) {
+      const missing = await env.DB.prepare(`SELECT t.id FROM threads t
+        WHERE t.user_id=? AND NOT EXISTS (
+          SELECT 1 FROM sync_events s
+          WHERE s.user_id=t.user_id AND s.entity_type='thread' AND s.entity_id=t.id
+        )`).bind(userId).all<{id:string}>();
+      if (missing.results.length) {
+        const now = new Date().toISOString();
+        await env.DB.batch(missing.results.map(thread =>
+          env.DB.prepare("INSERT INTO sync_events (user_id,entity_type,entity_id,operation,payload_json,created_at) VALUES (?,'thread',?,'upsert','{}',?)")
+            .bind(userId,thread.id,now)
+        ));
+      }
+    }
+
+    const rows = await env.DB.prepare(`SELECT t.id,t.mailbox_id,t.subject,t.snippet,t.last_message_at,
+      t.message_count,t.is_read,t.is_starred,t.is_important,t.is_archived,t.is_trashed,t.folder_key,t.updated_at,
+      MAX(s.sequence) AS sync_sequence
+      FROM sync_events s JOIN threads t ON t.id=s.entity_id AND t.user_id=s.user_id
+      WHERE s.user_id=? AND s.entity_type='thread' AND s.sequence>?
+        AND (?='' OR t.mailbox_id=?)
+      GROUP BY t.id
+      ORDER BY sync_sequence,t.id LIMIT 201`)
+      .bind(userId,afterSequence,mailboxId,mailboxId).all();
+    const page = rows.results.slice(0,200) as Array<{id:string;sync_sequence:number}>;
+    const last = page[page.length-1];
+    const nextCursor = last ? String(last.sync_sequence) : cursor || "0";
     return json({ changes: page, nextCursor, hasMore: rows.results.length > 200, serverTime: new Date().toISOString() });
   }
 
