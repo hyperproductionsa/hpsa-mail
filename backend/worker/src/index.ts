@@ -598,8 +598,13 @@ async function api(request: Request, env: Env): Promise<Response> {
       if (input[key as keyof typeof input] !== undefined) { fields.push(column+"=?"); values.push(input[key as keyof typeof input]); }
     }
     if (!fields.length) return fail("No supported changes supplied");
-    fields.push("updated_at=?"); values.push(new Date().toISOString());
-    await env.DB.prepare("UPDATE threads SET "+fields.join(",")+" WHERE id=? AND user_id=?").bind(...values,threadId,userId).run();
+    const now = new Date().toISOString();
+    fields.push("updated_at=?"); values.push(now);
+    await env.DB.batch([
+      env.DB.prepare("UPDATE threads SET "+fields.join(",")+" WHERE id=? AND user_id=?").bind(...values,threadId,userId),
+      env.DB.prepare("INSERT INTO sync_events (user_id,entity_type,entity_id,operation,payload_json,created_at) VALUES (?,'thread',?,'upsert','{}',?)")
+        .bind(userId,threadId,now)
+    ]);
     return json({ ok: true });
   }
 
