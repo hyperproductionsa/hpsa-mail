@@ -121,6 +121,7 @@ async function sendViaBrevoSmtp(
   // BCC recipients are delivered through SMTP RCPT TO. The library also
   // generates a BCC header, so override it with a generic group to protect
   // blind-copy addresses from appearing in the delivered message headers.
+  let smtpResponse = "";
   const mailer = await WorkerMailer.connect({
     host: "smtp-relay.brevo.com",
     port: 587,
