@@ -566,15 +566,21 @@ export default {
     });
 
     const inboundMessageId = email.messageId || message.headers.get("message-id") || "";
-    if (inboundMessageId) {
-      const duplicate = await env.DB.prepare("SELECT id FROM messages WHERE mailbox_id=? AND json_extract(headers_json,'$.messageId')=? LIMIT 1")
-        .bind(mailbox.id,inboundMessageId).first();
-      if (duplicate) {
-        // A prior attempt may have completed local storage but failed while
-        // forwarding. Retry forwarding without creating a second local copy.
-        await message.forward("hyperproductionsa@gmail.com");
-        return;
-      }
+    // Some senders omit Message-ID. A raw-message fingerprint gives those
+    // messages a stable deduplication key as well.
+    const fingerprintBytes = new Uint8Array(await crypto.subtle.digest("SHA-256", raw));
+    const fingerprint = Array.from(fingerprintBytes, byte => byte.toString(16).padStart(2, "0")).join("");
+    const duplicate = await env.DB.prepare(`SELECT id FROM messages
+      WHERE mailbox_id=? AND (
+        (?<>'' AND json_extract(headers_json,'$.messageId')=?) OR
+        json_extract(headers_json,'$.fingerprint')=?
+      ) LIMIT 1`)
+      .bind(mailbox.id,inboundMessageId,inboundMessageId,fingerprint).first();
+    if (duplicate) {
+      // A prior attempt may have completed local storage but failed while
+      // forwarding. Retry the Gmail copy without creating a second local copy.
+      await message.forward("hyperproductionsa@gmail.com");
+      return;
     }
 
     // Archive locally before forwarding. If forwarding fails, Email Routing can
@@ -641,6 +647,7 @@ export default {
 
     const headers = {
       messageId: inboundMessageId,
+      fingerprint,
       inReplyTo: email.inReplyTo || "",
       references,
       date: email.date || "",
