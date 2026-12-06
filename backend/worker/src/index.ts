@@ -392,7 +392,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     const cutoff = new Date(Date.now() - 5 * 60 * 1000).toISOString();
     // A Worker can be terminated between SMTP acceptance and D1 finalization.
     // Mark old in-flight rows as uncertain; never blindly submit them again.
-    await env.DB.prepare("UPDATE outbox SET status='uncertain',last_error='Send did not reach a confirmed final state. Check Sent before retrying.',updated_at=? WHERE user_id=? AND status='processing' AND updated_at<?")
+    await env.DB.prepare("UPDATE outbox SET status='deferred',last_error='Send did not reach a confirmed final state. Check Sent before retrying.',updated_at=? WHERE user_id=? AND status='processing' AND updated_at<?")
       .bind(new Date().toISOString(),userId,cutoff).run();
     const rows = await env.DB.prepare("SELECT id,mailbox_id,thread_id,message_id,provider_message_id,status,attempt_count,last_error,created_at,updated_at,accepted_at FROM outbox WHERE user_id=? ORDER BY created_at DESC LIMIT 100")
       .bind(userId).all();
@@ -473,8 +473,8 @@ async function api(request: Request, env: Env): Promise<Response> {
       return fail("This message is already being processed or has an uncertain delivery result. Check Sent before retrying.",409);
     }
     const outboxId = id();
-    const reserved = await env.DB.prepare("INSERT INTO outbox (id,user_id,mailbox_id,thread_id,message_id,provider_message_id,idempotency_key,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'processing',?,?) ON CONFLICT(idempotency_key) DO NOTHING")
-      .bind(outboxId,userId,input.mailboxId,threadId,messageId,rfcMessageId,idempotencyKey,now,now).run();
+    const reserved = await env.DB.prepare("INSERT INTO outbox (id,user_id,mailbox_id,thread_id,message_id,provider_message_id,idempotency_key,status,created_at,updated_at) VALUES (?,?,?,NULL,NULL,NULL,?,'processing',?,?) ON CONFLICT(idempotency_key) DO NOTHING")
+      .bind(outboxId,userId,input.mailboxId,idempotencyKey,now,now).run();
     if ((reserved.meta?.changes || 0) !== 1) {
       const raced = await env.DB.prepare("SELECT status,thread_id,message_id FROM outbox WHERE idempotency_key=?").bind(idempotencyKey).first<{status:string;thread_id:string|null;message_id:string|null}>();
       if (raced && (raced.status === "accepted" || raced.status === "delivered")) return json({ok:true,duplicate:true,threadId:raced.thread_id,messageId:raced.message_id},202);
@@ -490,7 +490,7 @@ async function api(request: Request, env: Env): Promise<Response> {
       threadingHeaders,
       outgoingAttachments);
     } catch (error) {
-      await env.DB.prepare("UPDATE outbox SET status='uncertain',attempt_count=attempt_count+1,last_error=?,updated_at=? WHERE id=?")
+      await env.DB.prepare("UPDATE outbox SET status='deferred',attempt_count=attempt_count+1,last_error=?,updated_at=? WHERE id=?")
         .bind((error instanceof Error ? error.message : "SMTP delivery failed").slice(0,1000),new Date().toISOString(),outboxId).run();
       console.error(JSON.stringify({ event:"outbound_delivery_failed", outboxId }));
       return fail("Email delivery could not be confirmed. Check Sent before retrying.",502);
@@ -509,7 +509,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     } catch (archiveError) {
       // SMTP has already returned its final 2xx response. Never automatically
       // submit this message again just because the local archive failed.
-      await env.DB.prepare("UPDATE outbox SET status='uncertain',last_error=?,updated_at=? WHERE id=?")
+      await env.DB.prepare("UPDATE outbox SET status='deferred',last_error=?,updated_at=? WHERE id=?")
         .bind("SMTP accepted the message, but the local Sent archive did not complete.",new Date().toISOString(),outboxId).run().catch(() => undefined);
       console.error(JSON.stringify({event:"outbound_archive_failed_after_smtp_accept",outboxId}));
       return fail("The mail server accepted the message, but HPSA Mail could not finish saving it. Do not resend yet.",502);
