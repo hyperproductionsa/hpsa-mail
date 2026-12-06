@@ -414,6 +414,11 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   if (method === "POST" && path === "/api/send") {
     const input = await body<{ mailboxId: string; threadId?: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; bodyText: string; bodyHtml?: string; draftId?: string; attachmentIds?: string[]; idempotencyKey?: string }>(request);
+    if (typeof input.mailboxId !== "string" || !input.mailboxId.trim()) return fail("Sender mailbox is required");
+    if (input.threadId !== undefined && typeof input.threadId !== "string") return fail("Invalid thread ID");
+    if (input.draftId !== undefined && (typeof input.draftId !== "string" || !input.draftId.trim())) return fail("Invalid draft ID");
+    if (input.idempotencyKey !== undefined && (typeof input.idempotencyKey !== "string" || !input.idempotencyKey.trim())) return fail("Invalid idempotency key");
+    if (input.attachmentIds !== undefined && (!Array.isArray(input.attachmentIds) || input.attachmentIds.some(value => typeof value !== "string" || !value.trim()))) return fail("Invalid attachment list");
     const cleanAddresses = (value: unknown): string[] => Array.isArray(value)
       ? [...new Set(value.map(address => typeof address === "string" ? address.trim().toLowerCase() : "").filter(Boolean))]
       : [];
