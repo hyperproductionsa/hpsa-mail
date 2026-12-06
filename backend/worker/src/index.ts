@@ -404,7 +404,10 @@ async function api(request: Request, env: Env): Promise<Response> {
     // Mark old in-flight rows as uncertain; never blindly submit them again.
     await env.DB.prepare("UPDATE outbox SET status='deferred',last_error='Send did not reach a confirmed final state. Check Sent before retrying.',updated_at=? WHERE user_id=? AND status='processing' AND updated_at<?")
       .bind(new Date().toISOString(),userId,cutoff).run();
-    const rows = await env.DB.prepare("SELECT id,mailbox_id,thread_id,message_id,provider_message_id,status,attempt_count,last_error,created_at,updated_at,accepted_at FROM outbox WHERE user_id=? ORDER BY created_at DESC LIMIT 100")
+    const rows = await env.DB.prepare(`SELECT o.id,o.mailbox_id,o.thread_id,o.message_id,o.provider_message_id,
+      o.status,o.attempt_count,o.last_error,o.created_at,o.updated_at,o.accepted_at,
+      (SELECT e.payload_json FROM delivery_events e WHERE e.outbox_id=o.id ORDER BY e.event_at DESC LIMIT 1) AS latest_event_json
+      FROM outbox o WHERE o.user_id=? ORDER BY o.created_at DESC LIMIT 100`)
       .bind(userId).all();
     return json({ sends: rows.results });
   }
