@@ -614,6 +614,8 @@ async function api(request: Request, env: Env): Promise<Response> {
       env.DB.prepare("DELETE FROM attachments WHERE user_id=? AND message_id IN (SELECT id FROM messages WHERE thread_id=? AND user_id=?)")
         .bind(userId,threadId,userId),
       env.DB.prepare("DELETE FROM messages WHERE thread_id=? AND user_id=?").bind(threadId,userId),
+      env.DB.prepare("UPDATE drafts SET thread_id=NULL,updated_at=? WHERE thread_id=? AND user_id=?")
+        .bind(new Date().toISOString(),threadId,userId),
       env.DB.prepare("DELETE FROM sync_events WHERE user_id=? AND entity_type='thread' AND entity_id=?")
         .bind(userId,threadId),
       env.DB.prepare("DELETE FROM threads WHERE id=? AND user_id=?").bind(threadId,userId)
