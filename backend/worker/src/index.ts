@@ -955,6 +955,12 @@ export default {
             .bind(mailbox.user_id,orphan.thread_id,now)
         ]);
       }
+      await env.DB.prepare(`UPDATE messages SET parent_message_id=?
+        WHERE user_id=? AND mailbox_id=? AND parent_message_id IS NULL AND (
+          in_reply_to=? OR EXISTS (
+            SELECT 1 FROM json_each(references_json) r WHERE r.value=?
+          )
+        )`).bind(messageId,mailbox.user_id,mailbox.id,inboundMessageId,inboundMessageId).run();
     }
 
     await message.forward("hyperproductionsa@gmail.com");
