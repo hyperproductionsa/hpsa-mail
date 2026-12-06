@@ -614,15 +614,28 @@ export default {
       ? email.references
       : typeof email.references === "string" ? email.references.split(/\s+/).filter(Boolean) : [];
     const parentMessageId = email.inReplyTo || references[references.length - 1] || "";
-    const parent = parentMessageId
-      ? await env.DB.prepare(`SELECT thread_id FROM messages
-          WHERE user_id=? AND mailbox_id=? AND (
-            json_extract(headers_json,'$.messageId')=? OR
-            EXISTS (SELECT 1 FROM json_each(json_extract(headers_json,'$.references')) WHERE value=?)
-          ) LIMIT 1`)
-          .bind(mailbox.user_id, mailbox.id, parentMessageId, parentMessageId)
-          .first<{thread_id:string}>()
-      : null;
+    let parent: { thread_id: string } | null = null;
+    if (parentMessageId) {
+      // Prefer the exact In-Reply-To target. Only fall back to a References
+      // match when that direct parent has not arrived or is not in this mailbox.
+      parent = await env.DB.prepare(`SELECT thread_id FROM messages
+        WHERE user_id=? AND mailbox_id=?
+          AND json_extract(headers_json,'$.messageId')=?
+        LIMIT 1`)
+        .bind(mailbox.user_id, mailbox.id, parentMessageId)
+        .first<{thread_id:string}>();
+      if (!parent) {
+        parent = await env.DB.prepare(`SELECT thread_id FROM messages
+          WHERE user_id=? AND mailbox_id=?
+            AND EXISTS (
+              SELECT 1 FROM json_each(json_extract(headers_json,'$.references'))
+              WHERE value=?
+            )
+          LIMIT 1`)
+          .bind(mailbox.user_id, mailbox.id, parentMessageId)
+          .first<{thread_id:string}>();
+      }
+    }
     const threadId = parent?.thread_id || id();
 
     const attachmentMetadata: Array<{id:string;name:string;contentType:string;size:number}> = [];
