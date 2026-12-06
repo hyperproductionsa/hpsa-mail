@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LabelImportant
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Videocam
@@ -221,7 +222,7 @@ private val initialThreads = listOf(
 
 private data class RecipientContact(val name: String, val email: String)
 
-private enum class MailScreen { Inbox, Thread, Compose }
+private enum class MailScreen { Inbox, Thread, Compose, Settings }
 private enum class ComposeMode { New, Reply, ReplyAll, Forward }
 
 private fun mailThreadFromSummary(row: JSONObject): MailThread {
@@ -418,8 +419,21 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun HpsaMailApp() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val preferences = remember { context.getSharedPreferences("hpsa_mail_settings", android.content.Context.MODE_PRIVATE) }
+    var themeMode by remember { mutableStateOf(preferences.getString("theme_mode", "system") ?: "system") }
+    var notificationsEnabled by remember {
+        mutableStateOf(preferences.getBoolean("notifications_enabled", true))
+    }
+    var syncIntervalMinutes by remember {
+        mutableIntStateOf(preferences.getInt("sync_interval_minutes", 15).coerceIn(15, 60))
+    }
     val systemDark = isSystemInDarkTheme()
-    val dark = systemDark
+    val dark = when (themeMode) {
+        "light" -> false
+        "dark" -> true
+        else -> systemDark
+    }
     val accent = if (dark) HpsaYellow else HpsaYellowLightMode
     val scheme = if (dark) {
         darkColorScheme(
@@ -446,13 +460,12 @@ private fun HpsaMailApp() {
     }
 
     MaterialTheme(colorScheme = scheme) {
-        val context = androidx.compose.ui.platform.LocalContext.current
         val scope = rememberCoroutineScope()
         val notificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
             contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
         ) { }
         var authenticated by remember { mutableStateOf(MailApi.hasSession(context)) }
-        LaunchedEffect(authenticated) {
+        LaunchedEffect(authenticated, syncIntervalMinutes, notificationsEnabled) {
             val workManager = androidx.work.WorkManager.getInstance(context)
             if (authenticated) {
                 val syncPreferences = context.getSharedPreferences("hpsa_mail_sync", android.content.Context.MODE_PRIVATE)
@@ -462,15 +475,15 @@ private fun HpsaMailApp() {
                         val syncConstraints = androidx.work.Constraints.Builder()
                     .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
                     .build()
-                val syncRequest = androidx.work.PeriodicWorkRequestBuilder<MailSyncWorker>(15, java.util.concurrent.TimeUnit.MINUTES)
-                    .setConstraints(syncConstraints)
-                    .build()
+                val syncRequest = androidx.work.PeriodicWorkRequestBuilder<MailSyncWorker>(
+                    syncIntervalMinutes.toLong(), java.util.concurrent.TimeUnit.MINUTES
+                ).setConstraints(syncConstraints).build()
                 workManager.enqueueUniquePeriodicWork(
                     "hpsa-mail-background-sync",
-                    androidx.work.ExistingPeriodicWorkPolicy.KEEP,
+                    androidx.work.ExistingPeriodicWorkPolicy.UPDATE,
                     syncRequest
                 )
-                if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                if (notificationsEnabled && android.os.Build.VERSION.SDK_INT >= 33 &&
                     androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED
                 ) {
@@ -571,6 +584,7 @@ private fun HpsaMailApp() {
             screen = when (screen) {
                 MailScreen.Compose -> if (composeMode != ComposeMode.New) MailScreen.Thread else MailScreen.Inbox
                 MailScreen.Thread -> MailScreen.Inbox
+                MailScreen.Settings -> MailScreen.Inbox
                 MailScreen.Inbox -> MailScreen.Inbox
             }
         }
@@ -594,6 +608,7 @@ private fun HpsaMailApp() {
                     searchQuery = inboxSearchQuery,
                     onSearchChange = { inboxSearchQuery = it },
                     onFolderChange = { selectedFolder = it },
+                    onOpenSettings = { screen = MailScreen.Settings },
                     onBulkAction = { indices, action ->
                         val targets = indices.distinct().filter {
                             it in threads.indices && !threads[it].id.orEmpty().startsWith("draft:")
@@ -796,6 +811,24 @@ private fun HpsaMailApp() {
                         }
                     }
                 )
+                MailScreen.Settings -> SettingsScreen(
+                    themeMode = themeMode,
+                    onThemeModeChange = {
+                        themeMode = it
+                        preferences.edit().putString("theme_mode", it).apply()
+                    },
+                    notificationsEnabled = notificationsEnabled,
+                    onNotificationsChange = {
+                        notificationsEnabled = it
+                        preferences.edit().putBoolean("notifications_enabled", it).apply()
+                    },
+                    syncIntervalMinutes = syncIntervalMinutes,
+                    onSyncIntervalChange = {
+                        syncIntervalMinutes = it.coerceIn(15, 60)
+                        preferences.edit().putInt("sync_interval_minutes", syncIntervalMinutes).apply()
+                    },
+                    onBack = { screen = MailScreen.Inbox }
+                )
                 MailScreen.Compose -> ComposeScreen(
                     mode = composeMode,
                     draft = selectedDraft,
@@ -864,6 +897,7 @@ private fun InboxScreen(
     searchQuery: String,
     onSearchChange: (String) -> Unit,
     onFolderChange: (String) -> Unit,
+    onOpenSettings: () -> Unit,
     onBulkAction: (List<Int>, String) -> Unit,
     onOpen: (Int) -> Unit,
     onCompose: () -> Unit,
@@ -1108,6 +1142,14 @@ private fun InboxScreen(
                                             .background(Color(0xFF2E9D61)))
                                         Text("Worker connected", Modifier.padding(start = 8.dp).weight(1f),
                                             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    TextButton(
+                                        onClick = { accountOpen = false; onOpenSettings() },
+                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                                    ) {
+                                        Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Settings", color = MaterialTheme.colorScheme.onSurface)
                                     }
                                     TextButton(
                                         onClick = { accountOpen = false; onSignOut() },
