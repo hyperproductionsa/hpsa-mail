@@ -1000,6 +1000,7 @@ private fun InboxScreen(
     val scope = rememberCoroutineScope()
     val folders = listOf("Inbox", "Starred", "Important", "Sent", "Drafts", "Archive", "Spam", "Trash")
     var bulkMenuOpen by remember { mutableStateOf(false) }
+    var confirmBulkPermanentDelete by remember { mutableStateOf(false) }
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
     LaunchedEffect(threads) { selected = emptySet() }
 
@@ -1117,7 +1118,7 @@ private fun InboxScreen(
                                         onClick = { bulkMenuOpen = false; onBulkAction(selected.toList(), "spam"); selected = emptySet() })
                                 } else {
                                     DropdownMenuItem(text = { Text("Delete permanently") }, leadingIcon = { Icon(Icons.Default.DeleteForever, null) },
-                                        onClick = { bulkMenuOpen = false; onBulkAction(selected.toList(), "delete_permanently"); selected = emptySet() })
+                                        onClick = { bulkMenuOpen = false; confirmBulkPermanentDelete = true })
                                 }
                             }
                         }
@@ -1343,6 +1344,23 @@ private fun InboxScreen(
                     }
                 }
             }
+            if (confirmBulkPermanentDelete) {
+                AlertDialog(
+                    onDismissRequest = { confirmBulkPermanentDelete = false },
+                    title = { Text("Delete permanently?") },
+                    text = { Text("Permanently delete ${selected.size} selected conversation(s). This cannot be undone.") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmBulkPermanentDelete = false
+                            onBulkAction(selected.toList(), "delete_permanently")
+                            selected = emptySet()
+                        }) { Text("Delete permanently") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmBulkPermanentDelete = false }) { Text("Cancel") }
+                    }
+                )
+            }
             ExtendedFloatingActionButton(
                 onClick = onCompose,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 86.dp),
@@ -1374,6 +1392,7 @@ private fun ThreadScreen(
     onMarkSpam: () -> Unit,
     onDownloadAttachment: (MailAttachment) -> Unit
 ) {
+    var confirmPermanentDelete by remember(thread) { mutableStateOf(false) }
     val initiallyExpanded = remember(thread) {
         val lastSent = thread.messages.indexOfLast { it.sender == "Me" }
         setOf(if (lastSent >= 0) lastSent else thread.messages.lastIndex)
@@ -1403,7 +1422,7 @@ private fun ThreadScreen(
                 IconButton(onClick = onRestore) {
                     Icon(Icons.Default.Inbox, contentDescription = "Restore thread")
                 }
-                IconButton(onClick = onDeletePermanently) {
+                IconButton(onClick = { confirmPermanentDelete = true }) {
                     Icon(Icons.Default.DeleteForever, contentDescription = "Delete permanently")
                 }
             } else {
@@ -1537,6 +1556,22 @@ private fun ThreadScreen(
                 }
                 Spacer(Modifier.height(4.dp))
             }
+        }
+        if (confirmPermanentDelete) {
+            AlertDialog(
+                onDismissRequest = { confirmPermanentDelete = false },
+                title = { Text("Delete permanently?") },
+                text = { Text("This conversation and its stored attachments will be permanently deleted. This cannot be undone.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmPermanentDelete = false
+                        onDeletePermanently()
+                    }) { Text("Delete permanently") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmPermanentDelete = false }) { Text("Cancel") }
+                }
+            )
         }
         Row(
             Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
