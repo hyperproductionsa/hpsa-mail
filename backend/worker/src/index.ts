@@ -614,7 +614,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (!object) return fail("Attachment content not found",404);
     const headers = new Headers({
       "content-type":row.content_type,
-      "content-disposition":'attachment; filename="'+row.file_name.replace(/["\r\n]/g,"")+'"',
+      "content-disposition":(row.is_inline ? "inline" : "attachment")+'; filename="'+row.file_name.replace(/["\r\n]/g,"")+'"',
       "cache-control":"private, no-store"
     });
     if (row.content_id) headers.set("x-hpsa-content-id",row.content_id);
@@ -810,7 +810,7 @@ export default {
     if (parent) {
       statements.unshift(env.DB.prepare(`UPDATE threads SET
         subject=?,snippet=?,last_message_at=?,message_count=message_count+1,is_read=0,
-        folder_key='inbox',is_archived=0,updated_at=?
+        folder_key='inbox',is_archived=0,is_trashed=0,updated_at=?
         WHERE id=? AND user_id=? AND mailbox_id=?`).bind(subject, snippet, receivedAt, now, threadId, mailbox.user_id, mailbox.id));
     } else {
       statements.unshift(env.DB.prepare(`INSERT INTO threads
@@ -870,11 +870,11 @@ export default {
             last_message_at=(SELECT MAX(COALESCE(sent_at,received_at)) FROM messages WHERE thread_id=?),
             is_starred=MAX(is_starred,COALESCE((SELECT is_starred FROM threads WHERE id=?),0)),
             is_important=MAX(is_important,COALESCE((SELECT is_important FROM threads WHERE id=?),0)),
-            is_read=0,folder_key='inbox',is_archived=0,updated_at=?
+            is_read=0,folder_key='inbox',is_archived=0,is_trashed=0,updated_at=?
             WHERE id=? AND user_id=? AND mailbox_id=?`)
             .bind(threadId,threadId,orphan.thread_id,orphan.thread_id,new Date().toISOString(),threadId,mailbox.user_id,mailbox.id),
-          env.DB.prepare("DELETE FROM threads WHERE id=? AND user_id=? AND mailbox_id=?")
-            .bind(orphan.thread_id,mailbox.user_id,mailbox.id)
+          env.DB.prepare("UPDATE threads SET is_archived=1,is_starred=0,is_important=0,message_count=0,updated_at=? WHERE id=? AND user_id=? AND mailbox_id=?")
+            .bind(new Date().toISOString(),orphan.thread_id,mailbox.user_id,mailbox.id)
         ]);
       }
     }
