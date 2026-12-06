@@ -724,16 +724,19 @@ export default {
     // hash raw MIME as a fallback: transit headers can change on redelivery,
     // and messages without Message-ID must not be treated as duplicates.
     const duplicate = inboundMessageId
-      ? await env.DB.prepare(`SELECT id FROM messages
+      ? await env.DB.prepare(`SELECT id,ingestion_status FROM messages
           WHERE mailbox_id=? AND (
             json_extract(headers_json,'$.messageId')=? OR message_id=?
           ) LIMIT 1`)
-          .bind(mailbox.id,inboundMessageId,inboundMessageId).first()
+          .bind(mailbox.id,inboundMessageId,inboundMessageId).first<{id:string;ingestion_status:string}>()
       : null;
     if (duplicate) {
-      // A prior attempt may have completed local storage but failed while
-      // forwarding. Retry the Gmail copy without creating a second local copy.
+      // If the prior invocation completed the Gmail forward, a sender retry
+      // must not forward a second copy. Otherwise retry the unfinished step.
+      if (duplicate.ingestion_status === "complete") return;
       await message.forward("hyperproductionsa@gmail.com");
+      await env.DB.prepare("UPDATE messages SET ingestion_status='complete' WHERE id=? AND user_id=?")
+        .bind(duplicate.id,mailbox.user_id).run();
       return;
     }
 
@@ -941,5 +944,7 @@ export default {
     }
 
     await message.forward("hyperproductionsa@gmail.com");
+    await env.DB.prepare("UPDATE messages SET ingestion_status='complete' WHERE id=? AND user_id=?")
+      .bind(messageId,mailbox.user_id).run();
   }
 };
