@@ -28,10 +28,10 @@ class MailSyncWorker(
         if (!MailApi.hasSession(context)) return@withContext Result.success()
 
         val preferences = context.getSharedPreferences("hpsa_mail_sync", Context.MODE_PRIVATE)
-        val since = preferences.getString("last_sync_at", null) ?: Instant.now().toString()
+        val cursor = preferences.getString("last_sync_cursor", "").orEmpty()
 
         try {
-            val response = MailApi.sync(context, since)
+            val response = MailApi.sync(context, cursor)
             val changes = response.optJSONArray("changes")
             if (changes != null) {
                 for (index in 0 until changes.length()) {
@@ -45,8 +45,9 @@ class MailSyncWorker(
                     if (threadId.isNotBlank()) preferences.edit().putInt("message_count_$threadId", messageCount).apply()
                 }
             }
+            val nextCursor = response.optString("nextCursor", cursor)
             preferences.edit()
-                .putString("last_sync_at", response.optString("serverTime").ifBlank { Instant.now().toString() })
+                .putString("last_sync_cursor", nextCursor)
                 .apply()
             Result.success()
         } catch (_: Exception) {
