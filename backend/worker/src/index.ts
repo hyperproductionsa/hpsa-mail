@@ -564,7 +564,7 @@ async function api(request: Request, env: Env): Promise<Response> {
         env.DB.prepare("INSERT INTO threads (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key,updated_at) VALUES (?,?,?,?,?,?,1,1,'sent',?) ON CONFLICT(id) DO UPDATE SET snippet=excluded.snippet,last_message_at=excluded.last_message_at,message_count=threads.message_count+1,updated_at=excluded.updated_at")
           .bind(threadId,userId,input.mailboxId,subject || "(no subject)",bodyText.slice(0,180),now,now),
         env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,provider_message_id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,sent_at,is_read,headers_json,attachment_json,message_id,in_reply_to,references_json,parent_message_id,direction,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,'outbound',?)")
-          .bind(messageId,userId,threadId,input.mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(to),JSON.stringify(cc),JSON.stringify(bcc),subject,bodyText,bodyHtml,now,JSON.stringify({messageId:rfcMessageId,inReplyTo:threadingHeaders.inReplyTo || "",references:threadingHeaders.references}),JSON.stringify(attachmentRows.results.map(row => ({id:row.id,name:row.file_name,contentType:row.content_type,size:row.size_bytes}))),rfcMessageId,threadingHeaders.inReplyTo || null,JSON.stringify(threadingHeaders.references),parentMessageRowId,now),
+          .bind(messageId,userId,threadId,input.mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(to),JSON.stringify(cc),JSON.stringify(bcc),subject,bodyText,bodyHtml,now,JSON.stringify({messageId:rfcMessageId,inReplyTo:threadingHeaders.inReplyTo || "",references:threadingHeaders.references}),JSON.stringify(attachmentRows.results.map(row => ({id:row.id,name:row.file_name,contentType:row.content_type,size:row.size_bytes,contentId:row.content_id,inline:!!row.is_inline}))),rfcMessageId,threadingHeaders.inReplyTo || null,JSON.stringify(threadingHeaders.references),parentMessageRowId,now),
         ...[
           ...to.map((email,index) => env.DB.prepare("INSERT INTO message_recipients (id,message_id,recipient_type,email,display_name,position,created_at) VALUES (?,?,?,?,?,?,?)").bind(id(),messageId,"to",email,"",index,now)),
           ...cc.map((email,index) => env.DB.prepare("INSERT INTO message_recipients (id,message_id,recipient_type,email,display_name,position,created_at) VALUES (?,?,?,?,?,?,?)").bind(id(),messageId,"cc",email,"",index,now)),
@@ -806,7 +806,7 @@ export default {
     }
     const threadId = parent?.thread_id || id();
 
-    const attachmentMetadata: Array<{id:string;name:string;contentType:string;size:number;contentId?:string|null;disposition?:string|null}> = [];
+    const attachmentMetadata: Array<{id:string;name:string;contentType:string;size:number;contentId?:string|null;disposition?:string|null;related?:boolean}> = [];
     const statements: D1PreparedStatement[] = [];
     const attachmentStatements: D1PreparedStatement[] = [];
     await env.ATTACHMENTS.put(rawKey, raw, {
@@ -832,7 +832,8 @@ export default {
         attachmentMetadata.push({
           id: attachmentId, name: fileName, contentType, size,
           contentId: attachment.contentId || null,
-          disposition: attachment.disposition || null
+          disposition: attachment.disposition || null,
+          related: !!attachment.related
         });
         attachmentStatements.push(env.DB.prepare(`INSERT INTO attachments
           (id,user_id,object_key,file_name,content_type,size_bytes,created_at,message_id,
