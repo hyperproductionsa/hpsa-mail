@@ -595,6 +595,42 @@ async function api(request: Request, env: Env): Promise<Response> {
     return json({ ok: true, threadId, messageId, rfcMessageId, idempotencyKey, smtpAccepted: true, smtpResponse }, 202);
   }
 
+  if (method === "DELETE" && path.startsWith("/api/threads/")) {
+    const threadId = routeId(path,"/api/threads/");
+    const thread = await env.DB.prepare("SELECT id FROM threads WHERE id=? AND user_id=?")
+      .bind(threadId,userId).first<{id:string}>();
+    if (!thread) return fail("Thread not found",404);
+
+    const messageRows = await env.DB.prepare("SELECT id,raw_object_key FROM messages WHERE thread_id=? AND user_id=?")
+      .bind(threadId,userId).all<{id:string;raw_object_key:string|null}>();
+    const messageIds = messageRows.results.map(row => row.id);
+    const attachmentRows = messageIds.length
+      ? await env.DB.prepare("SELECT object_key FROM attachments WHERE user_id=? AND message_id IN (" +
+          messageIds.map(() => "?").join(",") + ")")
+          .bind(userId,...messageIds).all<{object_key:string}>()
+      : { results: [] as Array<{object_key:string}> };
+
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM message_recipients WHERE message_id IN (SELECT id FROM messages WHERE thread_id=? AND user_id=?)")
+        .bind(threadId,userId),
+      env.DB.prepare("DELETE FROM attachments WHERE user_id=? AND message_id IN (SELECT id FROM messages WHERE thread_id=? AND user_id=?)")
+        .bind(userId,threadId,userId),
+      env.DB.prepare("DELETE FROM messages WHERE thread_id=? AND user_id=?").bind(threadId,userId),
+      env.DB.prepare("DELETE FROM sync_events WHERE user_id=? AND entity_type='thread' AND entity_id=?")
+        .bind(userId,threadId),
+      env.DB.prepare("DELETE FROM threads WHERE id=? AND user_id=?").bind(threadId,userId)
+    ]);
+
+    const objectKeys = [
+      ...messageRows.results.map(row => row.raw_object_key).filter((key): key is string => !!key),
+      ...attachmentRows.results.map(row => row.object_key)
+    ];
+    const cleanup = await Promise.allSettled(objectKeys.map(key => env.ATTACHMENTS.delete(key)));
+    const failedCleanup = cleanup.filter(result => result.status === "rejected").length;
+    if (failedCleanup) console.error(JSON.stringify({ event:"thread_object_cleanup_incomplete", threadId, failedCleanup }));
+    return json({ ok:true, permanentlyDeleted:true });
+  }
+
   if (method === "PATCH" && path.startsWith("/api/threads/")) {
     const threadId = routeId(path,"/api/threads/");
     const input = await body<{ isRead?: boolean; isStarred?: boolean; isImportant?: boolean; isArchived?: boolean; isTrashed?: boolean; folderKey?: string }>(request);
