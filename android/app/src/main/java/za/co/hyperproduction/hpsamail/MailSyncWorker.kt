@@ -41,7 +41,12 @@ class MailSyncWorker(
                         val threadId = item.optString("id")
                         val messageCount = item.optInt("message_count")
                         val previousCount = preferences.getInt("message_count_$threadId", 0)
-                        if (messageCount > previousCount && item.optInt("is_read") == 0 && item.optString("folder_key") == "inbox") {
+                        if (messageCount > previousCount &&
+                            item.optInt("is_read") == 0 &&
+                            item.optInt("is_archived") == 0 &&
+                            item.optInt("is_trashed") == 0 &&
+                            item.optString("folder_key") == "inbox"
+                        ) {
                             notifyNewMail(context, item)
                         }
                         if (threadId.isNotBlank()) preferences.edit().putInt("message_count_$threadId", messageCount).apply()
