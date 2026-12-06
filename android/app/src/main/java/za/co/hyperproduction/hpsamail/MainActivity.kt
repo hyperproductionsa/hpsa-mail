@@ -1177,6 +1177,7 @@ private fun ThreadScreen(
     }
     var expanded by remember(thread) { mutableStateOf(initiallyExpanded) }
     val quotedLabelColor = if (isSystemInDarkTheme()) Color(0xFFC4C7C5) else Color(0xFF444746)
+    val htmlBodyColor = MaterialTheme.colorScheme.onSurface
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().height(72.dp).background(MaterialTheme.colorScheme.surface).padding(horizontal = 12.dp),
@@ -1238,10 +1239,10 @@ private fun ThreadScreen(
                                     android.widget.TextView(viewContext).apply {
                                         textSize = 14f
                                         setTextColor(android.graphics.Color.argb(
-                                            (MaterialTheme.colorScheme.onSurface.alpha * 255).toInt(),
-                                            (MaterialTheme.colorScheme.onSurface.red * 255).toInt(),
-                                            (MaterialTheme.colorScheme.onSurface.green * 255).toInt(),
-                                            (MaterialTheme.colorScheme.onSurface.blue * 255).toInt()
+                                            (htmlBodyColor.alpha * 255).toInt(),
+                                            (htmlBodyColor.red * 255).toInt(),
+                                            (htmlBodyColor.green * 255).toInt(),
+                                            (htmlBodyColor.blue * 255).toInt()
                                         ))
                                         setLineSpacing(0f, 1.35f)
                                     }
