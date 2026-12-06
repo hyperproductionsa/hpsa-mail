@@ -581,8 +581,8 @@ async function api(request: Request, env: Env): Promise<Response> {
     } catch (archiveError) {
       // SMTP has already returned its final 2xx response. Never automatically
       // submit this message again just because the local archive failed.
-      await env.DB.prepare("UPDATE outbox SET status='deferred',last_error=?,updated_at=? WHERE id=?")
-        .bind("SMTP accepted the message, but the local Sent archive did not complete.",new Date().toISOString(),outboxId).run().catch(() => undefined);
+      await env.DB.prepare("UPDATE outbox SET status='deferred',provider_message_id=?,last_error=?,updated_at=? WHERE id=?")
+        .bind(rfcMessageId,("SMTP accepted the message, but the local Sent archive did not complete. Server response: "+smtpResponse).slice(0,1000),new Date().toISOString(),outboxId).run().catch(() => undefined);
       console.error(JSON.stringify({event:"outbound_archive_failed_after_smtp_accept",outboxId}));
       return fail("The mail server accepted the message, but HPSA Mail could not finish saving it. Do not resend yet.",502);
     }
