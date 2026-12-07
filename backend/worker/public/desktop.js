@@ -1,6 +1,6 @@
 import { api, esc, dateLabel } from "./app.js";
+import { icon } from "./icons.js";
 const folders=[["inbox","Inbox","inbox"],["starred","Starred","star"],["important","Important","tag"],["sent","Sent","send"],["trash","Trash","trash"]];
-const icon=(name,extra="")=>`<span class="ui-icon ${extra}" style="--icon:url(/icons/${name}.svg)" aria-hidden="true"></span>`;
 export function mountDesktop(root,state) {
  root.innerHTML=`
  <header class="d-top"><div class="d-brand">HPSA <span>Mail</span></div><div class="d-top-right"><span>${esc(state.me.email)}</span><button class="d-plain" id="d-signout">Sign out</button></div></header>

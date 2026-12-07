@@ -1,6 +1,6 @@
 import { api, esc, dateLabel } from "./app.js";
+import { icon } from "./icons.js";
 const folders=[["inbox","Inbox","inbox"],["starred","Starred","star"],["important","Important","tag"],["sent","Sent","send"],["trash","Trash","trash"]];
-const icon=(name,extra="")=>`<span class="ui-icon ${extra}" style="--icon:url(/icons/${name}.svg)" aria-hidden="true"></span>`;
 export function mountMobile(root,state) {
  root.innerHTML=`
  <header class="m-top"><button class="m-icon" id="m-menu" aria-label="Menu">${icon("menu")}</button><div class="m-search"><input id="m-search" type="search" placeholder="Search in emails"></div><button class="m-avatar" id="m-account" aria-label="Account">${esc((state.me.email||"H").slice(0,1).toUpperCase())}</button></header>
