@@ -277,6 +277,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (!mailbox) return fail("Mailbox not found",404);
     const folderFilter = folder === "starred" ? "t.is_starred=1 AND t.is_trashed=0"
       : folder === "important" ? "t.is_important=1 AND t.is_trashed=0"
+      : folder === "archive" ? "t.is_archived=1 AND t.is_trashed=0"
       : folder === "sent" ? "EXISTS (SELECT 1 FROM messages sent_message WHERE sent_message.thread_id=t.id AND sent_message.sent_at IS NOT NULL) AND t.is_trashed=0"
       : folder === "trash" ? "t.is_trashed=1"
       : folder === "spam" ? "t.folder_key='spam' AND t.is_trashed=0"
