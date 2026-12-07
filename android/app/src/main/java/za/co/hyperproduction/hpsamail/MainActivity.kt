@@ -454,6 +454,7 @@ private fun LoginScreen(
 ) {
     var email by remember { mutableStateOf("contact@hyperproduction.co.za") }
     var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
     var setupKey by remember { mutableStateOf("") }
     var registering by remember(setupAvailable) { mutableStateOf(setupAvailable) }
     var resetting by remember { mutableStateOf(false) }
@@ -476,6 +477,16 @@ private fun LoginScreen(
             OutlinedTextField(setupKey, { setupKey = it }, Modifier.fillMaxWidth(), label = { Text("Setup API key") },
                 singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
         }
+        if (resetting) {
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(confirmPassword, { confirmPassword = it }, Modifier.fillMaxWidth(),
+                label = { Text("Confirm new password") }, singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+            if (confirmPassword.isNotBlank() && confirmPassword != password) {
+                Text("Passwords do not match.", color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        }
         if (error.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -488,12 +499,13 @@ private fun LoginScreen(
             },
             Modifier.fillMaxWidth(),
             enabled = !busy && email.isNotBlank() && password.length >= (if (registering || resetting) 12 else 1) &&
-                (!(registering || resetting) || setupKey.isNotBlank())
+                (!(registering || resetting) || setupKey.isNotBlank()) &&
+                (!resetting || (confirmPassword.isNotBlank() && confirmPassword == password))
         ) {
             Text(if (busy) "Please wait…" else if (resetting) "Update password" else if (registering) "Set up owner account" else "Sign in")
         }
         if (resetting) {
-            TextButton(onClick = { resetting = false; password = ""; setupKey = "" },
+            TextButton(onClick = { resetting = false; password = ""; confirmPassword = ""; setupKey = "" },
                 Modifier.align(Alignment.CenterHorizontally)) { Text("Back to sign in") }
         } else if (setupAvailable) {
             TextButton(onClick = { registering = !registering }, Modifier.align(Alignment.CenterHorizontally)) {
@@ -501,7 +513,7 @@ private fun LoginScreen(
             }
         }
         if (!registering && !resetting) {
-            TextButton(onClick = { resetting = true; password = ""; setupKey = "" },
+            TextButton(onClick = { resetting = true; password = ""; confirmPassword = ""; setupKey = "" },
                 Modifier.align(Alignment.CenterHorizontally)) { Text("Change password using setup API key") }
         }
         Text(
