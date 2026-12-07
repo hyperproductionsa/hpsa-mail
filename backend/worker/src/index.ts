@@ -507,6 +507,17 @@ async function api(request: Request, env: Env): Promise<Response> {
     return json({ id: attachmentId, name: fileName, contentType, size: file.size },201);
   }
 
+  if (method === "DELETE" && path.startsWith("/api/attachments/")) {
+    const attachmentId = routeId(path,"/api/attachments/");
+    const row = await env.DB.prepare("SELECT object_key FROM attachments WHERE id=? AND user_id=? AND draft_id IS NULL AND message_id IS NULL")
+      .bind(attachmentId,userId).first<{object_key:string}>();
+    if (!row) return fail("Temporary attachment not found",404);
+    await env.ATTACHMENTS.delete(row.object_key);
+    await env.DB.prepare("DELETE FROM attachments WHERE id=? AND user_id=? AND draft_id IS NULL AND message_id IS NULL")
+      .bind(attachmentId,userId).run();
+    return json({ ok: true });
+  }
+
   if (method === "GET" && path.startsWith("/api/attachments/")) {
     const attachmentId = routeId(path,"/api/attachments/");
     const row = await env.DB.prepare("SELECT object_key,file_name,content_type FROM attachments WHERE id=? AND user_id=?").bind(attachmentId,userId).first<{object_key:string;file_name:string;content_type:string}>();
@@ -547,26 +558,25 @@ export default {
 
     if (!mailbox) {
       await message.forward("hyperproductionsa@gmail.com");
-
-    const inboundMessageId = email.messageId || message.headers.get("message-id") || "";
-    if (inboundMessageId) {
-      const duplicate = await env.DB.prepare("SELECT id FROM messages WHERE mailbox_id=? AND json_extract(headers_json,'$.messageId')=? LIMIT 1")
-        .bind(mailbox.id,inboundMessageId).first();
-      if (duplicate) return;
-    }
       return;
     }
 
-    // Read the one-shot stream once; the same bytes are parsed and archived.
+    // Read the one-shot stream once; parse before checking the RFC Message-ID.
     const raw = await new Response(message.raw).arrayBuffer();
     const email = await PostalMime.parse(raw, {
       maxNestingDepth: 50,
       maxPartCount: 1000,
       maxRfc822NestingDepth: 3
     });
+    const inboundMessageId = email.messageId || message.headers.get("message-id") || "";
 
-    // Keep the Gmail copy independent from the app's D1/R2 archive.
+    // Keep the Gmail copy independent from the app's D1/R2 archive, including duplicates.
     await message.forward("hyperproductionsa@gmail.com");
+    if (inboundMessageId) {
+      const duplicate = await env.DB.prepare("SELECT id FROM messages WHERE mailbox_id=? AND json_extract(headers_json,'$.messageId')=? LIMIT 1")
+        .bind(mailbox.id,inboundMessageId).first();
+      if (duplicate) return;
+    }
 
     const now = new Date().toISOString();
     const receivedAt = email.date && !Number.isNaN(Date.parse(email.date))

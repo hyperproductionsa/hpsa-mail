@@ -2,3 +2,5 @@
 /* Repository SVG icon system */
 .ui-icon{display:inline-block;width:20px;height:20px;flex:0 0 20px;background-color:currentColor;-webkit-mask:var(--icon) center/contain no-repeat;mask:var(--icon) center/contain no-repeat;}
 .m-icon{display:inline-flex;align-items:center;justify-content:center}.m-folder{display:inline-flex;align-items:center;gap:7px}.m-folder .ui-icon{width:16px;height:16px;flex-basis:16px}.m-fab .ui-icon{width:24px;height:24px;flex-basis:24px}.m-send{display:inline-flex;align-items:center;gap:8px}.m-send .ui-icon{width:17px;height:17px;flex-basis:17px}
+
+.m-top .m-search{min-width:0}.m-top #m-refresh{flex:0 0 38px}.m-thread-row{min-width:0}.m-thread-row .m-thread{min-width:0}.m-thread-row .m-thread strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.m-attach-row{display:flex;align-items:center;gap:10px;margin-top:14px}.m-attach-row>span{font-size:12px;color:var(--muted)}.m-compose-fields .m-attach-button{display:inline-flex;align-items:center;gap:8px}.m-compose-fields .m-attach-button .ui-icon{width:17px;height:17px}.m-compose-view.show-options .m-compose-fields label:nth-child(n+3){background:#111}

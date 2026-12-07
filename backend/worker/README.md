@@ -1,6 +1,6 @@
 # HPSA Mail API Worker
 
-Cloudflare Worker source for the HPSA Mail Android client.
+Cloudflare Worker source for HPSA Mail's browser webmail and Android client.
 
 ## Responsibilities
 
@@ -60,7 +60,7 @@ After D1 and R2 are created and the secrets are configured:
 npx wrangler deploy
 ```
 
-Configure the Worker Email Routing destination for the mail domain after deployment. Inbound mail is retained as raw RFC 822 content in R2; MIME parsing and attachment extraction are a separate processing stage.
+Configure the Worker Email Routing destination for the mail domain after deployment. Inbound mail is parsed by PostalMime in the Worker. The original RFC 822 message and extracted MIME attachments are stored privately in R2, with message and attachment metadata recorded in D1. Outbound attachments are loaded from R2 and sent through Brevo SMTP. The browser clients support authenticated attachment upload, download, and removal of unsent temporary uploads. Uploads are limited to 20 MB per file, 20 attachments per message, and 20 MB combined per outgoing message; inbound extraction is capped at 50 attachments per message.
 
 ## API
 
@@ -70,7 +70,7 @@ Configure the Worker Email Routing destination for the mail domain after deploym
 - `GET /api/contacts?q=`, `POST /api/contacts`, `DELETE /api/contacts/:id`
 - `GET /api/drafts`, `POST /api/drafts`, `DELETE /api/drafts/:id`
 - `POST /api/send`
-- `POST /api/attachments`, `GET /api/attachments/:id`
+- `POST /api/attachments`, `GET /api/attachments/:id`, `DELETE /api/attachments/:id` (temporary uploads only)
 - `GET /api/sync?since=`, `POST /api/device-tokens`
 - `GET /health`
 

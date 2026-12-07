@@ -3,3 +3,5 @@
 .ui-icon{display:inline-block;width:20px;height:20px;flex:0 0 20px;background-color:currentColor;-webkit-mask:var(--icon) center/contain no-repeat;mask:var(--icon) center/contain no-repeat;}
 .d-compose .ui-icon{width:19px;height:19px;flex-basis:19px}.d-compose{display:flex;align-items:center;justify-content:center;gap:10px}
 .d-folder{display:flex;align-items:center;gap:14px}.d-folder .ui-icon{width:18px;height:18px;flex-basis:18px}
+
+.d-top{justify-content:flex-start;gap:12px}.d-brand{margin-right:auto}.d-shell.nav-hidden{grid-template-columns:0 minmax(300px,390px) minmax(0,1fr)}.d-shell.nav-hidden .d-sidebar{display:none}.d-reader-back{margin-right:auto}
