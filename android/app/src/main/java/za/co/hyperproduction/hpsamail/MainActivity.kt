@@ -471,6 +471,7 @@ private fun HpsaMailApp() {
             val workManager = androidx.work.WorkManager.getInstance(context)
             if (authenticated) {
                 val syncPreferences = MailApi.accountPreferences(context, "hpsa_mail_sync")
+                    ?: return@LaunchedEffect
                 if (syncPreferences.getString("last_sync_at", null).isNullOrBlank()) {
                     syncPreferences.edit().putString("last_sync_at", java.time.Instant.now().toString()).apply()
                 }
@@ -702,19 +703,23 @@ private fun HpsaMailApp() {
                         selectedMailboxId = ""
                     }
                 )
-                MailScreen.Thread -> ThreadScreen(
-                    thread = threads[selectedThread],
+                MailScreen.Thread -> threads.getOrNull(selectedThread)?.let { activeThread -> ThreadScreen(
+                    thread = activeThread,
                     onBack = { screen = MailScreen.Inbox },
                     onToggleStar = {
                         val current = threads.getOrNull(selectedThread) ?: return@ThreadScreen
+                        val threadId = current.id ?: return@ThreadScreen
                         val next = !current.starred
-                        val threadId = threads[selectedThread].id
-                        threads = threads.toMutableList().also {
-                            it[selectedThread] = it[selectedThread].copy(starred = next)
-                        }
-                        if (threadId != null) scope.launch {
+                        threads = threads.toMutableList().also { it[selectedThread] = current.copy(starred = next) }
+                        scope.launch {
                             runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, threadId, isStarred = next) } }
-                                .onFailure { authError = it.message ?: "Unable to update star" }
+                                .onFailure { error ->
+                                    threads = threads.toMutableList().also { list ->
+                                        val index = list.indexOfFirst { it.id == threadId }
+                                        if (index >= 0) list[index] = list[index].copy(starred = !next)
+                                    }
+                                    authError = error.message ?: "Unable to update star"
+                                }
                         }
                     },
                     onToggleImportant = {
@@ -746,31 +751,35 @@ private fun HpsaMailApp() {
                     onReplyAll = { composeHeaderScrolled = false; composeMode = ComposeMode.ReplyAll; screen = MailScreen.Compose },
                     onForward = { composeHeaderScrolled = false; composeMode = ComposeMode.Forward; screen = MailScreen.Compose },
                     onDelete = {
-                        val threadId = threads.getOrNull(selectedThread)?.id
-                        if (threadId != null) scope.launch {
+                        val threadId = threads.getOrNull(selectedThread)?.id ?: return@ThreadScreen
+                        scope.launch {
                             runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, threadId, isTrashed = true) } }
+                                .onSuccess { threads = threads.filterNot { it.id == threadId }; screen = MailScreen.Inbox }
                                 .onFailure { authError = it.message ?: "Unable to delete thread" }
                         }
-                        threads = threads.filterIndexed { index, _ -> index != selectedThread }
-                        screen = MailScreen.Inbox
                     },
                     onMarkUnread = {
-                        val threadId = threads.getOrNull(selectedThread)?.id
-                        if (threadId != null) scope.launch {
+                        val current = threads.getOrNull(selectedThread) ?: return@ThreadScreen
+                        val threadId = current.id ?: return@ThreadScreen
+                        scope.launch {
                             runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, threadId, isRead = false) } }
+                                .onSuccess {
+                                    threads = threads.toMutableList().also { list ->
+                                        val index = list.indexOfFirst { it.id == threadId }
+                                        if (index >= 0) list[index] = list[index].copy(unread = true)
+                                    }
+                                    screen = MailScreen.Inbox
+                                }
                                 .onFailure { authError = it.message ?: "Unable to mark unread" }
                         }
-                        threads = threads.toMutableList().also { it[selectedThread] = it[selectedThread].copy(unread = true) }
-                        screen = MailScreen.Inbox
                     },
                     onMarkSpam = {
-                        val threadId = threads.getOrNull(selectedThread)?.id
-                        if (threadId != null) scope.launch {
+                        val threadId = threads.getOrNull(selectedThread)?.id ?: return@ThreadScreen
+                        scope.launch {
                             runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, threadId, folderKey = "spam") } }
+                                .onSuccess { threads = threads.filterNot { it.id == threadId }; screen = MailScreen.Inbox }
                                 .onFailure { authError = it.message ?: "Unable to mark as spam" }
                         }
-                        threads = threads.filterIndexed { index, _ -> index != selectedThread }
-                        screen = MailScreen.Inbox
                     },
                     onDownloadAttachment = { attachment ->
                         scope.launch {
@@ -791,7 +800,7 @@ private fun HpsaMailApp() {
                                 .onFailure { android.widget.Toast.makeText(context, it.message ?: "Download failed", android.widget.Toast.LENGTH_LONG).show() }
                         }
                     }
-                )
+                ) } ?: Text("Message is no longer available", modifier = Modifier.padding(24.dp))
                 MailScreen.Compose -> ComposeScreen(
                     mode = composeMode,
                     draft = selectedDraft,
