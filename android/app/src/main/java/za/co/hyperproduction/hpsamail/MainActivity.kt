@@ -373,6 +373,7 @@ private fun LoginScreen(setupAvailable: Boolean, onAuthenticate: (String, String
     var registering by remember(setupAvailable) { mutableStateOf(setupAvailable) }
     Box(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
       Column(
           Modifier.fillMaxSize().padding(horizontal = 28.dp),
@@ -470,12 +471,7 @@ private fun HpsaMailApp() {
         LaunchedEffect(authenticated) {
             val workManager = androidx.work.WorkManager.getInstance(context)
             if (authenticated) {
-                val syncPreferences = MailApi.accountPreferences(context, "hpsa_mail_sync")
-                    ?: return@LaunchedEffect
-                if (syncPreferences.getString("last_sync_at", null).isNullOrBlank()) {
-                    syncPreferences.edit().putString("last_sync_at", java.time.Instant.now().toString()).apply()
-                }
-                        val syncConstraints = androidx.work.Constraints.Builder()
+                val syncConstraints = androidx.work.Constraints.Builder()
                     .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
                     .build()
                 val syncRequest = androidx.work.PeriodicWorkRequestBuilder<MailSyncWorker>(15, java.util.concurrent.TimeUnit.MINUTES)
@@ -1145,7 +1141,7 @@ private fun InboxScreen(
                         Spacer(Modifier.weight(1f))
                         Text("${selected.size} selected", style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary)
-                        val selectedIds = selected.mapNotNull { threads.getOrNull(it)?.id }
+                        val selectedIds = selected.mapNotNull { threads.getOrNull(it)?.id?.takeUnless { id -> id.startsWith("draft:") } }
                         TextButton(onClick = { onBulkArchive(selectedIds); selected = emptySet() }, enabled = selectedIds.isNotEmpty()) { Text("Archive") }
                         TextButton(onClick = { onBulkMarkUnread(selectedIds); selected = emptySet() }, enabled = selectedIds.isNotEmpty()) { Text("Unread") }
                         TextButton(onClick = { onBulkDelete(selectedIds); selected = emptySet() }, enabled = selectedIds.isNotEmpty()) { Text("Delete") }
