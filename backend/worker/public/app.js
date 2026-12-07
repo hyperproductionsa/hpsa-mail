@@ -528,10 +528,10 @@ function renderTextThread(container, text) {
 // ---------- Theme (5 Farben, im Browser gespeichert) ----------
 const THEME_VARS = ['--bg', '--surface', '--border', '--text', '--accent'];
 const THEME_PRESETS = {
-  dark:     { '--bg': '#11151c', '--surface': '#1a1f2b', '--border': '#2b3442', '--text': '#e6eaf0', '--accent': '#5b8def' },
+  dark:     { '--bg': '#000000', '--surface': '#0a0a0a', '--border': '#292929', '--text': '#f5f5f5', '--accent': '#E5DE69' },
   midnight: { '--bg': '#0c0e1a', '--surface': '#161a2e', '--border': '#2a2f4a', '--text': '#e7e9f5', '--accent': '#8b7cff' },
   forest:   { '--bg': '#0f1714', '--surface': '#172420', '--border': '#264034', '--text': '#e4efe8', '--accent': '#46c08a' },
-  light:    { '--bg': '#f4f6fb', '--surface': '#ffffff', '--border': '#dbe1ec', '--text': '#1c2230', '--accent': '#3b6fe0' },
+  light:    { '--bg': '#faf9e8', '--surface': '#ffffff', '--border': '#d9d4a6', '--text': '#272511', '--accent': '#8a8238' },
 };
 
 function applyTheme(theme) {
