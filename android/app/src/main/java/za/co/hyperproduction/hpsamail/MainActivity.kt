@@ -842,7 +842,6 @@ private fun HpsaMailApp() {
                         scope.launch {
                             runCatching {
                                 withContext(Dispatchers.IO) {
-                                    val bytes = MailApi.downloadAttachment(context, attachment.id)
                                     val values = android.content.ContentValues().apply {
                                         put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, attachment.name)
                                         put(android.provider.MediaStore.MediaColumns.MIME_TYPE, attachment.contentType)
@@ -850,8 +849,14 @@ private fun HpsaMailApp() {
                                     }
                                     val uri = context.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                                         ?: throw IllegalStateException("Unable to create Downloads file")
-                                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                                        ?: throw IllegalStateException("Unable to write Downloads file")
+                                    try {
+                                        val output = context.contentResolver.openOutputStream(uri)
+                                            ?: throw IllegalStateException("Unable to open Downloads file")
+                                        output.use { MailApi.downloadAttachment(context, attachment.id, it) }
+                                    } catch (error: Exception) {
+                                        context.contentResolver.delete(uri, null, null)
+                                        throw error
+                                    }
                                 }
                             }.onSuccess { android.widget.Toast.makeText(context, "Attachment saved to Downloads", android.widget.Toast.LENGTH_SHORT).show() }
                                 .onFailure { android.widget.Toast.makeText(context, it.message ?: "Download failed", android.widget.Toast.LENGTH_LONG).show() }
