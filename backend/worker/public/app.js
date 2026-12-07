@@ -60,7 +60,6 @@ function renderMessages(threads){
  const range=$("#messageRange");if(range)range.textContent="1–"+threads.length;
 }
 async function loadMessages(){
- if(!mailboxId)return;
  try{
   if(folder==="drafts"){const drafts=await request("/drafts?mailboxId="+encodeURIComponent(mailboxId));renderMessages(drafts.map(d=>({id:d.id,subject:d.subject,snippet:d.body_text,last_message_at:d.updated_at,is_read:1,is_starred:0,participants:parseJson(d.to_json).join(", ")})));return;}
   const params=new URLSearchParams({folder,mailboxId,limit:"50"});if(searchTerm)params.set("q",searchTerm);
