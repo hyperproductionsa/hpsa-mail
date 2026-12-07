@@ -28,7 +28,7 @@ object MailApi {
 
     fun hasSession(context: Context): Boolean = !token(context).isNullOrBlank()
 
-    private fun cachePreferences(context: Context): android.content.SharedPreferences? {
+    fun accountPreferences(context: Context, namespace: String): android.content.SharedPreferences? {
         val payload = token(context)?.split(".")?.getOrNull(1) ?: return null
         val userId = runCatching {
             val decoded = android.util.Base64.decode(
@@ -38,7 +38,17 @@ object MailApi {
             JSONObject(String(decoded, Charsets.UTF_8)).optString("sub")
         }.getOrNull().orEmpty()
         if (userId.isBlank()) return null
-        return context.getSharedPreferences("hpsa_mail_cache_$userId", Context.MODE_PRIVATE)
+        return context.getSharedPreferences("${namespace}_$userId", Context.MODE_PRIVATE)
+    }
+
+    private fun cachePreferences(context: Context): android.content.SharedPreferences? =
+        accountPreferences(context, "hpsa_mail_cache")
+
+    private fun invalidateCachePrefix(context: Context, prefix: String) {
+        val preferences = cachePreferences(context) ?: return
+        val editor = preferences.edit()
+        preferences.all.keys.filter { it.startsWith(prefix) }.forEach { editor.remove(it) }
+        editor.apply()
     }
 
     private fun readCache(context: Context, key: String): String? =
@@ -136,7 +146,7 @@ object MailApi {
         val f = URLEncoder.encode(folder.lowercase(), "UTF-8")
         val q = URLEncoder.encode(query, "UTF-8")
         val mailbox = if (mailboxId.isBlank()) "" else "&mailboxId=" + URLEncoder.encode(mailboxId, "UTF-8")
-        val result = requestObject(context, "GET", "/api/threads?folder=$f&q=$q$mailbox")
+        val result = requestObject(context, "GET", "/api/threads?folder=$f&q=$q$mailbox&limit=100")
         if (query.isBlank()) writeCache(context, "threads_${folder.lowercase()}_${mailboxId}", result.toString())
         return result
     }
@@ -168,7 +178,9 @@ object MailApi {
         isArchived?.let { payload.put("isArchived", it) }
         isTrashed?.let { payload.put("isTrashed", it) }
         folderKey?.let { payload.put("folderKey", it) }
-        return requestObject(context, "PATCH", "/api/threads/${URLEncoder.encode(id, "UTF-8")}", payload)
+        val result = requestObject(context, "PATCH", "/api/threads/${URLEncoder.encode(id, "UTF-8")}", payload)
+        invalidateCachePrefix(context, "threads_")
+        return result
     }
 
     fun saveContact(context: Context, name: String, email: String): JSONObject =
@@ -196,23 +208,31 @@ object MailApi {
             .put("bodyHtml", bodyHtml).put("attachments", JSONArray(attachments))
         if (!id.isNullOrBlank()) payload.put("id", id)
         if (!threadId.isNullOrBlank()) payload.put("threadId", threadId)
-        return requestObject(context, "POST", "/api/drafts", payload)
+        val result = requestObject(context, "POST", "/api/drafts", payload)
+        invalidateCachePrefix(context, "drafts_")
+        return result
     }
 
-    fun deleteDraft(context: Context, id: String): JSONObject =
-        requestObject(context, "DELETE", "/api/drafts/${URLEncoder.encode(id, "UTF-8")}")
+    fun deleteDraft(context: Context, id: String): JSONObject {
+        val result = requestObject(context, "DELETE", "/api/drafts/${URLEncoder.encode(id, "UTF-8")}")
+        invalidateCachePrefix(context, "drafts_")
+        return result
+    }
 
     fun uploadAttachment(context: Context, uri: android.net.Uri): JSONObject {
         val resolver = context.contentResolver
         val fileName = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null } ?: "attachment"
         val contentType = resolver.getType(uri) ?: "application/octet-stream"
+        val safeFileName = fileName.replace(Regex("[\\r\\n\\\\\"]"), "_")
+        val safeContentType = contentType.replace(Regex("[\\r\\n]"), "").ifBlank { "application/octet-stream" }
         val boundary = "HPSAMail-${java.util.UUID.randomUUID()}"
         val connection = (URL(API_BASE_URL + "/api/attachments").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 20000
             readTimeout = 60000
             doOutput = true
+            setChunkedStreamingMode(64 * 1024)
             setRequestProperty("Accept", "application/json")
             setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
             token(context)?.let { setRequestProperty("Authorization", "Bearer $it") }
@@ -220,8 +240,8 @@ object MailApi {
         try {
             connection.outputStream.use { output ->
                 output.write("--$boundary\r\n".toByteArray())
-                output.write("Content-Disposition: form-data; name=\"file\"; filename=\"${fileName.replace("\\", "_").replace("\"", "_")}\"\r\n".toByteArray())
-                output.write("Content-Type: $contentType\r\n\r\n".toByteArray())
+                output.write("Content-Disposition: form-data; name=\"file\"; filename=\"$safeFileName\"\r\n".toByteArray())
+                output.write("Content-Type: $safeContentType\r\n\r\n".toByteArray())
                 resolver.openInputStream(uri)?.use { input -> input.copyTo(output) }
                     ?: throw IllegalStateException("Unable to read selected attachment")
                 output.write("\r\n--$boundary--\r\n".toByteArray())
@@ -239,7 +259,7 @@ object MailApi {
         }
     }
 
-    fun downloadAttachment(context: Context, id: String): ByteArray {
+    fun downloadAttachment(context: Context, id: String, destination: java.io.OutputStream) {
         val connection = (URL(API_BASE_URL + "/api/attachments/" + URLEncoder.encode(id, "UTF-8")).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 15000
@@ -248,8 +268,12 @@ object MailApi {
         }
         try {
             val code = connection.responseCode
-            if (code !in 200..299) throw IllegalStateException("Attachment download failed ($code)")
-            return connection.inputStream.use { it.readBytes() }
+            if (code !in 200..299) {
+                val response = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                val message = runCatching { JSONObject(response).optString("error") }.getOrNull().orEmpty()
+                throw MailApiException(code, message.ifBlank { "Attachment download failed ($code)" })
+            }
+            connection.inputStream.use { input -> input.copyTo(destination) }
         } finally {
             connection.disconnect()
         }
@@ -279,6 +303,9 @@ object MailApi {
         if (!threadId.isNullOrBlank()) payload.put("threadId", threadId)
         if (attachmentIds.isNotEmpty()) payload.put("attachmentIds", JSONArray(attachmentIds))
         if (!draftId.isNullOrBlank()) payload.put("draftId", draftId)
-        return requestObject(context, "POST", "/api/send", payload)
+        val result = requestObject(context, "POST", "/api/send", payload)
+        invalidateCachePrefix(context, "drafts_")
+        invalidateCachePrefix(context, "threads_")
+        return result
     }
 }
