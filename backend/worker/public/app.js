@@ -1210,7 +1210,7 @@ function openReply(mode = 'reply') {
       `Datum: ${m.date ? new Date(m.date).toLocaleString('de-DE') : ''}\nBetreff: ${subj}\n\n${plain}`;
     $('#cText').placeholder = '';
   } else {
-    replyContext = { subject: subj, from: m.from, text: plain, messageId: m.messageId || '' };
+    replyContext = { subject: subj, from: m.from, text: plain, messageId: m.messageId || '', threadId: m.threadId || m.uid || '' };
     subject = /^re:/i.test(subj) ? subj : 'Re: ' + subj;
     to = sender;
     if (mode === 'replyAll') {
@@ -1319,7 +1319,7 @@ $('#cSend').addEventListener('click', async () => {
       subject: $('#cSubject').value, text: $('#cText').value, attachments: composeAttachments,
       account: composeAccount,
     };
-    if (replyContext?.messageId) { body.inReplyTo = replyContext.messageId; body.references = replyContext.messageId; }
+    if (replyContext?.messageId) { body.inReplyTo = replyContext.messageId; body.references = replyContext.messageId; body.threadId = replyContext.threadId; }
     await api('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     $('#cStatus').textContent = '✅ Gesendet!';
     clearDraft();
