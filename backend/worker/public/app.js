@@ -88,7 +88,8 @@ const api = async (path, opts = {}) => {
   if (path.startsWith('/api/folders?') && method === 'GET') {
     const rows=await hpsaJson('/api/folders');
     const names={inbox:'INBOX',sent:'Sent',drafts:'Drafts',trash:'Trash',spam:'Spam',starred:'Starred',important:'Important'};
-    return {folders:(rows||[]).map(f=>({id:f.id,path:names[f.system_key]||f.system_key||f.name,special:f.system_key==='inbox'?'\\\\Inbox':f.system_key==='sent'?'\\\\Sent':f.system_key==='trash'?'\\\\Trash':f.system_key==='spam'?'\\\\Junk':f.system_key==='starred'?'\\\\Flagged':f.system_key==='important'?'\\\\Important':null,name:f.name}))};
+    const supported = new Set(['inbox','sent','trash','spam','starred','important']);
+    return {folders:(rows||[]).filter(f=>supported.has(f.system_key)).map(f=>({id:f.id,path:names[f.system_key]||f.system_key,special:f.system_key==='inbox'?'\\\\Inbox':f.system_key==='sent'?'\\\\Sent':f.system_key==='trash'?'\\\\Trash':f.system_key==='spam'?'\\\\Junk':f.system_key==='starred'?'\\\\Flagged':f.system_key==='important'?'\\\\Important':null,name:f.name}))};
   }
   if (path === '/api/contacts' && method === 'GET') return {contacts:await hpsaJson('/api/contacts')};
   if (path === '/api/send' && method === 'POST') {
