@@ -10,6 +10,8 @@ import java.net.URLEncoder
 private const val API_BASE_URL = "https://hpsa-mail.hyperproductionsa.workers.dev"
 private const val PREFS = "hpsa_mail_session"
 
+class MailApiException(val statusCode: Int, message: String) : IllegalStateException(message)
+
 data class ApiMailbox(val id: String, val email: String, val name: String, val primary: Boolean)
 
 object MailApi {
@@ -25,6 +27,45 @@ object MailApi {
     }
 
     fun hasSession(context: Context): Boolean = !token(context).isNullOrBlank()
+
+    private fun cachePreferences(context: Context): android.content.SharedPreferences? {
+        val payload = token(context)?.split(".")?.getOrNull(1) ?: return null
+        val userId = runCatching {
+            val decoded = android.util.Base64.decode(
+                payload,
+                android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
+            )
+            JSONObject(String(decoded, Charsets.UTF_8)).optString("sub")
+        }.getOrNull().orEmpty()
+        if (userId.isBlank()) return null
+        return context.getSharedPreferences("hpsa_mail_cache_$userId", Context.MODE_PRIVATE)
+    }
+
+    private fun readCache(context: Context, key: String): String? =
+        cachePreferences(context)?.getString(key, null)
+
+    private fun writeCache(context: Context, key: String, value: String) {
+        cachePreferences(context)?.edit()?.putString(key, value)?.apply()
+    }
+
+    fun cachedMe(context: Context): JSONObject? =
+        readCache(context, "profile")?.let { runCatching { JSONObject(it) }.getOrNull() }
+
+    fun cachedMailboxes(context: Context): List<ApiMailbox>? {
+        val rows = readCache(context, "mailboxes")?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return null
+        return buildList {
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                add(ApiMailbox(row.optString("id"), row.optString("email"), row.optString("name"), row.optInt("is_primary") == 1))
+            }
+        }
+    }
+
+    fun cachedThreads(context: Context, folder: String, mailboxId: String): JSONObject? =
+        readCache(context, "threads_${folder}_${mailboxId}")?.let { runCatching { JSONObject(it) }.getOrNull() }
+
+    fun cachedDrafts(context: Context, mailboxId: String): JSONArray? =
+        readCache(context, "drafts_${mailboxId}")?.let { runCatching { JSONArray(it) }.getOrNull() }
 
     private fun requestText(context: Context, method: String, path: String, payload: JSONObject? = null): String {
         val connection = (URL(API_BASE_URL + path).openConnection() as HttpURLConnection).apply {
@@ -45,7 +86,7 @@ object MailApi {
             val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
                 val error = runCatching { JSONObject(response).optString("error") }.getOrNull().orEmpty()
-                throw IllegalStateException(error.ifBlank { "Request failed ($code)" })
+                throw MailApiException(code, error.ifBlank { "Request failed ($code)" })
             }
             return response
         } finally {
@@ -72,10 +113,15 @@ object MailApi {
     fun authSetupAvailable(context: Context): Boolean =
         requestObject(context, "GET", "/api/auth/status").optBoolean("initialized").not()
 
-    fun me(context: Context): JSONObject = requestObject(context, "GET", "/api/me")
+    fun me(context: Context): JSONObject {
+        val result = requestObject(context, "GET", "/api/me")
+        writeCache(context, "profile", result.toString())
+        return result
+    }
 
     fun mailboxes(context: Context): List<ApiMailbox> {
         val rows = requestArray(context, "GET", "/api/mailboxes")
+        writeCache(context, "mailboxes", rows.toString())
         return buildList {
             for (i in 0 until rows.length()) {
                 val row = rows.optJSONObject(i) ?: continue
@@ -90,7 +136,9 @@ object MailApi {
         val f = URLEncoder.encode(folder.lowercase(), "UTF-8")
         val q = URLEncoder.encode(query, "UTF-8")
         val mailbox = if (mailboxId.isBlank()) "" else "&mailboxId=" + URLEncoder.encode(mailboxId, "UTF-8")
-        return requestObject(context, "GET", "/api/threads?folder=$f&q=$q$mailbox")
+        val result = requestObject(context, "GET", "/api/threads?folder=$f&q=$q$mailbox")
+        if (query.isBlank()) writeCache(context, "threads_${folder.lowercase()}_${mailboxId}", result.toString())
+        return result
     }
 
     fun thread(context: Context, id: String, mailboxId: String = ""): JSONObject {
@@ -132,7 +180,9 @@ object MailApi {
     }
     fun drafts(context: Context, mailboxId: String = ""): JSONArray {
         val query = if (mailboxId.isBlank()) "" else "?mailboxId=" + URLEncoder.encode(mailboxId, "UTF-8")
-        return requestArray(context, "GET", "/api/drafts$query")
+        val result = requestArray(context, "GET", "/api/drafts$query")
+        writeCache(context, "drafts_${mailboxId}", result.toString())
+        return result
     }
 
     fun saveDraft(
