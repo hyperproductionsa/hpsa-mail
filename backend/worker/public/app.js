@@ -179,7 +179,7 @@ function renderIcons(root = document) {
   });
 }
 
-let currentMail = null;      // aktuell geöffnete Mail (für Chat-Kontext)
+let currentMail = null;
 let currentFolder = 'INBOX'; // aktuell gewählter Ordner
 let currentQuery = '';       // aktuelle Suche
 let foldersCache = [];       // geladene Ordner (für Verschieben-Menü)
@@ -370,10 +370,7 @@ async function openMail(uid, el, account) {
         <button class="btn-ghost" id="seenBtn">${icon('check', 16)} ${mail.seen === false ? 'Als gelesen' : 'Als ungelesen'}</button>
         <button class="btn-ghost" id="archiveBtn">${icon('folder', 16)} Archivieren</button>
         <button class="btn-ghost" id="deleteBtn">${icon('trash', 16)} Löschen</button>\n        <button class="btn-ghost" id="spamBtn">${icon('flag', 16)} Report spam</button>
-        <button class="btn-ghost" id="summarizeBtn">${icon('sparkles', 16)} Zusammenfassen</button>
-        <button class="btn-ghost" id="replyAiBtn">${icon('sparkles', 16)} Schnellantwort</button>
-        ${calBtn}
-        ${unsubBtn}
+              ${unsubBtn}
         ${moveSel}
       </div>
       <h2>${escapeHtml(mail.subject)}
@@ -412,17 +409,7 @@ async function openMail(uid, el, account) {
     $('#seenBtn').addEventListener('click', () => toggleSeen(uid, mail.seen === false, currentMailAccount));
     $('#archiveBtn').addEventListener('click', () => archiveMail(uid, currentMailAccount));
     $('#deleteBtn').addEventListener('click', () => deleteMail(uid, currentMailAccount));\n    $('#spamBtn').addEventListener('click', async () => { await moveMail(uid, 'Spam', false, currentMailAccount); $('#mailView').innerHTML = '<div class="placeholder">Reported as spam.</div>'; });
-    $('#summarizeBtn').addEventListener('click', summarizeCurrent);
-    $('#replyAiBtn').addEventListener('click', () => {
-      switchTab('chat');
-      sendChat('Schlage eine freundliche, kurze Antwort auf diese E-Mail vor.');
-    });
     if (mail.unsubscribe) $('#unsubBtn').addEventListener('click', () => unsubscribeCurrent(mail.unsubscribe));
-    if (mail.calendarEvent) $('#calBtn').addEventListener('click', () => adoptEvent(mail.calendarEvent));
-    else $('#calAiBtn').addEventListener('click', () => {
-      switchTab('chat');
-      sendChat('Suche in dieser E-Mail nach einem Termin (Datum/Uhrzeit) und trage ihn in den Kalender ein.');
-    });
     const mvStar = $('#mvStar');
     mvStar.addEventListener('click', () => {
       const now = !mvStar.classList.contains('on');
@@ -539,25 +526,6 @@ function renderTextThread(container, text) {
   });
 }
 
-// ---------- Mail zusammenfassen (Claude, direkt in der Mail) ----------
-async function summarizeCurrent() {
-  if (!currentMail) return;
-  const box = $('#mailSummary');
-  box.style.display = '';
-  box.innerHTML = `<div class="summary-head">${icon('sparkles', 15)} Zusammenfassung</div>` +
-    `<div class="summary-body">… fasse zusammen …</div>`;
-  const text = currentMail.text || (currentMail.html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-  try {
-    const { summary } = await api('/api/summarize', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ subject: currentMail.subject, from: currentMail.from, text }),
-    });
-    box.querySelector('.summary-body').textContent = summary;
-  } catch (err) {
-    box.querySelector('.summary-body').textContent = '⚠️ ' + err.message;
-  }
-}
-
 // ---------- Newsletter abbestellen ----------
 async function unsubscribeCurrent(unsub) {
   const btn = $('#unsubBtn');
@@ -626,175 +594,6 @@ async function promptCleanup(sender) {
   $('#cleanupArchive').onclick = () => run('archive');
   $('#cleanupTrash').onclick = () => { if (confirm(`Wirklich ${count} Mail(s) von ${sender} in den Papierkorb verschieben?`)) run('trash'); };
 }
-
-// ---------- Tabs ----------
-function switchTab(name) {
-  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
-  document.querySelectorAll('.tabpanel').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + name));
-}
-document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => switchTab(t.dataset.tab)));
-
-// ---------- Chatbot mit mehreren Sitzungen ----------
-const CHAT_WELCOME = 'Hallo! 👋 Ich bin HPSA Mail. Ich kann dein Postfach für dich bedienen – sag mir z.B.:\n' +
-  '• „Such alle Newsletter und archiviere sie"\n' +
-  '• „Schreib an max@firma.de eine Zusage für morgen"\n' +
-  '• „Finde Mails von der Bank"\n' +
-  '• „Erstelle morgen 15 Uhr Termin Zahnarzt"';
-let chats = [];
-let activeChatId = null;
-
-function newId() { return 'c' + Date.now() + Math.floor(Math.random() * 1000); }
-function activeChat() { return chats.find((c) => c.id === activeChatId); }
-function saveChats() {
-  localStorage.setItem('xeo-chats', JSON.stringify(chats));
-  localStorage.setItem('xeo-active-chat', activeChatId || '');
-}
-function loadChats() {
-  try { chats = JSON.parse(localStorage.getItem('xeo-chats') || '[]'); } catch { chats = []; }
-  activeChatId = localStorage.getItem('xeo-active-chat') || null;
-  if (!chats.length) { newChat(); return; }
-  if (!activeChat()) activeChatId = chats[0].id;
-  renderChatList();
-  renderChatLog();
-}
-function newChat() {
-  const c = { id: newId(), title: 'Neuer Chat', messages: [] };
-  chats.unshift(c);
-  activeChatId = c.id;
-  saveChats();
-  renderChatList();
-  renderChatLog();
-}
-function switchChat(id) {
-  activeChatId = id;
-  saveChats();
-  renderChatLog();
-}
-function deleteChat(id) {
-  chats = chats.filter((c) => c.id !== id);
-  if (!chats.length) { newChat(); return; }
-  if (activeChatId === id) activeChatId = chats[0].id;
-  saveChats();
-  renderChatList();
-  renderChatLog();
-}
-function renderChatList() {
-  const sel = $('#chatSelect');
-  sel.innerHTML = chats.map((c) =>
-    `<option value="${c.id}"${c.id === activeChatId ? ' selected' : ''}>${escapeHtml(c.title)}</option>`).join('');
-}
-function renderChatLog() {
-  const log = $('#chatLog');
-  log.innerHTML = '';
-  const c = activeChat();
-  if (!c || !c.messages.length) { addMsg('bot', CHAT_WELCOME); return; }
-  for (const m of c.messages) addMsg(m.role === 'user' ? 'user' : 'bot', m.content);
-}
-
-function addMsg(role, text) {
-  const log = $('#chatLog');
-  const el = document.createElement('div');
-  el.className = 'msg ' + (role === 'user' ? 'user' : 'bot');
-  el.textContent = text;
-  log.appendChild(el);
-  log.scrollTop = log.scrollHeight;
-  return el;
-}
-
-async function sendChat(text) {
-  if (!text || !text.trim()) return;
-  const c = activeChat();
-  if (!c) return;
-  addMsg('user', text);
-  c.messages.push({ role: 'user', content: text });
-  if (c.title === 'Neuer Chat') { c.title = text.slice(0, 30) + (text.length > 30 ? '…' : ''); renderChatList(); }
-  saveChats();
-  const thinking = addMsg('bot', '…');
-  try {
-    const { reply, changed, mailChanged } = await api('/api/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        messages: c.messages,
-        account: currentMailAccount || currentAccount,
-        mailContext: currentMail ? { subject: currentMail.subject, from: currentMail.from, text: currentMail.text } : null,
-      }),
-    });
-    thinking.textContent = reply;
-    c.messages.push({ role: 'assistant', content: reply });
-    saveChats();
-    if (changed) { loadEvents(); loadTodos(); } // Kalender/Aufgaben aktualisieren
-    if (mailChanged) { loadFolders(); loadMails(); } // Postfach hat sich geändert
-  } catch (err) {
-    thinking.textContent = '⚠️ ' + err.message;
-  }
-}
-
-$('#chatSend').addEventListener('click', () => {
-  const text = $('#chatText').value;
-  $('#chatText').value = '';
-  sendChat(text);
-});
-$('#chatText').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault();
-    $('#chatSend').click();
-  }
-});
-$('#chatSelect').addEventListener('change', (e) => switchChat(e.target.value));
-$('#newChatBtn').addEventListener('click', newChat);
-$('#deleteChatBtn').addEventListener('click', () => {
-  if (confirm('Diesen Chat löschen?')) deleteChat(activeChatId);
-});
-
-// ---------- News ----------
-async function loadNews() {
-  const box = $('#newsList');
-  box.innerHTML = '<div class="placeholder">Lade News …</div>';
-  try {
-    const { items } = await api('/api/news');
-    box.innerHTML = '';
-    for (const it of items) {
-      const el = document.createElement('div');
-      el.className = 'newsitem';
-      el.innerHTML = `<a href="${safeUrl(it.link)}" target="_blank" rel="noopener">${escapeHtml(it.title)}</a>
-        <div class="src"><span class="dot">●</span> ${escapeHtml(it.source)} · ${fmtDate(it.date)}</div>`;
-      box.appendChild(el);
-    }
-  } catch (err) {
-    box.innerHTML = `<div class="placeholder"><span class="big">${icon('alert', 38)}</span>${escapeHtml(err.message)}</div>`;
-  }
-}
-$('#newsRefresh').addEventListener('click', loadNews);
-
-// ---------- Wikipedia ----------
-async function searchWiki(term) {
-  const q = (term ?? $('#wikiQuery').value).trim();
-  if (!q) return;
-  $('#wikiQuery').value = q;
-  const box = $('#wikiResult');
-  box.innerHTML = '<div class="placeholder">Suche …</div>';
-  try {
-    const data = await api('/api/wikipedia?q=' + encodeURIComponent(q));
-    const alts = (data.alternatives || []).length
-      ? `<div class="wiki-alts"><div class="wiki-alts-title">Weitere Treffer:</div>${
-          data.alternatives.map((a) => `<button class="wiki-alt" data-title="${escapeHtml(a)}">${escapeHtml(a)}</button>`).join('')
-        }</div>`
-      : '';
-    box.innerHTML = `
-      ${data.thumbnail ? `<img src="${safeUrl(data.thumbnail)}" alt="" />` : ''}
-      <h3>${escapeHtml(data.title)}</h3>
-      <p>${escapeHtml(data.extract || '')}</p>
-      ${data.link ? `<a href="${safeUrl(data.link)}" target="_blank" rel="noopener">Ganzen Artikel öffnen →</a>` : ''}
-      ${alts}`;
-    box.querySelectorAll('.wiki-alt').forEach((b) =>
-      b.addEventListener('click', () => searchWiki(b.dataset.title)));
-  } catch (err) {
-    box.innerHTML = `<div class="placeholder"><span class="big">${icon('search', 38)}</span>${escapeHtml(err.message)}</div>`;
-  }
-}
-$('#wikiBtn').addEventListener('click', () => searchWiki());
-$('#wikiQuery').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchWiki(); });
 
 // ---------- Theme (5 Farben, im Browser gespeichert) ----------
 const THEME_VARS = ['--bg', '--surface', '--border', '--text', '--accent'];
@@ -1135,7 +934,6 @@ async function loadContactsCache() {
 const composeWin = $('#composeWindow');
 let composeAttachments = []; // [{filename, contentType, dataBase64, size}]
 let replyContext = null;     // beim Antworten: { subject, from, text, messageId }
-let cwChat = [];             // Mini-Chat-Verlauf im Schreibfenster
 let composeAccount = '';     // von welchem Konto gesendet wird
 
 function showComposeTab(show) {
@@ -1150,10 +948,6 @@ function showComposeTab(show) {
 function openComposeWindow() {
   composeWin.classList.add('open');
   showComposeTab(false);
-  // Mini-Chat zurücksetzen
-  cwChat = [];
-  $('#cwChatLog').innerHTML = '';
-  $('#cwAssistPanel').style.display = 'none';
 }
 function closeComposeWindow() { composeWin.classList.remove('open'); showComposeTab(false); }
 function minimizeCompose(min) {
@@ -1346,81 +1140,6 @@ $('#cSend').addEventListener('click', async () => {
     $('#cStatus').textContent = '⚠️ ' + err.message;
   }
 });
-$('#cAiDraft').addEventListener('click', async () => {
-  const intent = $('#cText').value.trim();
-  let prompt;
-  if (replyContext) {
-    // Geführte Antwort: nutzt die Originalmail + (optional) deine Stichworte
-    prompt = 'Schreibe eine passende, freundliche E-Mail-ANTWORT auf die unten stehende Nachricht. ' +
-      (intent ? `Berücksichtige unbedingt, was ich antworten möchte: „${intent}". ` : '') +
-      'Gib NUR den Antwort-Text aus (keinen Betreff). Schreibe auf Deutsch, natürlich und höflich.\n\n' +
-      `--- Ursprüngliche E-Mail von ${replyContext.from} ---\nBetreff: ${replyContext.subject}\n\n${(replyContext.text || '').slice(0, 3000)}`;
-  } else {
-    if (!intent && !$('#cSubject').value.trim()) {
-      $('#cStatus').textContent = 'Schreib erst ein Stichwort, woraus die KI den Entwurf macht.'; return;
-    }
-    prompt = `Schreibe eine freundliche, professionelle E-Mail zu folgendem Stichwort. Gib NUR den E-Mail-Text aus, ohne Betreff:\n\n${intent || $('#cSubject').value}`;
-  }
-  $('#cStatus').textContent = '✨ KI schreibt …';
-  try {
-    const { reply } = await api('/api/chat', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: [{ role: 'user', content: prompt }] }),
-    });
-    $('#cText').value = reply;
-    $('#cStatus').textContent = '✨ Entwurf eingefügt – du kannst ihn anpassen, dann „Senden".';
-  } catch (err) {
-    $('#cStatus').textContent = '⚠️ ' + err.message;
-  }
-});
-
-// ---------- Mini-Chat im Schreibfenster (mit HPSA Mail besprechen) ----------
-$('#cwAssistToggle').addEventListener('click', () => {
-  const p = $('#cwAssistPanel');
-  p.style.display = p.style.display === 'none' ? '' : 'none';
-  if (p.style.display !== 'none') $('#cwChatText').focus();
-});
-function cwAddMsg(role, text) {
-  const log = $('#cwChatLog');
-  const el = document.createElement('div');
-  el.className = 'msg ' + (role === 'user' ? 'user' : 'bot');
-  el.textContent = text;
-  log.appendChild(el);
-  log.scrollTop = log.scrollHeight;
-  return el;
-}
-async function cwSend() {
-  const text = $('#cwChatText').value.trim();
-  if (!text) return;
-  $('#cwChatText').value = '';
-  cwAddMsg('user', text);
-  cwChat.push({ role: 'user', content: text });
-  const thinking = cwAddMsg('bot', '…');
-  try {
-    const { reply, draft, changed, mailChanged } = await api('/api/chat', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        messages: cwChat,
-        account: composeAccount || currentAccount,
-        draftMode: true,
-        draft: $('#cText').value,
-        originalMail: replyContext ? { subject: replyContext.subject, from: replyContext.from, text: replyContext.text } : null,
-      }),
-    });
-    thinking.textContent = reply;
-    cwChat.push({ role: 'assistant', content: reply });
-    if (typeof draft === 'string' && draft) {
-      $('#cText').value = draft; // HPSA Mail hat den Entwurf angepasst
-    }
-    if (changed) { loadEvents(); loadTodos(); }
-    if (mailChanged) { loadFolders(); loadMails(); }
-  } catch (err) {
-    thinking.textContent = '⚠️ ' + err.message;
-  }
-}
-$('#cwChatSend').addEventListener('click', cwSend);
-$('#cwChatText').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); cwSend(); } });
-
 // ---------- Login / Logout ----------
 function showLogin(prefillEmail) {
   if (prefillEmail) $('#loginEmail').value = prefillEmail;
@@ -1524,234 +1243,11 @@ async function archiveMail(uid, account) {
 // ---------- Signatur ----------
 function getSignature() { return localStorage.getItem('xeo-signature') || ''; }
 
-// ============================================================
-//  KALENDER
-// ============================================================
-let eventsCache = [];
-async function loadEvents() {
-  try { ({ events: eventsCache } = await api('/api/events')); } catch { return; }
-  renderEvents();
-  renderCalendar();
-}
-function eventWhen(ev) {
-  const d = ev.date ? new Date(ev.date + 'T' + (ev.time || '00:00')) : null;
-  const datePart = d ? d.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }) : ev.date;
-  return (ev.repeat === 'daily' ? 'täglich' : datePart) + (ev.time ? ' · ' + ev.time : '');
-}
-function renderEvents() {
-  const box = $('#eventList');
-  if (!box) return;
-  const sorted = [...eventsCache].sort((a, b) =>
-    (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
-  if (!sorted.length) {
-    box.innerHTML = `<div class="placeholder"><span class="big">${icon('calendar', 36)}</span>Noch keine Termine.<br>Leg einen an oder sag HPSA Mail im Chat „erstelle morgen 15 Uhr Termin …".</div>`;
-    return;
-  }
-  box.innerHTML = '';
-  for (const ev of sorted) {
-    const el = document.createElement('div');
-    el.className = 'event-item';
-    el.innerHTML = `<div class="event-when">${icon(ev.repeat === 'daily' ? 'bell' : 'calendar', 15)} ${escapeHtml(eventWhen(ev))}</div>
-      <div class="event-title">${escapeHtml(ev.title)}</div>
-      ${ev.note ? `<div class="event-note">${escapeHtml(ev.note)}</div>` : ''}
-      <button class="event-del icon-btn" title="Termin löschen" data-icon="x" data-icon-size="14"></button>`;
-    el.querySelector('.event-del').addEventListener('click', () => deleteEvent(ev.id));
-    box.appendChild(el);
-  }
-  renderIcons(box);
-}
-async function addEventManual() {
-  const title = $('#evTitle').value.trim();
-  const date = $('#evDate').value;
-  if (!title || !date) { alert('Bitte Titel und Datum eingeben.'); return; }
-  try {
-    await api('/api/events', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title, date, time: $('#evTime').value, repeat: $('#evDaily').checked ? 'daily' : 'none' }),
-    });
-    $('#evTitle').value = ''; $('#evTime').value = ''; $('#evDaily').checked = false;
-    loadEvents();
-  } catch (err) { alert('Termin anlegen fehlgeschlagen: ' + err.message); }
-}
-async function deleteEvent(id) {
-  try { await api('/api/events/' + id, { method: 'DELETE' }); loadEvents(); }
-  catch (err) { alert('Löschen fehlgeschlagen: ' + err.message); }
-}
-async function adoptEvent(ev) {
-  try {
-    await api('/api/events', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(ev),
-    });
-    await loadEvents();
-    switchTab('cal');
-  } catch (err) { alert('Termin übernehmen fehlgeschlagen: ' + err.message); }
-}
-$('#evAdd').addEventListener('click', addEventManual);
-$('#evTitle').addEventListener('keydown', (e) => { if (e.key === 'Enter') addEventManual(); });
-
-// ============================================================
-//  GROSSE KALENDER-ANSICHT (Monatsraster, Apple-Stil)
-// ============================================================
-let calYear, calMonth;
-function initCalDate() { const n = new Date(); calYear = n.getFullYear(); calMonth = n.getMonth(); }
-function ymd(d) {
-  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-}
-function eventsForDate(iso) {
-  return eventsCache
-    .filter((e) => e.repeat === 'daily' || e.date === iso)
-    .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
-}
-function renderCalendar() {
-  const grid = $('#calGrid');
-  if (!grid) return;
-  if (calYear === undefined) initCalDate();
-  $('#calMonthLabel').textContent =
-    new Date(calYear, calMonth, 1).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
-  const first = new Date(calYear, calMonth, 1);
-  const startDow = (first.getDay() + 6) % 7; // Montag = 0
-  const start = new Date(calYear, calMonth, 1 - startDow);
-  const todayIso = ymd(new Date());
-  grid.innerHTML = '';
-  for (let i = 0; i < 42; i++) {
-    const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
-    const iso = ymd(d);
-    const cell = document.createElement('div');
-    cell.className = 'cal-cell' + (d.getMonth() === calMonth ? '' : ' other') + (iso === todayIso ? ' today' : '');
-    const evs = eventsForDate(iso);
-    cell.innerHTML = `<div class="cal-daynum">${d.getDate()}</div>` +
-      evs.slice(0, 3).map((e) =>
-        `<div class="cal-chip${e.repeat === 'daily' ? ' daily' : ''}" data-id="${e.id}">${e.time ? `<b>${escapeHtml(e.time)}</b> ` : ''}${escapeHtml(e.title)}</div>`).join('') +
-      (evs.length > 3 ? `<div class="cal-more">+${evs.length - 3} mehr</div>` : '');
-    cell.addEventListener('click', () => quickAddEvent(iso));
-    cell.querySelectorAll('.cal-chip').forEach((ch) => ch.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const ev = eventsCache.find((x) => x.id === ch.dataset.id);
-      if (ev && confirm(`„${ev.title}"${ev.time ? ' um ' + ev.time : ''}${ev.repeat === 'daily' ? ' (täglich)' : ''}\n\nDiesen Termin löschen?`)) deleteEvent(ev.id);
-    }));
-    grid.appendChild(cell);
-  }
-}
-function calNav(delta) {
-  calMonth += delta;
-  if (calMonth < 0) { calMonth = 11; calYear--; }
-  if (calMonth > 11) { calMonth = 0; calYear++; }
-  renderCalendar();
-}
-async function quickAddEvent(iso) {
-  const input = prompt('Neuer Termin am ' + iso + '\nTitel (Uhrzeit voranstellen möglich, z.B. "14:00 Zahnarzt"):');
-  if (!input || !input.trim()) return;
-  let title = input.trim();
-  let time = '';
-  const m = title.match(/^(\d{1,2})[:.](\d{2})\s+(.+)/);
-  if (m) { time = m[1].padStart(2, '0') + ':' + m[2]; title = m[3]; }
-  try {
-    await api('/api/events', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, date: iso, time }) });
-    loadEvents();
-  } catch (err) { alert('Anlegen fehlgeschlagen: ' + err.message); }
-}
-function showView(view) {
-  document.querySelector('.layout').classList.toggle('cal-mode', view === 'cal');
-  document.querySelectorAll('.vbtn').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
-  if (view === 'cal') renderCalendar();
-}
-document.querySelectorAll('.vbtn').forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
-$('#calPrev').addEventListener('click', () => calNav(-1));
-$('#calNext').addEventListener('click', () => calNav(1));
-$('#calToday').addEventListener('click', () => { initCalDate(); renderCalendar(); });
-
-// ============================================================
-//  AUFGABEN (To-do)
-// ============================================================
-let todosCache = [];
-async function loadTodos() {
-  try { ({ todos: todosCache } = await api('/api/todos')); } catch { return; }
-  renderTodos();
-}
-function renderTodos() {
-  const box = $('#todoList');
-  if (!box) return;
-  if (!todosCache.length) {
-    box.innerHTML = `<div class="placeholder"><span class="big">${icon('checkCircle', 36)}</span>Keine Aufgaben.<br>Sag HPSA Mail „setz X auf die Liste" oder tipp oben.</div>`;
-    return;
-  }
-  box.innerHTML = '';
-  for (const t of todosCache) {
-    const el = document.createElement('div');
-    el.className = 'todo-item' + (t.done ? ' done' : '');
-    el.innerHTML = `<button class="todo-check" title="Abhaken">${t.done ? icon('check', 14) : ''}</button>
-      <span class="todo-txt">${escapeHtml(t.text)}</span>
-      <button class="todo-del icon-btn" title="Löschen" data-icon="x" data-icon-size="14"></button>`;
-    el.querySelector('.todo-check').addEventListener('click', () => toggleTodo(t.id, !t.done));
-    el.querySelector('.todo-del').addEventListener('click', () => deleteTodo(t.id));
-    box.appendChild(el);
-  }
-  renderIcons(box);
-}
-async function addTodoManual() {
-  const text = $('#todoText').value.trim();
-  if (!text) return;
-  try {
-    await api('/api/todos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
-    $('#todoText').value = '';
-    loadTodos();
-  } catch (err) { alert('Aufgabe anlegen fehlgeschlagen: ' + err.message); }
-}
-async function toggleTodo(id, done) {
-  try { await api('/api/todos/' + id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ done }) }); loadTodos(); }
-  catch (err) { alert(err.message); }
-}
-async function deleteTodo(id) {
-  try { await api('/api/todos/' + id, { method: 'DELETE' }); loadTodos(); }
-  catch (err) { alert(err.message); }
-}
-$('#todoAdd').addEventListener('click', addTodoManual);
-$('#todoText').addEventListener('keydown', (e) => { if (e.key === 'Enter') addTodoManual(); });
-
-// ============================================================
-//  ERINNERUNGEN (Browser-Benachrichtigungen)
-// ============================================================
-const notified = new Set(JSON.parse(localStorage.getItem('xeo-notified') || '[]'));
-function setupReminders() {
-  const hint = $('#notifyHint');
-  if (!('Notification' in window)) { if (hint) hint.textContent = 'Dein Browser unterstützt keine Erinnerungen.'; return; }
-  if (Notification.permission === 'granted') { if (hint) hint.textContent = '🔔 Erinnerungen sind aktiv.'; }
-  else if (Notification.permission !== 'denied' && hint) {
-    hint.innerHTML = '<button id="notifyAsk" class="btn-ghost">🔔 Erinnerungen aktivieren</button>';
-    $('#notifyAsk').addEventListener('click', () => Notification.requestPermission().then(setupReminders));
-  } else if (hint) { hint.textContent = 'Erinnerungen sind im Browser blockiert.'; }
-  checkReminders();
-  setInterval(checkReminders, 30000);
-}
-function checkReminders() {
-  if (!('Notification' in window) || Notification.permission !== 'granted') return;
-  const now = new Date();
-  const todayIso = now.toISOString().slice(0, 10);
-  for (const ev of eventsCache) {
-    const date = ev.repeat === 'daily' ? todayIso : ev.date;
-    if (!date) continue;
-    const start = new Date(date + 'T' + (ev.time || '09:00'));
-    const trigger = new Date(start.getTime() - (ev.remind || 10) * 60000);
-    const key = ev.id + '@' + date;
-    if (now >= trigger && now < new Date(start.getTime() + 60000) && !notified.has(key)) {
-      notified.add(key);
-      localStorage.setItem('xeo-notified', JSON.stringify([...notified].slice(-200)));
-      const when = ev.time ? ' um ' + ev.time : '';
-      new Notification('📅 ' + ev.title, { body: 'Termin' + when + (ev.note ? ' · ' + ev.note : '') });
-    }
-  }
-}
-
 // ---------- Buttons & Start ----------
 $('#refreshBtn').addEventListener('click', () => { loadFolders(); loadMails(); });
 
 function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-// Links aus fremden Quellen (RSS, Wikipedia): nur http(s), immer escaped
-function safeUrl(u) {
-  return /^https?:\/\//i.test(String(u || '')) ? escapeHtml(u) : '#';
 }
 
 (async function init() {
@@ -1766,8 +1262,4 @@ function safeUrl(u) {
   } else {
     showLogin(s.email);
   }
-  loadChats();
-  loadEvents();
-  loadTodos();
-  setupReminders();
 })();
