@@ -27,7 +27,8 @@ class MailSyncWorker(
         val context = applicationContext
         if (!MailApi.hasSession(context)) return@withContext Result.success()
 
-        val preferences = context.getSharedPreferences("hpsa_mail_sync", Context.MODE_PRIVATE)
+        val preferences = MailApi.accountPreferences(context, "hpsa_mail_sync")
+            ?: return@withContext Result.success()
         val since = preferences.getString("last_sync_at", null) ?: Instant.now().toString()
 
         try {
