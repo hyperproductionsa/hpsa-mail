@@ -1,0 +1,83 @@
+# HPSA Mail API Worker
+
+Cloudflare Worker source for the HPSA Mail Android client.
+
+## Responsibilities
+
+- Account registration, password hashing and bearer-token authentication
+- User mailboxes and system folders
+- Thread and message retrieval, pagination and search
+- Read, starred, important, archive and trash state
+- Draft persistence
+- Outbound email through Brevo SMTP Relay (STARTTLS on port 587)
+- Inbound mail through the Worker Email Routing handler
+- Contacts and recipient autocomplete
+- Attachment storage in private R2 objects
+- Device-token registration and incremental sync
+
+## Cloudflare resources
+
+Create a D1 database named `hpsa-mail` and an R2 bucket named `hpsa-mail-attachments`. Set the D1 database ID in `wrangler.toml`. Configure these Worker secrets:
+
+- `AUTH_SECRET`: long random secret used to sign account tokens
+- `BREVO_SMTP_USERNAME`: SMTP login shown in Brevo under SMTP & API settings
+- `BREVO_SMTP_KEY`: generated Brevo SMTP key (not the API key)
+
+The database schema is intentionally provisioned separately in the Cloudflare D1 console rather than committed as a SQL migration. The Worker expects the provisioned HPSA Mail D1 schema. Outbound mail is sent directly from the Worker to `smtp-relay.brevo.com:587` using STARTTLS; no SMTP server or mail credentials are placed in the Android app.
+
+## HPSA primary account and sender aliases
+
+Register the single account using `contact@hyperproduction.co.za` as the login email and `Hyper Production (SA)` as the display name. The registration handler provisions these seven sender identities under that one user:
+
+| Sender address | From display name | Role |
+|---|---|---|
+| contact@hyperproduction.co.za | Hyper Production (SA) | Primary |
+| demo@hyperproduction.co.za | Demo Dept | Alias |
+| legal@hyperproduction.co.za | Legal Dept | Alias |
+| info@hyperproduction.co.za | Mahlogonolo Dinake | Alias |
+| shop@hyperproduction.co.za | Mahlogonolo Dinake | Alias |
+| promo@hyperproduction.co.za | Promo Dept | Alias |
+| services@hyperproduction.co.za | Service Dept | Alias |
+
+Only the primary address is the account login. All seven identities are returned by `GET /api/mailboxes`, can be selected as the sender, and are matched by the inbound Email Routing handler. Each address must also be verified/authorized in Brevo before it can send outbound mail. Configure inbound routing for all seven addresses (or route the whole domain to the Worker).
+
+The account is not created in D1 until the primary account is registered with a password. Do not share the password in chat.
+
+## Local development
+
+From this directory:
+
+```sh
+npm install
+npx wrangler dev
+```
+
+## Deployment
+
+After D1 and R2 are created and the secrets are configured:
+
+```sh
+npx wrangler deploy
+```
+
+Configure the Worker Email Routing destination for the mail domain after deployment. Inbound mail is retained as raw RFC 822 content in R2; MIME parsing and attachment extraction are a separate processing stage.
+
+## API
+
+- `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/me`
+- `GET /api/mailboxes`, `GET /api/folders`
+- `GET /api/threads`, `GET /api/threads/:id`, `PATCH /api/threads/:id`
+- `GET /api/contacts?q=`, `POST /api/contacts`, `DELETE /api/contacts/:id`
+- `GET /api/drafts`, `POST /api/drafts`, `DELETE /api/drafts/:id`
+- `POST /api/send`
+- `POST /api/attachments`, `GET /api/attachments/:id`
+- `GET /api/sync?since=`, `POST /api/device-tokens`
+- `GET /health`
+
+All routes except health and auth require a bearer token. Every data query is scoped to the authenticated user.
+
+## Browser webmail
+
+The Worker serves the first-party browser client from its static assets at the Worker root URL. Open the deployed Worker URL in a browser to use webmail. The browser client and Android app use the same `/api/auth/login` endpoint, bearer session tokens, D1 user identity, and mailbox-authorisation checks. There is one owner account; public registration is disabled after the one-time owner bootstrap.
+
+The owner bootstrap form is available in both clients and requires the `OWNER_SETUP_SECRET` Worker secret. After the owner account has been created, the registration endpoint returns a conflict and cannot create another account.

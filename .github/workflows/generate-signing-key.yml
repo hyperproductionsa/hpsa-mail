@@ -1,0 +1,47 @@
+name: Generate HPSA Mail Signing Key
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Generate permanent signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p signing-bundle
+          STORE_PASSWORD="$(openssl rand -base64 32 | tr -d '\n')"
+          KEY_PASSWORD="$(openssl rand -base64 32 | tr -d '\n')"
+          keytool -genkeypair -v \
+            -keystore signing-bundle/hpsa-mail-release.jks \
+            -storepass "$STORE_PASSWORD" \
+            -keypass "$KEY_PASSWORD" \
+            -alias hpsa-mail \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=HPSA Mail, OU=Hyper Production (SA), O=Hyper Production (SA), C=ZA"
+          {
+            echo "KEYSTORE_PASSWORD=$STORE_PASSWORD"
+            echo "KEY_PASSWORD=$KEY_PASSWORD"
+            echo "KEY_ALIAS=hpsa-mail"
+          } > signing-bundle/credentials.txt
+          chmod 600 signing-bundle/*
+          cd signing-bundle
+          zip -q ../hpsa-mail-signing-bundle.zip hpsa-mail-release.jks credentials.txt
+
+      - name: Upload signing bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: hpsa-mail-signing-bundle
+          path: hpsa-mail-signing-bundle.zip
+          retention-days: 1

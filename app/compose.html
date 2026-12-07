@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Compose</title>
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,400,0..1,0" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-color: #ffffff;
+      --surface-pill: #eef3fc;
+      --fab-bg: #c2e7ff;
+      --fab-text: #001d35;
+      --text-primary: #1f1f1f;
+      --text-secondary: #444746;
+      --border-light: #e1e5ea;
+      --danger-text: #b3261e;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Roboto', sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      background-color: #e0e0e0;
+      display: flex;
+      justify-content: center;
+      min-height: 100vh;
+    }
+
+    .app-container {
+      width: 100%;
+      max-width: 412px;
+      background-color: var(--bg-color);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      height: 100vh;
+      overflow: hidden;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
+    }
+
+    /* Top Bar */
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 12px 10px;
+      border-bottom: 1px solid var(--border-light);
+      background: var(--bg-color);
+    }
+
+    .top-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .compose-title {
+      font-size: 18px;
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .icon-btn {
+      width: 40px;
+      height: 40px;
+      border: none;
+      background: transparent;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+
+    .icon-btn:active {
+      background-color: #f1f3f4;
+    }
+
+    .send-action-btn {
+      background-color: var(--fab-bg);
+      color: var(--fab-text);
+      border: none;
+      border-radius: 20px;
+      padding: 0 18px;
+      height: 38px;
+      font-size: 14px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+
+    .send-action-btn:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+
+    .material-symbols-outlined {
+      font-size: 22px;
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+    }
+
+    /* Form Fields */
+    .compose-form {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+    }
+
+    .field-row {
+      display: flex;
+      align-items: center;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border-light);
+      gap: 12px;
+    }
+
+    .field-label {
+      font-size: 14px;
+      color: var(--text-secondary);
+      min-width: 52px;
+      flex-shrink: 0;
+    }
+
+    .field-input {
+      flex: 1;
+      border: none;
+      background: transparent;
+      font-size: 15px;
+      color: var(--text-primary);
+      outline: none;
+      min-width: 0;
+    }
+
+    .cc-toggle {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      background: var(--surface-pill);
+      border: none;
+      border-radius: 12px;
+      padding: 4px 10px;
+      cursor: pointer;
+    }
+
+    .cc-row {
+      display: none;
+    }
+
+    .cc-row.visible {
+      display: flex;
+    }
+
+    .body-area {
+      flex: 1;
+      width: 100%;
+      border: none;
+      background: transparent;
+      padding: 16px;
+      font-size: 15px;
+      line-height: 1.55;
+      color: var(--text-primary);
+      resize: none;
+      outline: none;
+      min-height: 220px;
+    }
+
+    .quoted-block {
+      margin: 0 16px 20px;
+      padding: 12px 14px;
+      border-left: 3px solid var(--border-light);
+      background: #f8fafd;
+      border-radius: 0 8px 8px 0;
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--text-secondary);
+      white-space: pre-wrap;
+      display: none;
+    }
+
+    .quoted-block.visible {
+      display: block;
+    }
+
+    /* Bottom Toolbar */
+    .bottom-toolbar {
+      height: 54px;
+      border-top: 1px solid var(--border-light);
+      background: var(--surface-pill);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+    }
+
+    .status-msg {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .status-msg.error {
+      color: var(--danger-text);
+      font-weight: 500;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="app-container">
+    <!-- Top Bar -->
+    <header class="top-bar">
+      <div class="top-left">
+        <button class="icon-btn" id="backBtn" title="Back">
+          <span class="material-symbols-outlined">arrow_back</span>
+        </button>
+        <span class="compose-title" id="composeTitle">Compose</span>
+      </div>
+      <div class="top-actions">
+        <button class="send-action-btn" id="sendBtn" disabled>
+          <span class="material-symbols-outlined" style="font-size: 18px;">send</span>
+          Send
+        </button>
+      </div>
+    </header>
+
+    <!-- Compose Fields -->
+    <form class="compose-form" id="composeForm">
+      <div class="field-row">
+        <span class="field-label">To</span>
+        <input type="email" class="field-input" id="toInput" placeholder="Recipient email" required />
+        <button type="button" class="cc-toggle" id="ccToggleBtn">Cc</button>
+      </div>
+
+      <div class="field-row cc-row" id="ccRow">
+        <span class="field-label">Cc</span>
+        <input type="email" class="field-input" id="ccInput" placeholder="Cc recipients" />
+      </div>
+
+      <div class="field-row">
+        <span class="field-label">Subject</span>
+        <input type="text" class="field-input" id="subjectInput" placeholder="Subject" />
+      </div>
+
+      <textarea class="body-area" id="bodyInput" placeholder="Write your message..."></textarea>
+
+      <div class="quoted-block" id="quotedBlock"></div>
+    </form>
+
+    <!-- Bottom Action Strip -->
+    <footer class="bottom-toolbar">
+      <span class="status-msg" id="statusMsg">Ready</span>
+      <button class="icon-btn" id="discardBtn" title="Discard draft">
+        <span class="material-symbols-outlined">delete</span>
+      </button>
+    </footer>
+  </div>
+
+  <script>
+    const WORKER_BASE = ""; // e.g. "https://mail-worker.yourdomain.workers.dev"
+
+    const params = new URLSearchParams(window.location.search);
+    const mode = params.get("mode") || "new"; // "new" or "reply"
+    const threadId = params.get("threadId") || null;
+    const presetTo = params.get("to") || "";
+    const presetSubject = params.get("subject") || "";
+    const presetQuote = params.get("quote") || "";
+
+    const composeTitle = document.getElementById("composeTitle");
+    const toInput = document.getElementById("toInput");
+    const ccInput = document.getElementById("ccInput");
+    const ccRow = document.getElementById("ccRow");
+    const subjectInput = document.getElementById("subjectInput");
+    const bodyInput = document.getElementById("bodyInput");
+    const quotedBlock = document.getElementById("quotedBlock");
+    const sendBtn = document.getElementById("sendBtn");
+    const statusMsg = document.getElementById("statusMsg");
+
+    if (mode === "reply") {
+      composeTitle.textContent = "Reply";
+    }
+    if (presetTo) toInput.value = presetTo;
+    if (presetSubject) {
+      subjectInput.value = mode === "reply" && !/^re:/i.test(presetSubject)
+        ? `Re: ${presetSubject}`
+        : presetSubject;
+    }
+    if (presetQuote) {
+      quotedBlock.textContent = presetQuote;
+      quotedBlock.classList.add("visible");
+    }
+
+    function updateSendState() {
+      const hasTo = toInput.value.trim().length > 0;
+      const hasContent = bodyInput.value.trim().length > 0 || subjectInput.value.trim().length > 0;
+      sendBtn.disabled = !(hasTo && hasContent);
+    }
+
+    [toInput, subjectInput, bodyInput].forEach((el) => {
+      el.addEventListener("input", updateSendState);
+    });
+
+    document.getElementById("ccToggleBtn").addEventListener("click", () => {
+      ccRow.classList.toggle("visible");
+      if (ccRow.classList.contains("visible")) ccInput.focus();
+    });
+
+    function goBack() {
+      if (window.history.length > 1) {
+        window.history.back();
+      } else {
+        window.location.href = threadId ? `threads.html?id=${encodeURIComponent(threadId)}` : "index.html";
+      }
+    }
+
+    document.getElementById("backBtn").addEventListener("click", goBack);
+
+    document.getElementById("discardBtn").addEventListener("click", () => {
+      toInput.value = "";
+      ccInput.value = "";
+      subjectInput.value = "";
+      bodyInput.value = "";
+      quotedBlock.textContent = "";
+      quotedBlock.classList.remove("visible");
+      statusMsg.textContent = "Draft discarded";
+      statusMsg.classList.remove("error");
+      updateSendState();
+    });
+
+    sendBtn.addEventListener("click", async () => {
+      const payload = {
+        mode,
+        threadId,
+        to: toInput.value.trim(),
+        cc: ccInput.value.trim() || undefined,
+        subject: subjectInput.value.trim(),
+        body: bodyInput.value.trim(),
+        quote: presetQuote || undefined
+      };
+
+      sendBtn.disabled = true;
+      statusMsg.textContent = "Sending...";
+      statusMsg.classList.remove("error");
+
+      try {
+        if (WORKER_BASE) {
+          const res = await fetch(`${WORKER_BASE}/api/send`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          });
+          if (!res.ok) throw new Error(`Request failed (${res.status})`);
+        }
+        statusMsg.textContent = "Sent";
+        setTimeout(goBack, 350);
+      } catch (err) {
+        statusMsg.textContent = err.message || "Failed to send";
+        statusMsg.classList.add("error");
+        updateSendState();
+      }
+    });
+
+    updateSendState();
+  </script>
+</body>
+</html>

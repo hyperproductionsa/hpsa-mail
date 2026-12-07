@@ -1,0 +1,24 @@
+name = "hpsa-mail"
+main = "src/index.ts"
+compatibility_date = "2026-12-03"
+compatibility_flags = ["nodejs_compat"]
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "hpsa-mail"
+database_id = "30fee73d-95a3-4547-bc59-087f1a23a5e6"
+
+[[r2_buckets]]
+binding = "ATTACHMENTS"
+bucket_name = "hpsa-mail-attachments"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/health"]
