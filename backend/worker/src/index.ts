@@ -271,10 +271,14 @@ async function api(request: Request, env: Env): Promise<Response> {
   if (method === "GET" && path === "/api/threads") {
     const folder = url.searchParams.get("folder") || "inbox";
     const requestedMailboxId = url.searchParams.get("mailboxId") || "";
-    const primaryMailbox = await env.DB.prepare("SELECT id FROM mailboxes WHERE user_id=? AND is_primary=1 AND is_enabled=1").bind(userId).first<{id:string}>();
-    const mailboxId = requestedMailboxId || primaryMailbox?.id || "";
-    const mailbox = await env.DB.prepare("SELECT id FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(mailboxId,userId).first();
-    if (!mailbox) return fail("Mailbox not found",404);
+    if (requestedMailboxId) {
+      const mailbox = await env.DB.prepare("SELECT id FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1")
+        .bind(requestedMailboxId,userId).first();
+      if (!mailbox) return fail("Mailbox not found",404);
+    }
+    // No mailboxId means a unified view across every enabled mailbox owned by this user.
+    const threadMailboxFilter = requestedMailboxId ? "t.mailbox_id=?" : "t.mailbox_id IN (SELECT id FROM mailboxes WHERE user_id=? AND is_enabled=1)";
+    const messageMailboxFilter = requestedMailboxId ? "mailbox_id=?" : "mailbox_id IN (SELECT id FROM mailboxes WHERE user_id=? AND is_enabled=1)";
     const folderFilter = folder === "starred" ? "t.is_starred=1 AND t.is_trashed=0"
       : folder === "important" ? "t.is_important=1 AND t.is_trashed=0"
       : folder === "archive" ? "t.is_archived=1 AND t.is_trashed=0"
@@ -285,11 +289,11 @@ async function api(request: Request, env: Env): Promise<Response> {
     const query = url.searchParams.get("q")?.trim() || "";
     const limit = Math.min(Math.max(Number(url.searchParams.get("limit") || 40), 1), 100);
     const before = url.searchParams.get("before") || "";
-    const rows = await env.DB.prepare(`SELECT t.id,t.subject,t.snippet,t.last_message_at,t.message_count,t.is_read,t.is_starred,t.is_important,t.is_archived,t.is_trashed,
+    const rows = await env.DB.prepare(`SELECT t.id,t.mailbox_id,t.subject,t.snippet,t.last_message_at,t.message_count,t.is_read,t.is_starred,t.is_important,t.is_archived,t.is_trashed,
       (SELECT GROUP_CONCAT(DISTINCT m.from_name) FROM messages m WHERE m.thread_id=t.id) AS participants
-      FROM threads t WHERE t.user_id=? AND t.mailbox_id=? AND ${folderFilter} AND (?='' OR t.subject LIKE '%'||?||'%' OR t.snippet LIKE '%'||?||'%' OR t.id IN (SELECT thread_id FROM messages WHERE user_id=? AND mailbox_id=? AND (from_email LIKE '%'||?||'%' OR body_text LIKE '%'||?||'%')))
+      FROM threads t WHERE t.user_id=? AND ${threadMailboxFilter} AND ${folderFilter} AND (?='' OR t.subject LIKE '%'||?||'%' OR t.snippet LIKE '%'||?||'%' OR t.id IN (SELECT thread_id FROM messages WHERE user_id=? AND ${messageMailboxFilter} AND (from_email LIKE '%'||?||'%' OR body_text LIKE '%'||?||'%')))
       AND (?='' OR t.last_message_at<?) ORDER BY t.last_message_at DESC LIMIT ?`)
-      .bind(userId, mailboxId, query, query, query, userId, mailboxId, query, query, before, before, limit).all();
+      .bind(userId, ...(requestedMailboxId ? [requestedMailboxId] : [userId]), query, query, query, userId, ...(requestedMailboxId ? [requestedMailboxId] : [userId]), query, query, before, before, limit).all();
     return json({ threads: rows.results, nextBefore: rows.results.length === limit ? (rows.results[rows.results.length - 1] as {last_message_at:string}).last_message_at : null });
   }
 
