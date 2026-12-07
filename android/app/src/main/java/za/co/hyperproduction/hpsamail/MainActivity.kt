@@ -1281,7 +1281,7 @@ private fun ThreadScreen(
         setOf(if (lastSent >= 0) lastSent else thread.messages.lastIndex)
     }
     var expanded by remember(thread) { mutableStateOf(initiallyExpanded) }
-    val quotedLabelColor = if (isSystemInDarkTheme()) Color(0xFFC4C7C5) else Color(0xFF444746)
+    val quotedLabelColor = if (MaterialTheme.colorScheme.background == Color.Black) Color(0xFFC4C7C5) else Color(0xFF444746)
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().height(72.dp).background(MaterialTheme.colorScheme.surface).padding(horizontal = 12.dp),
