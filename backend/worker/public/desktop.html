@@ -1,0 +1,5 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#000000"><title>HPSA Mail</title><link rel="stylesheet" href="/mail.css"></head>
+<body data-layout="desktop">
+<section id="auth" class="auth-screen"><form class="auth-card" id="auth-form"><h1>HPSA Mail</h1><label>Email address<input id="email" type="email" autocomplete="username" value="contact@hyperproduction.co.za" required></label><label>Password<input id="password" type="password" autocomplete="current-password" required></label><label id="setup-wrap" hidden>Owner setup key<input id="setup-key" type="password" autocomplete="off"></label><p id="auth-error" role="alert"></p><div class="auth-actions"><button class="primary" id="auth-submit" type="submit">Sign in</button><button class="quiet" id="auth-toggle" type="button">Owner setup</button></div><p id="auth-hint">Sign in with your HPSA Mail account.</p></form></section>
+<section id="app" hidden><div id="app-root"></div></section><script type="module" src="/mail.js"></script></body></html>
