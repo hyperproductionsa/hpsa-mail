@@ -1,6 +1,7 @@
 package za.co.hyperproduction.hpsamail
 
 import android.os.Bundle
+import android.app.Activity
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
@@ -68,6 +70,8 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.SideEffect
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -137,7 +141,9 @@ private data class MailMessage(
     val avatar: Color,
     val quoted: QuoteNode? = null,
     val rfcMessageId: String? = null,
-    val attachments: List<MailAttachment> = emptyList()
+    val attachments: List<MailAttachment> = emptyList(),
+    val toRecipients: List<String> = emptyList(),
+    val ccRecipients: List<String> = emptyList()
 )
 
 private data class QuoteNode(
@@ -283,22 +289,32 @@ private fun formatMailDate(raw: String): String {
     }
 }
 
+private fun messageKey(row: JSONObject, index: Int): String {
+    val headers = runCatching { JSONObject(row.optString("headers_json", "{}")) }.getOrDefault(JSONObject())
+    return headers.optString("messageId").ifBlank { row.optString("provider_message_id").ifBlank { row.optString("id").ifBlank { "message-$index" } } }
+}
+
+private fun htmlToPlainText(value: String): String {
+    if (value.isBlank()) return ""
+    val safeMarkup = value.replace(Regex("(?is)<(script|style)\\b[^>]*>.*?</\\1\\s*>"), "")
+    return android.text.Html.fromHtml(safeMarkup, android.text.Html.FROM_HTML_MODE_COMPACT).toString().replace('\u00a0', ' ').trim()
+}
+
 private fun mailThreadFromDetail(data: JSONObject): MailThread {
     val thread = data.optJSONObject("thread") ?: JSONObject()
     val rows = data.optJSONArray("messages") ?: JSONArray()
     val parsedRows = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
     val messagesById = linkedMapOf<String, MailMessage>()
-    parsedRows.forEach { row ->
+    parsedRows.forEachIndexed { index, row ->
         val from = row.optString("from_email")
         val sender = row.optString("from_name").ifBlank { from.ifBlank { "Unknown sender" } }
-        val body = row.optString("body_text").ifBlank { row.optString("body_html") }
-        val to = runCatching {
-            val recipients = JSONArray(row.optString("to_json", "[]"))
-            if (recipients.length() > 0) recipients.optString(0) else "you"
-        }.getOrDefault("you")
+        val body = row.optString("body_text").ifBlank { htmlToPlainText(row.optString("body_html")) }
+        val toRecipients = jsonArrayStrings(row.optString("to_json", "[]"))
+        val ccRecipients = jsonArrayStrings(row.optString("cc_json", "[]"))
+        val to = toRecipients.firstOrNull() ?: "you"
         val rawDate = row.optString("received_at").ifBlank { row.optString("sent_at") }
         val headers = runCatching { JSONObject(row.optString("headers_json", "{}")) }.getOrDefault(JSONObject())
-        val messageId = headers.optString("messageId").ifBlank { row.optString("provider_message_id") }
+        val messageId = messageKey(row, index)
         val attachmentRows = runCatching { JSONArray(row.optString("attachment_json", "[]")) }.getOrDefault(JSONArray())
         val attachments = buildList {
             for (i in 0 until attachmentRows.length()) {
@@ -308,12 +324,10 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
         }
         messagesById[messageId] = MailMessage(sender, from, to, formatMailDate(rawDate),
             body.lineSequence().firstOrNull().orEmpty(), body, Color(0xFF756D18),
-            rfcMessageId = messageId.takeIf { it.isNotBlank() }, attachments = attachments)
+            rfcMessageId = messageId.takeIf { it.isNotBlank() }, attachments = attachments,
+            toRecipients = toRecipients, ccRecipients = ccRecipients)
     }
-    val rowByMessageId = parsedRows.associateBy { row ->
-        val headers = runCatching { JSONObject(row.optString("headers_json", "{}")) }.getOrDefault(JSONObject())
-        headers.optString("messageId").ifBlank { row.optString("provider_message_id") }
-    }
+    val rowByMessageId = parsedRows.mapIndexed { index, row -> messageKey(row, index) to row }.toMap()
     fun buildQuote(messageId: String, visited: Set<String> = emptySet()): QuoteNode? {
         if (messageId.isBlank() || messageId in visited) return null
         val message = messagesById[messageId] ?: return null
@@ -326,14 +340,14 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
         val previous = buildQuote(parentId, visited + messageId)
         return QuoteNode(message, previous)
     }
-    val messages = parsedRows.map { row ->
+    val messages = parsedRows.mapIndexedNotNull { index, row ->
         val headers = runCatching { JSONObject(row.optString("headers_json", "{}")) }.getOrDefault(JSONObject())
-        val messageId = headers.optString("messageId").ifBlank { row.optString("provider_message_id") }
+        val messageId = messageKey(row, index)
         val references = headers.optJSONArray("references") ?: JSONArray()
         val parentId = headers.optString("inReplyTo").ifBlank {
             if (references.length() > 0) references.optString(references.length() - 1) else ""
         }
-        messagesById[messageId]?.copy(quoted = buildQuote(parentId)) ?: messagesById[messageId]!!
+        messagesById[messageId]?.copy(quoted = buildQuote(parentId))
     }
     val first = messages.firstOrNull()
     val latest = messages.lastOrNull()
@@ -410,8 +424,10 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun HpsaMailApp() {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val systemDark = isSystemInDarkTheme()
-    val dark = systemDark
+    var themeOverride by remember { mutableStateOf(context.getSharedPreferences("hpsa_mail_settings", android.content.Context.MODE_PRIVATE).getString("theme_override", "system") ?: "system") }
+    val dark = when (themeOverride) { "dark" -> true; "light" -> false; else -> systemDark }
     val accent = if (dark) HpsaYellow else HpsaYellowLightMode
     val scheme = if (dark) {
         darkColorScheme(
@@ -438,7 +454,14 @@ private fun HpsaMailApp() {
     }
 
     MaterialTheme(colorScheme = scheme) {
-        val context = androidx.compose.ui.platform.LocalContext.current
+        val activity = context as? Activity
+        SideEffect {
+            activity?.window?.let { window ->
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !dark
+                controller.isAppearanceLightNavigationBars = !dark
+            }
+        }
         val scope = rememberCoroutineScope()
         val notificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
             contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
@@ -447,7 +470,7 @@ private fun HpsaMailApp() {
         LaunchedEffect(authenticated) {
             val workManager = androidx.work.WorkManager.getInstance(context)
             if (authenticated) {
-                val syncPreferences = context.getSharedPreferences("hpsa_mail_sync", android.content.Context.MODE_PRIVATE)
+                val syncPreferences = MailApi.accountPreferences(context, "hpsa_mail_sync")
                 if (syncPreferences.getString("last_sync_at", null).isNullOrBlank()) {
                     syncPreferences.edit().putString("last_sync_at", java.time.Instant.now().toString()).apply()
                 }
@@ -481,16 +504,22 @@ private fun HpsaMailApp() {
             }
         }
         var authBusy by remember { mutableStateOf(false) }
+        var sendBusy by remember { mutableStateOf(false) }
         var authError by remember { mutableStateOf("") }
         var selectedFolder by remember { mutableStateOf("Inbox") }
+        var searchQuery by remember { mutableStateOf("") }
         var threads by remember { mutableStateOf<List<MailThread>>(emptyList()) }
         var mailboxes by remember { mutableStateOf<List<ApiMailbox>>(emptyList()) }
         var accountProfile by remember { mutableStateOf(JSONObject()) }
         var selectedMailboxId by remember { mutableStateOf("") }
         var selectedDraft by remember { mutableStateOf<JSONObject?>(null) }
         var selectedThread by remember { mutableIntStateOf(0) }
-        LaunchedEffect(authenticated, selectedFolder, selectedMailboxId) {
+        LaunchedEffect(authenticated, selectedFolder, selectedMailboxId, searchQuery) {
             if (authenticated) {
+                val query = searchQuery.trim()
+                val requestedFolder = selectedFolder
+                val requestedMailboxId = selectedMailboxId
+                if (query.isNotBlank()) kotlinx.coroutines.delay(350)
                 val folderKey = when (selectedFolder) {
                     "Starred" -> "starred"
                     "Important" -> "important"
@@ -498,13 +527,14 @@ private fun HpsaMailApp() {
                     "Trash" -> "trash"
                     "Spam" -> "spam"
                     "Drafts" -> "drafts"
+                    "Archive" -> "archive"
                     else -> "inbox"
                 }
                 // Render the last successful mailbox snapshot immediately, then refresh it.
                 val cached = withContext(Dispatchers.IO) {
                     val profile = MailApi.cachedMe(context)
                     val boxes = MailApi.cachedMailboxes(context)
-                    if (profile == null || boxes == null) null else {
+                    if (profile == null || boxes == null || query.isNotBlank()) null else {
                         val activeMailboxId = boxes.firstOrNull { it.id == selectedMailboxId }?.id
                             ?: boxes.firstOrNull { it.primary }?.id
                             ?: boxes.firstOrNull()?.id.orEmpty()
@@ -544,19 +574,21 @@ private fun HpsaMailApp() {
                                 for (i in 0 until draftRows.length()) draftRows.optJSONObject(i)?.let { add(mailThreadFromDraft(it)) }
                             }
                         } else {
-                            val inbox = MailApi.threads(context, folderKey, mailboxId = activeMailboxId)
+                            val inbox = MailApi.threads(context, folderKey, query = query, mailboxId = activeMailboxId)
                             val rows = inbox.optJSONArray("threads") ?: JSONArray()
                             buildList { for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { add(mailThreadFromSummary(it)) } }
                         }
                         Triple(profile, boxes, Pair(parsed, activeMailboxId))
                     }
                 }.onSuccess { (profile, boxes, result) ->
-                    accountProfile = profile
-                    mailboxes = boxes
-                    threads = result.first
-                    if (selectedMailboxId != result.second) selectedMailboxId = result.second
-                    selectedThread = 0
-                    authError = ""
+                    if (searchQuery.trim() == query && selectedFolder == requestedFolder && selectedMailboxId == requestedMailboxId) {
+                        accountProfile = profile
+                        mailboxes = boxes
+                        threads = result.first
+                        if (selectedMailboxId != result.second) selectedMailboxId = result.second
+                        selectedThread = 0
+                        authError = ""
+                    }
                 }.onFailure { error ->
                     authError = error.message ?: "Unable to refresh mailbox"
                     // Only an explicit unauthorised response invalidates a session.
@@ -626,10 +658,12 @@ private fun HpsaMailApp() {
                                             .firstOrNull { it.optString("id") == threadId.removePrefix("draft:") }
                                     }
                                 }.onSuccess { draft ->
-                                    selectedDraft = draft
-                                    composeMode = ComposeMode.New
-                                    composeHeaderScrolled = false
-                                    screen = MailScreen.Compose
+                                    if (draft == null) authError = "This draft is no longer available" else {
+                                        selectedDraft = draft
+                                        composeMode = ComposeMode.New
+                                        composeHeaderScrolled = false
+                                        screen = MailScreen.Compose
+                                    }
                                 }.onFailure { authError = it.message ?: "Unable to open draft" }
                             }
                         } else if (threadId != null) {
@@ -649,6 +683,14 @@ private fun HpsaMailApp() {
                     onCompose = { selectedDraft = null; composeHeaderScrolled = false; composeMode = ComposeMode.New; screen = MailScreen.Compose },
                     profileName = accountProfile.optString("displayName").ifBlank { accountProfile.optString("display_name") },
                     primaryEmail = accountProfile.optString("email"),
+                    searchQuery = searchQuery,
+                    onSearchChange = { searchQuery = it },
+                    themeModeLabel = if (dark) "Dark mode" else "Light mode",
+                    themeActionLabel = if (themeOverride == "system") { if (dark) "Switch to light mode" else "Switch to dark mode" } else "Use system theme",
+                    onToggleTheme = {
+                        themeOverride = if (themeOverride == "system") { if (dark) "light" else "dark" } else "system"
+                        context.getSharedPreferences("hpsa_mail_settings", android.content.Context.MODE_PRIVATE).edit().putString("theme_override", themeOverride).apply()
+                    },
                     activeMailbox = mailboxes.firstOrNull { it.id == selectedMailboxId },
                     mailboxes = mailboxes,
                     onMailboxSelect = { selectedMailboxId = it },
@@ -664,7 +706,8 @@ private fun HpsaMailApp() {
                     thread = threads[selectedThread],
                     onBack = { screen = MailScreen.Inbox },
                     onToggleStar = {
-                        val next = !threads[selectedThread].starred
+                        val current = threads.getOrNull(selectedThread) ?: return@ThreadScreen
+                        val next = !current.starred
                         val threadId = threads[selectedThread].id
                         threads = threads.toMutableList().also {
                             it[selectedThread] = it[selectedThread].copy(starred = next)
@@ -672,6 +715,31 @@ private fun HpsaMailApp() {
                         if (threadId != null) scope.launch {
                             runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, threadId, isStarred = next) } }
                                 .onFailure { authError = it.message ?: "Unable to update star" }
+                        }
+                    },
+                    onToggleImportant = {
+                        val current = threads.getOrNull(selectedThread) ?: return@ThreadScreen
+                        val next = !current.important
+                        val id = current.id ?: return@ThreadScreen
+                        threads = threads.toMutableList().also { it[selectedThread] = current.copy(important = next) }
+                        scope.launch {
+                            runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, id, isImportant = next) } }
+                                .onFailure { error ->
+                                    threads = threads.toMutableList().also { list ->
+                                        val item = list.getOrNull(selectedThread)
+                                        if (item?.id == id) list[selectedThread] = item.copy(important = !next)
+                                    }
+                                    authError = error.message ?: "Unable to update importance"
+                                }
+                        }
+                    },
+                    onArchive = {
+                        val current = threads.getOrNull(selectedThread) ?: return@ThreadScreen
+                        val id = current.id ?: return@ThreadScreen
+                        scope.launch {
+                            runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, id, isArchived = true) } }
+                                .onSuccess { threads = threads.filterNot { it.id == id }; screen = MailScreen.Inbox }
+                                .onFailure { authError = it.message ?: "Unable to archive thread" }
                         }
                     },
                     onReply = { composeHeaderScrolled = false; composeMode = ComposeMode.Reply; screen = MailScreen.Compose },
@@ -729,25 +797,44 @@ private fun HpsaMailApp() {
                     draft = selectedDraft,
                     mailboxes = mailboxes,
                     selectedMailboxId = selectedMailboxId,
+                    threadId = if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.id else selectedDraft?.optString("thread_id")?.takeIf { it.isNotBlank() },
+                    sending = sendBusy,
                     onMailboxChange = { selectedMailboxId = it },
-                    initialTo = if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll) threads[selectedThread].messages.first().email else "",
-                    initialSubject = if (composeMode != ComposeMode.New) threads[selectedThread].subject else "",
+                    initialTo = if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll) {
+                        val own = mailboxes.map { it.email.lowercase() }.toSet()
+                        val target = threads.getOrNull(selectedThread)?.messages?.lastOrNull { it.email.isNotBlank() && it.email.lowercase() !in own }
+                            ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
+                        target?.email.orEmpty()
+                    } else "",
+                    initialCc = if (composeMode == ComposeMode.ReplyAll) {
+                        val own = mailboxes.map { it.email.lowercase() }.toSet()
+                        val target = threads.getOrNull(selectedThread)?.messages?.lastOrNull { it.email.isNotBlank() && it.email.lowercase() !in own }
+                            ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
+                        target?.let { message -> (message.toRecipients + message.ccRecipients).filterNot { address ->
+                            address.equals(message.email, true) || address.lowercase() in own
+                        }.distinct() }.orEmpty()
+                    } else emptyList(),
+                    initialSubject = if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.subject.orEmpty() else "",
                     quote = if (composeMode != ComposeMode.New) {
-                        val latest = threads[selectedThread].messages.last()
-                        QuoteNode(latest, latest.quoted)
+                        val own = mailboxes.map { it.email.lowercase() }.toSet()
+                        val target = threads.getOrNull(selectedThread)?.messages?.lastOrNull { it.email.isNotBlank() && it.email.lowercase() !in own }
+                            ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
+                        target?.let { QuoteNode(it, it.quoted) }
                     } else null,
                     onModeChange = { composeMode = it },
                     onHeaderScrolledChange = { composeHeaderScrolled = it },
                     onBack = { back() },
                     onSend = { to, cc, bcc, subject, body, quote, attachmentIds, draftId ->
-                        scope.launch {
+                        if (!sendBusy) {
+                            sendBusy = true
+                            scope.launch {
                             runCatching {
                                 withContext(Dispatchers.IO) {
                                     val recipients = to.split(",").map { it.trim() }.filter { it.isNotBlank() }
                                     val ccRecipients = cc.split(",").map { it.trim() }.filter { it.isNotBlank() }
                                     val bccRecipients = bcc.split(",").map { it.trim() }.filter { it.isNotBlank() }
                                     MailApi.send(context, selectedMailboxId, recipients, subject, body + (quote?.let { "\n\n" + quoteAsPlainText(it) } ?: ""),
-                                        if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.id else null,
+                                        if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.id else selectedDraft?.optString("thread_id")?.takeIf { it.isNotBlank() },
                                         ccRecipients, bccRecipients,
                                         "<div>${escapeMailHtml(body).replace("\n", "<br>")}</div>" + (quote?.let { quoteAsHtml(it) } ?: ""),
                                         attachmentIds, draftId)
@@ -765,8 +852,9 @@ private fun HpsaMailApp() {
                                 selectedThread = 0
                                 screen = MailScreen.Inbox
                             }.onFailure { authError = it.message ?: "Unable to send message" }
+                            sendBusy = false
+                            }
                         }
-
                     }
                 )
             }
@@ -785,29 +873,32 @@ private fun InboxScreen(
     onOpen: (Int) -> Unit,
     onCompose: () -> Unit,
     profileName: String,
+    searchQuery: String,
+    onSearchChange: (String) -> Unit,
+    themeModeLabel: String,
+    themeActionLabel: String,
+    onToggleTheme: () -> Unit,
     primaryEmail: String,
     activeMailbox: ApiMailbox?,
     mailboxes: List<ApiMailbox>,
     onMailboxSelect: (String) -> Unit,
     onSignOut: () -> Unit
 ) {
-    var search by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf(setOf<Int>()) }
     var accountOpen by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    val folders = listOf("Inbox", "Starred", "Important", "Sent", "Drafts", "Spam", "Trash")
+    val folders = listOf("Inbox", "Starred", "Important", "Sent", "Drafts", "Archive", "Spam", "Trash")
+    LaunchedEffect(searchQuery, selectedFolder) { selected = emptySet() }
 
     val visibleThreads = threads.mapIndexed { index, thread -> index to thread }.filter { (_, thread) ->
         val inFolder = when (selectedFolder) {
             "Starred" -> thread.starred
             "Important" -> thread.important
-            "Sent" -> true
-            "Trash" -> true
             else -> true
         }
-        inFolder && (thread.sender.contains(search, true) ||
-            thread.subject.contains(search, true) || thread.snippet.contains(search, true))
+        inFolder && (thread.sender.contains(searchQuery, true) ||
+            thread.subject.contains(searchQuery, true) || thread.snippet.contains(searchQuery, true))
     }
 
     ModalNavigationDrawer(
@@ -826,6 +917,7 @@ private fun InboxScreen(
                         "Important" -> Icons.Default.LabelImportant
                         "Sent" -> Icons.Default.Send
                         "Drafts" -> Icons.Default.Edit
+                        "Archive" -> Icons.Default.Archive
                         "Spam" -> Icons.Default.LabelImportant
                         "Trash" -> Icons.Default.DeleteOutline
                         else -> Icons.Default.Inbox
@@ -873,8 +965,8 @@ private fun InboxScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         BasicTextField(
-                            value = search,
-                            onValueChange = { search = it },
+                            value = searchQuery,
+                            onValueChange = onSearchChange,
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(
@@ -971,6 +1063,14 @@ private fun InboxScreen(
                                             .background(Color(0xFF2E9D61)))
                                         Text("Worker connected", Modifier.padding(start = 8.dp).weight(1f),
                                             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(themeModeLabel, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                                            Text(if (themeActionLabel == "Use system theme") "Manual override active" else "Following Android setting",
+                                                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        TextButton(onClick = onToggleTheme) { Text(themeActionLabel) }
                                     }
                                     TextButton(
                                         onClick = { accountOpen = false; onSignOut() },
@@ -1082,6 +1182,8 @@ private fun ThreadScreen(
     thread: MailThread,
     onBack: () -> Unit,
     onToggleStar: () -> Unit,
+    onToggleImportant: () -> Unit,
+    onArchive: () -> Unit,
     onReply: () -> Unit,
     onReplyAll: () -> Unit,
     onForward: () -> Unit,
@@ -1090,7 +1192,6 @@ private fun ThreadScreen(
     onMarkSpam: () -> Unit,
     onDownloadAttachment: (MailAttachment) -> Unit
 ) {
-    var important by remember { mutableStateOf(true) }
     val initiallyExpanded = remember(thread) {
         val lastSent = thread.messages.indexOfLast { it.sender == "Me" }
         setOf(if (lastSent >= 0) lastSent else thread.messages.lastIndex)
@@ -1104,10 +1205,11 @@ private fun ThreadScreen(
         ) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = { important = !important }) {
+            IconButton(onClick = onToggleImportant) {
                 Icon(Icons.Default.LabelImportant, contentDescription = "Important",
-                    tint = if (important) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    tint = if (thread.important) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            IconButton(onClick = onArchive) { Icon(Icons.Default.Archive, contentDescription = "Archive thread") }
             IconButton(onClick = onMarkUnread) { Icon(Icons.Default.MarkEmailUnread, contentDescription = "Mark unread") }
             IconButton(onClick = onMarkSpam) { Icon(Icons.Default.Report, contentDescription = "Mark as spam") }
             IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "Delete thread") }
@@ -1242,8 +1344,11 @@ private fun ComposeScreen(
     draft: JSONObject? = null,
     mailboxes: List<ApiMailbox>,
     selectedMailboxId: String,
+    threadId: String? = null,
+    sending: Boolean = false,
     onMailboxChange: (String) -> Unit,
     initialTo: String,
+    initialCc: List<String> = emptyList(),
     initialSubject: String,
     quote: QuoteNode?,
     onBack: () -> Unit,
@@ -1267,6 +1372,7 @@ private fun ComposeScreen(
         if (recipientQuery.isBlank()) {
             matchingContacts = emptyList()
         } else {
+            kotlinx.coroutines.delay(250)
             runCatching {
                 withContext(Dispatchers.IO) {
                     val rows = MailApi.contacts(context, recipientQuery)
@@ -1283,7 +1389,10 @@ private fun ComposeScreen(
     val selectedMailbox = mailboxes.firstOrNull { it.id == selectedMailboxId }
     val queryIsEmail = android.util.Patterns.EMAIL_ADDRESS.matcher(recipientQuery.trim()).matches()
     val canAddTypedAddress = recipientQuery.isNotBlank() && !matchingContacts.any { it.email.equals(recipientQuery.trim(), true) } && !selectedRecipients.any { it.first.equals(recipientQuery.trim(), true) }
-    var cc by remember(draft) { mutableStateOf(jsonArrayStrings(draft?.optString("cc_json").orEmpty()).joinToString(", ")) }
+    var cc by remember(draft, mode, initialCc) {
+        mutableStateOf(if (draft != null) jsonArrayStrings(draft.optString("cc_json")).joinToString(", ")
+            else if (mode == ComposeMode.ReplyAll) initialCc.joinToString(", ") else "")
+    }
     var bcc by remember(draft) { mutableStateOf(jsonArrayStrings(draft?.optString("bcc_json").orEmpty()).joinToString(", ")) }
     var showCc by remember(draft) { mutableStateOf(cc.isNotBlank()) }
     var showBcc by remember(draft) { mutableStateOf(bcc.isNotBlank()) }
@@ -1318,6 +1427,7 @@ private fun ComposeScreen(
     var fromMenu by remember { mutableStateOf(false) }
     var recipientMenu by remember { mutableStateOf(false) }
     var composeMenu by remember { mutableStateOf(false) }
+    var discarded by remember { mutableStateOf(false) }
     var bodyFocused by remember { mutableStateOf(false) }
     val bodyBringIntoViewRequester = remember { BringIntoViewRequester() }
     var bodyTextLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -1328,8 +1438,8 @@ private fun ComposeScreen(
     var listActive by remember { mutableStateOf(false) }
 
 
-    LaunchedEffect(selectedMailboxId, selectedRecipients.toList(), cc, bcc, subject, body, uploadedAttachments, currentMode) {
-        if (selectedMailboxId.isNotBlank() && (selectedRecipients.isNotEmpty() || subject.isNotBlank() || body.isNotBlank())) {
+    LaunchedEffect(selectedMailboxId, selectedRecipients.toList(), cc, bcc, subject, body, uploadedAttachments, currentMode, discarded) {
+        if (!discarded && selectedMailboxId.isNotBlank() && (selectedRecipients.isNotEmpty() || subject.isNotBlank() || body.isNotBlank())) {
             kotlinx.coroutines.delay(900)
             runCatching {
                 withContext(Dispatchers.IO) {
@@ -1340,7 +1450,8 @@ private fun ComposeScreen(
                         bcc = bcc.split(",").map { it.trim() }.filter { it.isNotBlank() },
                         subject = subject, bodyText = body,
                         bodyHtml = "<div>${escapeMailHtml(body).replace("\n", "<br>")}</div>",
-                        attachments = uploadedAttachments.map { it.first }
+                        attachments = uploadedAttachments.map { it.first },
+                        threadId = threadId
                     )
                 }
             }
@@ -1356,9 +1467,12 @@ private fun ComposeScreen(
         when (next) {
             ComposeMode.Reply, ComposeMode.ReplyAll -> {
                 if (initialTo.isNotBlank()) selectedRecipients.add(initialTo to initialTo)
+                cc = if (next == ComposeMode.ReplyAll) initialCc.joinToString(", ") else ""
+                bcc = ""
                 subject = if (initialSubject.startsWith("Re:", true)) initialSubject else "Re: $initialSubject"
             }
             ComposeMode.Forward -> {
+                cc = ""; bcc = ""
                 subject = if (initialSubject.startsWith("Fwd:", true)) initialSubject else "Fwd: $initialSubject"
             }
             ComposeMode.New -> Unit
@@ -1404,8 +1518,8 @@ private fun ComposeScreen(
                 Icon(Icons.Default.AttachFile, contentDescription = "Attach file", tint = MaterialTheme.colorScheme.onSurface)
             }
             IconButton(
-                onClick = { onSend(selectedRecipients.joinToString(", ") { it.first }.trim(), cc, bcc, subject.trim(), body.trim(), quote, uploadedAttachments.map { it.first }, draftId) },
-                enabled = selectedRecipients.isNotEmpty() && (body.isNotBlank() || subject.isNotBlank())
+                onClick = { if (!sending) onSend(selectedRecipients.joinToString(", ") { it.first }.trim(), cc, bcc, subject.trim(), body.trim(), quote, uploadedAttachments.map { it.first }, draftId) },
+                enabled = !sending && !attachmentBusy && selectedRecipients.isNotEmpty() && (body.isNotBlank() || subject.isNotBlank())
             ) {
                 Icon(Icons.Default.Send, contentDescription = "Send", tint = MaterialTheme.colorScheme.onSurface)
             }
@@ -1418,11 +1532,13 @@ private fun ComposeScreen(
                         text = { Text("Discard") },
                         leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
                         onClick = {
+                            discarded = true
                             composeScope.launch { runCatching { withContext(Dispatchers.IO) { MailApi.deleteDraft(context, draftId) } } }
                             selectedRecipients.clear(); recipientQuery = ""; recipientPicking = false
                             uploadedAttachments = emptyList()
                             cc = ""; bcc = ""; subject = ""; body = ""
                             showQuote = false; composeMenu = false
+                            onBack()
                         }
                     )
                 }
