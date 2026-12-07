@@ -357,10 +357,13 @@ private fun LoginScreen(setupAvailable: Boolean, onAuthenticate: (String, String
     var password by remember { mutableStateOf("") }
     var setupKey by remember { mutableStateOf("") }
     var registering by remember(setupAvailable) { mutableStateOf(setupAvailable) }
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = 28.dp),
-        verticalArrangement = Arrangement.Center
+    Box(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
     ) {
+      Column(
+          Modifier.fillMaxSize().padding(horizontal = 28.dp),
+          verticalArrangement = Arrangement.Center
+      ) {
         Text("HPSA Mail", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(28.dp))
         OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("Email address") }, singleLine = true)
@@ -378,8 +381,8 @@ private fun LoginScreen(setupAvailable: Boolean, onAuthenticate: (String, String
         }
         Spacer(Modifier.height(20.dp))
         Button(onClick = { onAuthenticate(email.trim(), password, registering, setupKey) },
-            Modifier.fillMaxWidth(), enabled = !busy && email.isNotBlank() && password.length >= 12 &&
-                (!registering || setupKey.isNotBlank())) {
+            Modifier.fillMaxWidth(), enabled = !busy && email.isNotBlank() && password.isNotBlank() &&
+                (!registering || (password.length >= 12 && setupKey.isNotBlank()))) {
             Text(if (busy) "Please wait…" else if (registering) "Set up owner account" else "Sign in")
         }
         if (setupAvailable) {
@@ -393,6 +396,7 @@ private fun LoginScreen(setupAvailable: Boolean, onAuthenticate: (String, String
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+      }
     }
 }
 
@@ -487,6 +491,46 @@ private fun HpsaMailApp() {
         var selectedThread by remember { mutableIntStateOf(0) }
         LaunchedEffect(authenticated, selectedFolder, selectedMailboxId) {
             if (authenticated) {
+                val folderKey = when (selectedFolder) {
+                    "Starred" -> "starred"
+                    "Important" -> "important"
+                    "Sent" -> "sent"
+                    "Trash" -> "trash"
+                    "Spam" -> "spam"
+                    "Drafts" -> "drafts"
+                    else -> "inbox"
+                }
+                // Render the last successful mailbox snapshot immediately, then refresh it.
+                val cached = withContext(Dispatchers.IO) {
+                    val profile = MailApi.cachedMe(context)
+                    val boxes = MailApi.cachedMailboxes(context)
+                    if (profile == null || boxes == null) null else {
+                        val activeMailboxId = boxes.firstOrNull { it.id == selectedMailboxId }?.id
+                            ?: boxes.firstOrNull { it.primary }?.id
+                            ?: boxes.firstOrNull()?.id.orEmpty()
+                        val parsed = if (selectedFolder == "Drafts") {
+                            MailApi.cachedDrafts(context, activeMailboxId)?.let { draftRows ->
+                                buildList {
+                                    for (i in 0 until draftRows.length()) draftRows.optJSONObject(i)?.let { add(mailThreadFromDraft(it)) }
+                                }
+                            }
+                        } else {
+                            MailApi.cachedThreads(context, folderKey, activeMailboxId)?.let { inbox ->
+                                val rows = inbox.optJSONArray("threads") ?: JSONArray()
+                                buildList { for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { add(mailThreadFromSummary(it)) } }
+                            }
+                        }
+                        if (parsed == null) null else Triple(profile, boxes, Pair(parsed, activeMailboxId))
+                    }
+                }
+                cached?.let { (profile, boxes, result) ->
+                    accountProfile = profile
+                    mailboxes = boxes
+                    threads = result.first
+                    if (selectedMailboxId != result.second) selectedMailboxId = result.second
+                    selectedThread = 0
+                }
+
                 runCatching {
                     withContext(Dispatchers.IO) {
                         val profile = MailApi.me(context)
@@ -494,15 +538,6 @@ private fun HpsaMailApp() {
                         val activeMailboxId = boxes.firstOrNull { it.id == selectedMailboxId }?.id
                             ?: boxes.firstOrNull { it.primary }?.id
                             ?: boxes.firstOrNull()?.id.orEmpty()
-                        val folderKey = when (selectedFolder) {
-                            "Starred" -> "starred"
-                            "Important" -> "important"
-                            "Sent" -> "sent"
-                            "Trash" -> "trash"
-                            "Spam" -> "spam"
-                            "Drafts" -> "drafts"
-                            else -> "inbox"
-                        }
                         val parsed = if (selectedFolder == "Drafts") {
                             val draftRows = MailApi.drafts(context, activeMailboxId)
                             buildList {
@@ -511,23 +546,25 @@ private fun HpsaMailApp() {
                         } else {
                             val inbox = MailApi.threads(context, folderKey, mailboxId = activeMailboxId)
                             val rows = inbox.optJSONArray("threads") ?: JSONArray()
-                            buildList {
-                                for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { add(mailThreadFromSummary(it)) }
-                            }
+                            buildList { for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { add(mailThreadFromSummary(it)) } }
                         }
-                        Pair(Triple(profile, boxes, parsed), activeMailboxId)
+                        Triple(profile, boxes, Pair(parsed, activeMailboxId))
                     }
-                }.onSuccess { (loaded, activeMailboxId) ->
-                    val (profile, boxes, parsed) = loaded
+                }.onSuccess { (profile, boxes, result) ->
                     accountProfile = profile
                     mailboxes = boxes
-                    if (selectedMailboxId != activeMailboxId) selectedMailboxId = activeMailboxId
-                    threads = parsed
+                    threads = result.first
+                    if (selectedMailboxId != result.second) selectedMailboxId = result.second
                     selectedThread = 0
-                }.onFailure {
-                    authError = it.message ?: "Unable to load mailbox"
-                    MailApi.clearSession(context)
-                    authenticated = false
+                    authError = ""
+                }.onFailure { error ->
+                    authError = error.message ?: "Unable to refresh mailbox"
+                    // Only an explicit unauthorised response invalidates a session.
+                    // Timeouts, offline mode and Worker 5xx errors must not sign the user out.
+                    if ((error as? MailApiException)?.statusCode == 401) {
+                        MailApi.clearSession(context)
+                        authenticated = false
+                    }
                 }
             }
         }
