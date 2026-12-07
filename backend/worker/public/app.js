@@ -345,7 +345,7 @@ async function openMail(uid, el, account) {
   try {
     const acctQ = '&account=' + encodeURIComponent(currentMailAccount);
     const mail = await api('/api/mail/' + uid + '?folder=' + encodeURIComponent(currentFolder) + acctQ);
-    currentMail = mail;
+    currentMail = mail;\n    if (!mail.seen) { await hpsaJson('/api/threads/' + encodeURIComponent(uid), {method:'PATCH', body:JSON.stringify({isRead:true})}); mail.seen = true; }
     const unsubBtn = mail.unsubscribe
       ? `<button class="btn-ghost" id="unsubBtn">${icon('trash', 16)} Newsletter abbestellen</button>`
       : '';
