@@ -507,6 +507,14 @@ private fun HpsaMailApp() {
         var authBusy by remember { mutableStateOf(false) }
         var sendBusy by remember { mutableStateOf(false) }
         var authError by remember { mutableStateOf("") }
+        var workerConnected by remember { mutableStateOf(false) }
+        val snackbarHostState = remember { SnackbarHostState() }
+        LaunchedEffect(authError, authenticated) {
+            if (authenticated && authError.isNotBlank()) {
+                snackbarHostState.showSnackbar(authError)
+                authError = ""
+            }
+        }
         var selectedFolder by remember { mutableStateOf("Inbox") }
         var searchQuery by remember { mutableStateOf("") }
         var threads by remember { mutableStateOf<List<MailThread>>(emptyList()) }
@@ -589,12 +597,15 @@ private fun HpsaMailApp() {
                         if (selectedMailboxId != result.second) selectedMailboxId = result.second
                         selectedThread = 0
                         authError = ""
+                        workerConnected = true
                     }
                 }.onFailure { error ->
+                    workerConnected = false
                     authError = error.message ?: "Unable to refresh mailbox"
                     // Only an explicit unauthorised response invalidates a session.
                     // Timeouts, offline mode and Worker 5xx errors must not sign the user out.
-                    if ((error as? MailApiException)?.statusCode == 401) {
+                    if (searchQuery.trim() == query && selectedFolder == requestedFolder && selectedMailboxId == requestedMailboxId &&
+                        (error as? MailApiException)?.statusCode == 401) {
                         MailApi.clearSession(context)
                         authenticated = false
                     }
@@ -674,8 +685,11 @@ private fun HpsaMailApp() {
                                         threads = threads.toMutableList().also { list ->
                                             if (index in list.indices) list[index] = mailThreadFromDetail(data).copy(unread = false)
                                         }
-                                        withContext(Dispatchers.IO) { MailApi.updateThread(context, threadId, isRead = true) }
                                         screen = MailScreen.Thread
+                                        scope.launch {
+                                            runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, threadId, isRead = true) } }
+                                                .onFailure { authError = it.message ?: "Unable to mark as read" }
+                                        }
                                     }
                                     .onFailure { authError = it.message ?: "Unable to open message" }
                             }
@@ -688,6 +702,7 @@ private fun HpsaMailApp() {
                     onSearchChange = { searchQuery = it },
                     themeModeLabel = if (dark) "Dark mode" else "Light mode",
                     themeActionLabel = if (themeOverride == "system") { if (dark) "Switch to light mode" else "Switch to dark mode" } else "Use system theme",
+                    workerConnected = workerConnected,
                     onToggleTheme = {
                         themeOverride = if (themeOverride == "system") { if (dark) "light" else "dark" } else "system"
                         context.getSharedPreferences("hpsa_mail_settings", android.content.Context.MODE_PRIVATE).edit().putString("theme_override", themeOverride).apply()
@@ -867,6 +882,8 @@ private fun HpsaMailApp() {
                     }
                 )
             }
+            SnackbarHost(hostState = snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+            }
             }
         }
         }
@@ -887,6 +904,7 @@ private fun InboxScreen(
     themeModeLabel: String,
     themeActionLabel: String,
     onToggleTheme: () -> Unit,
+    workerConnected: Boolean,
     primaryEmail: String,
     activeMailbox: ApiMailbox?,
     mailboxes: List<ApiMailbox>,
@@ -1069,8 +1087,9 @@ private fun InboxScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Box(Modifier.size(8.dp).clip(CircleShape)
-                                            .background(Color(0xFF2E9D61)))
-                                        Text("Worker connected", Modifier.padding(start = 8.dp).weight(1f),
+                                            .background(if (workerConnected) Color(0xFF2E9D61) else MaterialTheme.colorScheme.error))
+                                        Text(if (workerConnected) "Worker connected" else "Worker unavailable · cached data",
+                                            Modifier.padding(start = 8.dp).weight(1f),
                                             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1477,7 +1496,9 @@ private fun ComposeScreen(
             ComposeMode.Reply, ComposeMode.ReplyAll -> {
                 if (initialTo.isNotBlank()) selectedRecipients.add(initialTo to initialTo)
                 cc = if (next == ComposeMode.ReplyAll) initialCc.joinToString(", ") else ""
+                showCc = next == ComposeMode.ReplyAll && initialCc.isNotEmpty()
                 bcc = ""
+                showBcc = false
                 subject = if (initialSubject.startsWith("Re:", true)) initialSubject else "Re: $initialSubject"
             }
             ComposeMode.Forward -> {
