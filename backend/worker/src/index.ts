@@ -179,7 +179,15 @@ async function api(request: Request, env: Env): Promise<Response> {
   const path = url.pathname.replace(/\/$/, "") || "/";
   const method = request.method;
 
-  if (method === "GET" && path === "/health") return json({ ok: true, service: "hpsa-mail-api", version: 1 });
+  if (method === "GET" && path === "/health") {
+    try {
+      await env.DB.prepare("SELECT 1 AS ok").first<{ok:number}>();
+      return json({ ok: true, service: "hpsa-mail-api", database: "ok", version: 1 });
+    } catch (error) {
+      console.error(JSON.stringify({event:"health_check_failed",message:error instanceof Error ? error.message : "unknown"}));
+      return json({ ok: false, service: "hpsa-mail-api", database: "unavailable", version: 1 }, 503);
+    }
+  }
 
   if (method === "GET" && path === "/api/auth/status") {
     const row = await env.DB.prepare("SELECT COUNT(*) AS count FROM users").first<{ count: number }>();
@@ -635,6 +643,7 @@ export default {
       : now;
     const messageId = id();
     const rawKey = mailbox.user_id + "/inbound/" + messageId + ".eml";
+    const storedObjects = [rawKey];
     await env.ATTACHMENTS.put(rawKey, raw, {
       httpMetadata: { contentType: "message/rfc822" }
     });
@@ -677,10 +686,18 @@ export default {
       const objectKey = mailbox.user_id + "/inbound/" + messageId + "/" + attachmentId;
       const content = attachment.content;
       const size = content.byteLength;
-      await env.ATTACHMENTS.put(objectKey, content, {
-        httpMetadata: { contentType },
-        customMetadata: { userId: mailbox.user_id, fileName }
-      });
+      try {
+        await env.ATTACHMENTS.put(objectKey, content, {
+          httpMetadata: { contentType },
+          customMetadata: { userId: mailbox.user_id, fileName }
+        });
+        storedObjects.push(objectKey);
+      } catch (error) {
+        await Promise.all(storedObjects.map(key => env.ATTACHMENTS.delete(key).catch(cleanupError => {
+          console.error(JSON.stringify({event:"inbound_orphan_cleanup_failed",key,message:cleanupError instanceof Error ? cleanupError.message : "unknown"}));
+        })));
+        throw error;
+      }
       attachmentMetadata.push({ id: attachmentId, name: fileName, contentType, size });
       statements.push(env.DB.prepare(`INSERT INTO attachments
         (id,user_id,object_key,file_name,content_type,size_bytes,created_at)
@@ -730,7 +747,6 @@ export default {
           id(), mailbox.user_id, fromName, fromEmail, now, now
         ));
 
-    const storedObjects = [rawKey, ...attachmentMetadata.map(item => mailbox.user_id + "/inbound/" + messageId + "/" + item.id)];
     try {
       await env.DB.batch(statements);
     } catch (error) {
