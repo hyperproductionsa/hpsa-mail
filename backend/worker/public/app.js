@@ -5,19 +5,110 @@
 const $ = (sel) => document.querySelector(sel);
 // Sitzungs-Token: vom Server bei jedem Start neu erzeugt und in index.html eingebettet.
 // Ohne dieses Token beantwortet der Server keine /api-Anfrage.
-const API_TOKEN = document.querySelector('meta[name="xeo-token"]')?.content || '';
-const api = (path, opts = {}) => fetch(path, {
-  ...opts,
-  headers: { ...(opts.headers || {}), 'X-Xeo-Token': API_TOKEN },
-}).then(async (r) => {
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) {
-    const err = new Error(data.error || ('HTTP ' + r.status));
-    err.code = data.code;
-    throw err;
-  }
+// HPSA Mail compatibility layer: retain the upstream UI, route all mail
+// operations through the authenticated Cloudflare Worker API.
+const HPSA_TOKEN_KEY = 'hpsa_mail_token';
+let hpsaToken = sessionStorage.getItem(HPSA_TOKEN_KEY) || '';
+let hpsaMailboxes = [];
+let hpsaPrimaryMailboxId = '';
+const hpsaHeaders = (extra = {}) => ({ ...extra, ...(hpsaToken ? { Authorization: 'Bearer ' + hpsaToken } : {}) });
+const hpsaJson = async (path, opts = {}) => {
+  const headers = hpsaHeaders({ ...(opts.headers || {}) });
+  if (opts.body && !(opts.body instanceof FormData) && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+  const response = await fetch(path, { ...opts, headers });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || data.message || ('HTTP ' + response.status));
   return data;
-});
+};
+const hpsaFolderKey = value => {
+  const v = String(value || 'inbox').toLowerCase();
+  if (v.includes('sent') || v.includes('gesendet')) return 'sent';
+  if (v.includes('trash') || v.includes('papierkorb')) return 'trash';
+  if (v.includes('spam') || v.includes('junk')) return 'spam';
+  if (v.includes('starred') || v.includes('flagged') || v.includes('markiert')) return 'starred';
+  if (v.includes('important') || v.includes('wichtig')) return 'important';
+  return 'inbox';
+};
+const hpsaAddresses = value => String(value || '').split(/[;,]+/).map(x => x.trim()).filter(Boolean);
+const hpsaUploadAttachments = async list => {
+  const ids = [];
+  for (const item of (list || [])) {
+    if (item.id) { ids.push(item.id); continue; }
+    const raw = atob(item.dataBase64 || '');
+    const bytes = new Uint8Array(raw.length);
+    for (let i=0;i<raw.length;i++) bytes[i]=raw.charCodeAt(i);
+    const form = new FormData();
+    form.append('file', new Blob([bytes], {type:item.contentType || 'application/octet-stream'}), item.filename || 'attachment');
+    const uploaded = await hpsaJson('/api/attachments', {method:'POST', body:form});
+    ids.push(uploaded.id);
+  }
+  return ids;
+};
+const api = async (path, opts = {}) => {
+  const method = (opts.method || 'GET').toUpperCase();
+  const body = opts.body ? (typeof opts.body === 'string' ? JSON.parse(opts.body) : opts.body) : {};
+  if (path === '/api/status' && method === 'GET') {
+    try {
+      const me = await hpsaJson('/api/me');
+      hpsaMailboxes = await hpsaJson('/api/mailboxes');
+      hpsaPrimaryMailboxId = hpsaMailboxes.find(x=>x.is_primary)?.id || hpsaMailboxes[0]?.id || '';
+      myEmail = me.email || '';
+      return {email:me.email, gmail:true, claude:false, accounts:hpsaMailboxes.map(x=>x.email)};
+    } catch { return {email:'',gmail:false,claude:false,accounts:[]}; }
+  }
+  if (path.startsWith('/api/login') && method === 'POST') {
+    const result = await hpsaJson('/api/auth/login', {method:'POST', body:JSON.stringify({email:body.gmailUser,password:body.gmailPassword})});
+    hpsaToken = result.token || '';
+    sessionStorage.setItem(HPSA_TOKEN_KEY,hpsaToken);
+    hpsaMailboxes = await hpsaJson('/api/mailboxes');
+    hpsaPrimaryMailboxId = hpsaMailboxes.find(x=>x.is_primary)?.id || hpsaMailboxes[0]?.id || '';
+    return result;
+  }
+  if (path === '/api/logout' && method === 'POST') {
+    hpsaToken=''; sessionStorage.removeItem(HPSA_TOKEN_KEY); hpsaMailboxes=[]; hpsaPrimaryMailboxId='';
+    return {ok:true};
+  }
+  if (path.startsWith('/api/mails?')) {
+    const q = new URLSearchParams(path.split('?')[1]);
+    const folder = hpsaFolderKey(q.get('folder'));
+    const params = new URLSearchParams({folder,mailboxId:hpsaPrimaryMailboxId,limit:q.get('limit')||'30'});
+    if(q.get('q')) params.set('q',q.get('q'));
+    const result = await hpsaJson('/api/threads?'+params);
+    return {mails:(result.threads||[]).map(t=>({uid:t.id,fromName:t.participants||'',from:t.participants||'',subject:t.subject||'(no subject)',date:t.last_message_at,seen:!!t.is_read,flagged:!!t.is_starred,account:hpsaMailboxes.find(m=>m.id===hpsaPrimaryMailboxId)?.email||''}))};
+  }
+  if (path.startsWith('/api/mail/')) {
+    const id = decodeURIComponent(path.split('/api/mail/')[1].split('?')[0]);
+    const result = await hpsaJson('/api/threads/'+encodeURIComponent(id)+'?mailboxId='+encodeURIComponent(hpsaPrimaryMailboxId));
+    const messages = result.messages || [];
+    const m = messages[messages.length-1] || {};
+    const parseList = value => { try { const v=JSON.parse(value||'[]'); return Array.isArray(v)?v:[]; } catch { return []; } };
+    const toAddresses=parseList(m.to_json), ccAddresses=parseList(m.cc_json);
+    return {uid:id,threadId:id,messageId:m.provider_message_id||'',from:m.from_name?m.from_name+' <'+m.from_email+'>':m.from_email,fromAddress:m.from_email||'',toAddresses,ccAddresses,subject:m.subject||result.thread?.subject||'',date:m.sent_at||m.received_at,text:m.body_text||'',html:m.body_html||'',seen:!!m.is_read,flagged:!!result.thread?.is_starred,attachments:parseList(m.attachment_json).map(a=>({id:a.id,filename:a.name,size:a.size}))};
+  }
+  if (path.startsWith('/api/folders?') && method === 'GET') {
+    const rows=await hpsaJson('/api/folders');
+    const names={inbox:'INBOX',sent:'Sent',drafts:'Drafts',trash:'Trash',spam:'Spam',starred:'Starred',important:'Important'};
+    return {folders:(rows||[]).map(f=>({id:f.id,path:names[f.system_key]||f.system_key||f.name,special:f.system_key==='inbox'?'\\\\Inbox':f.system_key==='sent'?'\\\\Sent':f.system_key==='trash'?'\\\\Trash':f.system_key==='spam'?'\\\\Junk':f.system_key==='starred'?'\\\\Flagged':f.system_key==='important'?'\\\\Important':null,name:f.name}))};
+  }
+  if (path === '/api/contacts' && method === 'GET') return {contacts:await hpsaJson('/api/contacts')};
+  if (path === '/api/send' && method === 'POST') {
+    const attachmentIds=await hpsaUploadAttachments(body.attachments);
+    return hpsaJson('/api/send',{method:'POST',body:JSON.stringify({mailboxId:hpsaPrimaryMailboxId,to:hpsaAddresses(body.to),cc:hpsaAddresses(body.cc),bcc:hpsaAddresses(body.bcc),subject:body.subject||'',bodyText:body.text||'',bodyHtml:(body.text||'').split('\n').map(x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;')).join('<br>'),attachmentIds,threadId:body.threadId||undefined})});
+  }
+  const match=path.match(/^\/api\/(flag|seen|archive)\/?$/);
+  if(match && method==='POST'){
+    const b=body, id=b.uid;
+    const patch=match[1]==='flag'?{isStarred:!!b.flagged}:match[1]==='seen'?{isRead:!!b.seen}:{isArchived:true};
+    return hpsaJson('/api/threads/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify(patch)});
+  }
+  if(path==='/api/move' && method==='POST'){
+    const key=hpsaFolderKey(body.toFolder);
+    return hpsaJson('/api/threads/'+encodeURIComponent(body.uid),{method:'PATCH',body:JSON.stringify({folderKey:key,isArchived:false,isTrashed:key==='trash'})});
+  }
+  if(path==='/api/folders' && method!=='GET') throw new Error('Custom folder management is not available in the HPSA Mail Worker yet.');
+  if(path.startsWith('/api/attachment/')) throw new Error('This legacy attachment URL is not supported.');
+  throw new Error('This feature belongs to the upstream Node server and has not been ported to HPSA Mail: '+path.split('?')[0]);
+};
 
 // ============================================================
 //  Icon-Set (SVG, Lucide-Stil – erbt Farbe & Größe vom Eltern-Element)
