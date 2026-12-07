@@ -69,7 +69,8 @@ Configure the Worker Email Routing destination for the mail domain after deploym
 - `GET /api/threads`, `GET /api/threads/:id`, `PATCH /api/threads/:id`
 - `GET /api/contacts?q=`, `POST /api/contacts`, `DELETE /api/contacts/:id`
 - `GET /api/drafts`, `POST /api/drafts`, `DELETE /api/drafts/:id`
-- `POST /api/send`
+- `POST /api/send` (uses the draft ID or an idempotency key; otherwise a stable payload fingerprint prevents accidental duplicate sends)
+- `GET /api/outbox` lists unresolved/uncertain sends; `POST /api/outbox/:id` reconciles a locally missing Sent record only after the caller explicitly confirms Brevo accepted delivery (`{ "confirmDelivered": true }`)
 - `POST /api/attachments`, `GET /api/attachments/:id`, `DELETE /api/attachments/:id` (temporary uploads only)
 - `GET /api/sync?since=`, `POST /api/device-tokens`
 - `GET /health`
