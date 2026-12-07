@@ -879,7 +879,7 @@ async function saveDraftNow() {
     const saved=await hpsaJson('/api/drafts',{method:'POST',body:JSON.stringify({
       id:activeDraftId||undefined,mailboxId:hpsaMailboxId(composeAccount),threadId:replyContext?.threadId||undefined,
       to:hpsaAddresses(to),cc:hpsaAddresses(cc),bcc:hpsaAddresses(bcc),subject,bodyText,
-      bodyHtml:bodyText.split('\\n').map(x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;')).join('<br>'),
+      bodyHtml:bodyText.split('\n').map(x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;')).join('<br>'),
       attachments:attachmentIds
     })});
     activeDraftId=saved.id;
@@ -1009,7 +1009,7 @@ $('#composeBtn').addEventListener('click', async () => {
   activeDraftId=null;
   $('#cTo').value=''; $('#cSubject').value='';
   const sig=getSignature();
-  $('#cText').value=sig?'\\n\\n'+sig:'';
+  $('#cText').value=sig?'\n\n'+sig:'';
   composeAttachments=[];
   renderComposeAttachments();
   setSaveState('');
