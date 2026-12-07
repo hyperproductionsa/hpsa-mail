@@ -359,9 +359,6 @@ async function openMail(uid, el, account) {
     const moveSel = moveOpts
       ? `<select id="moveSelect" class="move-select"><option value="">${'📁'} In Ordner verschieben …</option>${moveOpts}</select>`
       : '';
-    const calBtn = mail.calendarEvent
-      ? `<button class="btn-ghost" id="calBtn">${icon('calendar', 16)} Termin übernehmen</button>`
-      : `<button class="btn-ghost" id="calAiBtn">${icon('calendar', 16)} Termin aus Mail (KI)</button>`;
     view.innerHTML = `
       <div class="mv-actions">
         <button class="btn-primary" id="replyBtn">${icon('reply', 16)} Antworten</button>
