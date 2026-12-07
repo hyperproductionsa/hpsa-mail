@@ -82,7 +82,7 @@ const api = async (path, opts = {}) => {
     if(offset>0) params.set('before',hpsaNextBefore);
     const result = await hpsaJson('/api/threads?'+params);
     hpsaNextBefore=result.nextBefore||null;
-    return {mails:(result.threads||[]).map(t=>({uid:t.id,fromName:t.participants||'',from:t.participants||'',subject:t.subject||'(no subject)',date:t.last_message_at,seen:!!t.is_read,flagged:!!t.is_starred,account:hpsaMailboxes.find(m=>m.id===hpsaPrimaryMailboxId)?.email||''}))};
+    return {mails:(result.threads||[]).map(t=>({uid:t.id,fromName:t.participants||'',from:t.participants||'',subject:t.subject||'(no subject)',date:t.last_message_at,seen:!!t.is_read,flagged:!!t.is_starred,account:hpsaMailboxes.find(m=>m.id===hpsaMailboxId(currentAccount))?.email||''}))};
   }
   if (path.startsWith('/api/mail/')) {
     const id = decodeURIComponent(path.split('/api/mail/')[1].split('?')[0]);
@@ -252,7 +252,7 @@ function appendMailItem(m, list) {
   const el = document.createElement('div');
   el.className = 'mailitem' + (m.seen ? '' : ' unread');
   const name = m.fromName || m.from;
-  const acctBadge = (currentAccount === 'all' && m.account) ? `<span class="acct-badge">${escapeHtml(m.account.split('@')[0])}</span>` : '';
+  const acctBadge = m.account ? `<span class="acct-badge">${escapeHtml(m.account.split('@')[0])}</span>` : '';
   el.innerHTML = `
     <div class="avatar" style="background:${avatarColor(name)}">${escapeHtml(avatarInitials(name))}</div>
     <div class="content">
