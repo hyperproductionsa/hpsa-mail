@@ -36,7 +36,7 @@ async function initialise(){
  const more=$("#moreBtn");more?.addEventListener("click",()=>{const content=$("#moreContent"),icon=$("#moreIcon"),label=$("#moreText");content?.classList.toggle("hidden");icon?.classList.toggle("rotate-180");if(label)label.textContent=label.textContent==="More"?"Less":"More";});
  const mobileCompose=$(".md\\:hidden.fixed.bottom-16 button");if(mobileCompose)mobileCompose.addEventListener("click",openCompose);
  const menu=$("#menuBtn"), sidebar=$("aside"), overlay=$("#overlay");
- menu?.addEventListener("click",()=>{if(window.innerWidth>=768){sidebar?.classList.toggle("hidden");sidebar?.classList.toggle("md:flex");}else{sidebar?.classList.remove("hidden","md:flex");sidebar?.classList.add("fixed","inset-y-0","left-0","z-50","w-64","shadow-xl");overlay?.classList.remove("hidden");}});
+ menu?.addEventListener("click",()=>{if(window.innerWidth>=768){const collapsed=sidebar?.classList.contains("md:flex");if(collapsed){sidebar.classList.add("hidden");sidebar.classList.remove("md:flex");}else{sidebar?.classList.remove("hidden");sidebar?.classList.add("md:flex");}}else{sidebar?.classList.remove("hidden","md:flex");sidebar?.classList.add("fixed","inset-y-0","left-0","z-50","w-64","shadow-xl");overlay?.classList.remove("hidden");}});
  overlay?.addEventListener("click",()=>{overlay.classList.add("hidden");sidebar?.classList.add("hidden","md:flex");sidebar?.classList.remove("fixed","inset-y-0","left-0","z-50","w-64","shadow-xl");});
  window.addEventListener("keydown",e=>{if(e.key==="Escape"){$("#hpsaThread").style.display="none";$("#hpsaCompose").style.display="none";}});
  await loadMessages();
