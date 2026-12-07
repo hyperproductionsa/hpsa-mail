@@ -93,12 +93,29 @@ async function authenticate(request: Request, env: Env): Promise<string | null> 
     .bind(userId).first<{ id: string }>();
   return user?.id || null;
 }
+class HttpError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "HttpError";
+  }
+}
 async function body<T>(request: Request): Promise<T> {
-  return await request.json() as T;
+  try {
+    const value: unknown = await request.json();
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new HttpError("A JSON object is required", 400);
+    }
+    return value as T;
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError("Request body must contain valid JSON", 400);
+  }
 }
 function routeId(path: string, prefix: string): string | null {
   const rest = path.slice(prefix.length).split("/")[0];
-  return rest && rest !== " " ? decodeURIComponent(rest) : null;
+  if (!rest || rest === " ") return null;
+  try { return decodeURIComponent(rest); }
+  catch { throw new HttpError("Invalid resource identifier", 400); }
 }
 async function sendViaBrevoSmtp(
   env: Env,
@@ -225,7 +242,10 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   if (method === "POST" && path === "/api/auth/login") {
     const input = await body<{ email: string; password: string }>(request);
-    const email = input.email?.trim().toLowerCase() || "";
+    const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || typeof input.password !== "string" || !input.password) {
+      return fail("A valid email address and password are required", 400);
+    }
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
     const attemptKey = await sha256Hex(email + "|" + ip);
     const now = new Date().toISOString();
@@ -270,6 +290,9 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   if (method === "GET" && path === "/api/threads") {
     const folder = url.searchParams.get("folder") || "inbox";
+    if (!["inbox","sent","drafts","starred","important","archive","trash","spam"].includes(folder)) {
+      return fail("Unsupported folder", 400);
+    }
     const requestedMailboxId = url.searchParams.get("mailboxId") || "";
     if (requestedMailboxId) {
       const mailbox = await env.DB.prepare("SELECT id FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1")
@@ -343,12 +366,12 @@ async function api(request: Request, env: Env): Promise<Response> {
     const draftId = input.id || id();
     const existingDraft = await env.DB.prepare("SELECT id,mailbox_id FROM drafts WHERE id=? AND user_id=?").bind(draftId,userId).first<{id:string;mailbox_id:string}>();
     if (existingDraft && existingDraft.mailbox_id !== input.mailboxId) return fail("Draft not found",404);
-    const attachmentIds = [...new Set(input.attachments || [])];
+    const attachmentIds = [...new Set((Array.isArray(input.attachments) ? input.attachments : []).filter((value): value is string => typeof value === "string" && value.length > 0))];
     if (attachmentIds.length > 20) return fail("A maximum of 20 attachments is allowed",413);
     if (attachmentIds.length) {
-      const ownedAttachments = await env.DB.prepare("SELECT id FROM attachments WHERE user_id=? AND id IN (" + attachmentIds.map(() => "?").join(",") + ")")
-        .bind(userId,...attachmentIds).all<{id:string}>();
-      if (ownedAttachments.results.length !== attachmentIds.length) return fail("One or more attachments are unavailable",404);
+      const ownedAttachments = await env.DB.prepare("SELECT id FROM attachments WHERE user_id=? AND id IN (" + attachmentIds.map(() => "?").join(",") + ") AND message_id IS NULL AND (draft_id IS NULL OR draft_id=?)")
+        .bind(userId,...attachmentIds,draftId).all<{id:string}>();
+      if (ownedAttachments.results.length !== attachmentIds.length) return fail("One or more attachments are unavailable or already belong to a sent message",404);
     }
     const previousDraftAttachments = await env.DB.prepare("SELECT id,object_key FROM attachments WHERE user_id=? AND draft_id=?")
       .bind(userId,draftId).all<{id:string;object_key:string}>();
@@ -401,8 +424,8 @@ async function api(request: Request, env: Env): Promise<Response> {
     const attachmentIds = [...new Set(input.attachmentIds || [])];
     if (attachmentIds.length > 20) return fail("A maximum of 20 attachments is allowed",413);
     const attachmentRows = attachmentIds.length
-      ? await env.DB.prepare("SELECT id,object_key,file_name,content_type,size_bytes FROM attachments WHERE user_id=? AND id IN (" + attachmentIds.map(() => "?").join(",") + ")")
-          .bind(userId,...attachmentIds).all<{id:string;object_key:string;file_name:string;content_type:string;size_bytes:number}>()
+      ? await env.DB.prepare("SELECT id,object_key,file_name,content_type,size_bytes FROM attachments WHERE user_id=? AND id IN (" + attachmentIds.map(() => "?").join(",") + ") AND message_id IS NULL AND (draft_id IS NULL OR draft_id=?)")
+          .bind(userId,...attachmentIds,input.draftId || "").all<{id:string;object_key:string;file_name:string;content_type:string;size_bytes:number}>()
       : { results: [] as Array<{id:string;object_key:string;file_name:string;content_type:string;size_bytes:number}> };
     if (attachmentRows.results.length !== attachmentIds.length) return fail("One or more attachments are unavailable",404);
     const totalAttachmentBytes = attachmentRows.results.reduce((sum,row) => sum + row.size_bytes,0);
@@ -436,7 +459,14 @@ async function api(request: Request, env: Env): Promise<Response> {
     const messageId = id();
     const rfcMessageId = "<" + messageId + "@hyperproduction.co.za>";
 
-    const idempotencyKey = userId + ":" + (input.draftId || input.idempotencyKey || id());
+    const stableSendFingerprint = await sha256Hex(JSON.stringify({
+      mailboxId: input.mailboxId, threadId: input.threadId || "", to, cc, bcc,
+      subject: input.subject || "", bodyText: input.bodyText || "", bodyHtml: input.bodyHtml || "",
+      attachmentIds
+    }));
+    // Draft IDs and caller-supplied keys take precedence. The content fingerprint
+    // makes a transport retry of a non-draft send idempotent as well.
+    const idempotencyKey = userId + ":" + (input.draftId || input.idempotencyKey || stableSendFingerprint);
     const previousSend = await env.DB.prepare("SELECT status,thread_id,message_id FROM outbox WHERE idempotency_key=?")
       .bind(idempotencyKey).first<{status:string;thread_id:string|null;message_id:string|null}>();
     if (previousSend) {
@@ -503,14 +533,22 @@ async function api(request: Request, env: Env): Promise<Response> {
     const form = await request.formData();
     const file = form.get("file");
     if (!(file instanceof File)) return fail("File field is required");
+    if (file.size <= 0) return fail("Attachment is empty",400);
     if (file.size > 20 * 1024 * 1024) return fail("Attachment exceeds 20 MB",413);
     const attachmentId = id();
     const fileName = file.name.replace(/[\r\n"\\]/g,"_").slice(0,255) || "attachment";
     const contentType = /^[A-Za-z0-9.+-]+\/[A-Za-z0-9.+-]+$/.test(file.type) ? file.type : "application/octet-stream";
     const key = userId + "/" + attachmentId;
     await env.ATTACHMENTS.put(key,file.stream(),{ httpMetadata: { contentType }, customMetadata: { userId, fileName } });
-    await env.DB.prepare("INSERT INTO attachments (id,user_id,object_key,file_name,content_type,size_bytes,created_at) VALUES (?,?,?,?,?,?,?)")
-      .bind(attachmentId,userId,key,fileName,contentType,file.size,new Date().toISOString()).run();
+    try {
+      await env.DB.prepare("INSERT INTO attachments (id,user_id,object_key,file_name,content_type,size_bytes,created_at) VALUES (?,?,?,?,?,?,?)")
+        .bind(attachmentId,userId,key,fileName,contentType,file.size,new Date().toISOString()).run();
+    } catch (error) {
+      await env.ATTACHMENTS.delete(key).catch(cleanupError => {
+        console.error(JSON.stringify({event:"attachment_orphan_cleanup_failed",key,message:cleanupError instanceof Error ? cleanupError.message : "unknown"}));
+      });
+      throw error;
+    }
     return json({ id: attachmentId, name: fileName, contentType, size: file.size },201);
   }
 
@@ -554,13 +592,19 @@ export default {
     if (!isApi) return env.ASSETS.fetch(request);
     try { return cors(request,await api(request,env),env); }
     catch (error) {
-      console.error(JSON.stringify({ event:"request_failed", message:error instanceof Error ? error.message : "unknown" }));
-      return cors(request,fail("Internal server error",500),env);
+      const message = error instanceof Error ? error.message : "unknown";
+      const status = error instanceof HttpError ? error.status : 500;
+      console.error(JSON.stringify({ event:"request_failed", status, message }));
+      return cors(request,fail(status === 500 ? "Internal server error" : message,status),env);
     }
   },
   async email(message: ForwardableEmailMessage, env: Env): Promise<void> {
     const recipient = message.to.toLowerCase();
-    const mailbox = await env.DB.prepare("SELECT id,user_id FROM mailboxes WHERE lower(email)=?")
+    if (message.rawSize > 20 * 1024 * 1024) {
+      message.setReject("Message exceeds the 20 MB HPSA Mail inbound limit");
+      return;
+    }
+    const mailbox = await env.DB.prepare("SELECT id,user_id FROM mailboxes WHERE lower(email)=? AND is_enabled=1")
       .bind(recipient).first<{id:string;user_id:string}>();
 
     if (!mailbox) {
@@ -613,13 +657,13 @@ export default {
       ? email.references
       : typeof email.references === "string" ? email.references.split(/\s+/).filter(Boolean) : [];
     const parentMessageId = email.inReplyTo || references[references.length - 1] || "";
+    // Match only the actual parent Message-ID. Searching every ancestor in
+    // References can attach a reply to an arbitrary descendant thread.
     const parent = parentMessageId
       ? await env.DB.prepare(`SELECT thread_id FROM messages
-          WHERE user_id=? AND mailbox_id=? AND (
-            json_extract(headers_json,'$.messageId')=? OR
-            EXISTS (SELECT 1 FROM json_each(json_extract(headers_json,'$.references')) WHERE value=?)
-          ) LIMIT 1`)
-          .bind(mailbox.user_id, mailbox.id, parentMessageId, parentMessageId)
+          WHERE user_id=? AND mailbox_id=? AND json_extract(headers_json,'$.messageId')=?
+          ORDER BY COALESCE(sent_at,received_at) DESC LIMIT 1`)
+          .bind(mailbox.user_id, mailbox.id, parentMessageId)
           .first<{thread_id:string}>()
       : null;
     const threadId = parent?.thread_id || id();
@@ -686,6 +730,16 @@ export default {
           id(), mailbox.user_id, fromName, fromEmail, now, now
         ));
 
-    await env.DB.batch(statements);
+    const storedObjects = [rawKey, ...attachmentMetadata.map(item => mailbox.user_id + "/inbound/" + messageId + "/" + item.id)];
+    try {
+      await env.DB.batch(statements);
+    } catch (error) {
+      // D1 batch is atomic; remove the R2 objects created for this uncommitted
+      // message so a failed ingestion does not leave orphaned MIME files.
+      await Promise.all(storedObjects.map(key => env.ATTACHMENTS.delete(key).catch(cleanupError => {
+        console.error(JSON.stringify({event:"inbound_orphan_cleanup_failed",key,message:cleanupError instanceof Error ? cleanupError.message : "unknown"}));
+      })));
+      throw error;
+    }
   }
 };
