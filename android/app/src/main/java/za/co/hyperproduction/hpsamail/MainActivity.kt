@@ -1090,7 +1090,7 @@ private fun InboxScreen(
                             ),
                             decorationBox = { inner ->
                                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                    if (search.isEmpty()) Text(
+                                    if (searchQuery.isEmpty()) Text(
                                         "Search in emails",
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center
