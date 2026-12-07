@@ -24,6 +24,7 @@ const hpsaJson = async (path, opts = {}) => {
 const hpsaMailboxId = email => hpsaMailboxes.find(m => m.email === (email || currentAccount))?.id || hpsaPrimaryMailboxId;
 const hpsaFolderKey = value => {
   const v = String(value || 'inbox').toLowerCase();
+  if (v.includes('archiv')) return 'archive';
   if (v.includes('sent') || v.includes('gesendet')) return 'sent';
   if (v.includes('trash') || v.includes('papierkorb')) return 'trash';
   if (v.includes('spam') || v.includes('junk')) return 'spam';
@@ -94,9 +95,11 @@ const api = async (path, opts = {}) => {
   }
   if (path.startsWith('/api/folders?') && method === 'GET') {
     const rows=await hpsaJson('/api/folders');
-    const names={inbox:'INBOX',sent:'Sent',trash:'Trash',spam:'Spam',starred:'Starred',important:'Important'};
+    const names={inbox:'INBOX',sent:'Sent',trash:'Trash',spam:'Spam',starred:'Starred',important:'Important',archive:'Archived'};
     const supported = new Set(['inbox','sent','trash','spam','starred','important']);
-    return {folders:(rows||[]).filter(f=>supported.has(f.system_key)).map(f=>({id:f.id,path:names[f.system_key]||f.system_key,special:f.system_key==='inbox'?'\\Inbox':f.system_key==='sent'?'\\Sent':f.system_key==='trash'?'\\Trash':f.system_key==='spam'?'\\Junk':f.system_key==='starred'?'\\Flagged':f.system_key==='important'?'\\Important':null,name:f.name}))};
+    const base=(rows||[]).filter(f=>supported.has(f.system_key));
+    const virtual=[{id:'virtual-starred',name:'Starred',system_key:'starred'},{id:'virtual-important',name:'Important',system_key:'important'},{id:'virtual-archive',name:'Archived',system_key:'archive'}];
+    return {folders:[...base,...virtual].map(f=>({id:f.id,path:names[f.system_key]||f.system_key,special:f.system_key==='inbox'?'\\Inbox':f.system_key==='sent'?'\\Sent':f.system_key==='trash'?'\\Trash':f.system_key==='spam'?'\\Junk':f.system_key==='starred'?'\\Flagged':f.system_key==='important'?'\\Important':f.system_key==='archive'?'\\Archive':null,name:f.name}))};
   }
   if (path === '/api/contacts' && method === 'GET') return {contacts:await hpsaJson('/api/contacts')};
   if (path === '/api/send' && method === 'POST') {
@@ -111,7 +114,7 @@ const api = async (path, opts = {}) => {
   }
   if(path==='/api/move' && method==='POST'){
     const key=hpsaFolderKey(body.toFolder);
-    const patch = key === 'important' ? {isImportant:true} : key === 'starred' ? {isStarred:true} : {folderKey:key,isArchived:key==='inbox'?false:undefined,isTrashed:key==='trash'};
+    const patch = key === 'important' ? {isImportant:true} : key === 'starred' ? {isStarred:true} : key === 'archive' ? {isArchived:true,isTrashed:false} : {folderKey:key,isArchived:key==='inbox'?false:undefined,isTrashed:key==='trash'};
     Object.keys(patch).forEach(k => patch[k] === undefined && delete patch[k]);
     return hpsaJson('/api/threads/'+encodeURIComponent(body.uid),{method:'PATCH',body:JSON.stringify(patch)});
   }
@@ -710,8 +713,7 @@ function selectFolder(path, li) {
   $('#mailView').innerHTML = `<div class="placeholder"><span class="big">${icon('mail', 38)}</span>Wähle eine Mail aus der Liste.</div>`;
   loadMails();
 }
-/* Custom folders are not supported by the Worker; no create-folder action is exposed. */
-*/
+// Custom folder management is intentionally not exposed until the Worker supports it.
 async function moveMail(uid, toFolder, fromDrag, account) {
   if (!toFolder) return;
   // Beim Ziehen sofort optisch aus der Liste entfernen (fühlt sich flott an)
