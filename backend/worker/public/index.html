@@ -15,24 +15,20 @@
   <body
     class="bg-[#f8fafd] min-h-screen h-screen font-sans flex flex-col overflow-hidden"
   >
-    <header class="bg-[#f8fafd] py-3 px-6 flex items-center justify-between">
-      <!-- Left Section: Hamburger + Logo + Text -->
-      <div class="flex items-center space-x-3">
-        <!-- Hamburger Menu (always visible) -->
-        
-
-        <!-- App Icon -->
-        
-
-        <!-- User Avatar -->
-        <div
-          class="w-8 h-8 rounded-full bg-blue-500 flex items-center justify-center text-white font-semibold text-sm select-none"
-          aria-label="User avatar"
-          role="img"
-        >
-          J
+    <header class="bg-[#f8fafd] py-3 px-6 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3 flex-shrink-0">
+        <button id="menuBtn" type="button" class="p-2 rounded-full hover:bg-gray-200" aria-label="Menu">
+          <i class="fas fa-bars text-gray-600 text-lg"></i>
+        </button>
+        <div class="hidden md:flex items-center select-none">
+          <img src="/GoogleMail.png" alt="HPSA Mail" style="width:109px;height:40px" />
         </div>
       </div>
+      <div class="flex-1 max-w-3xl">
+        <input id="mailSearch" type="search" placeholder="Search mail"
+          class="w-full py-3 px-6 rounded-full border border-gray-200 bg-[#e9eef6] focus:outline-none focus:ring-2 focus:ring-blue-500 text-base text-gray-700" />
+      </div>
+      <div id="mailboxPickerHost" class="flex items-center justify-end flex-shrink-0"></div>
     </header>
 
     <!-- Sidebar (Mobile Drawer)
@@ -158,16 +154,7 @@
             <!-- More/Less Section -->
             
 
-            <li>
-              <a href="#" class="flex items-center gap-4 pl-6 pr-4 py-2">
-                <span class="font-medium">Labels</span>
-                <span class="ml-auto">
-                  <i
-                    class="fas fa-plus w-7 h-7 flex items-center justify-center text-gray-700 hover:bg-gray-300 rounded-full p-2 cursor-pointer transition duration-200"
-                  ></i>
-                </span>
-              </a>
-            </li>
+            
           </ul>
         </nav>
       </aside>
@@ -197,38 +184,7 @@
         </div>
 
         <!-- Message list -->
-        <div class="flex border-b border-gray-200 text-base text-gray-700">
-          <!-- Primary -->
-          <div
-            class="flex items-center space-x-3 px-8 py-5 cursor-pointer border-b-4 border-blue-600 text-blue-600 font-semibold hover:bg-gray-100 w-[240px] h-[60px]"
-          >
-            <i class="fas fa-inbox text-base"></i>
-            <span>Primary</span>
-          </div>
 
-          <!-- Promotions -->
-          <div
-            class="flex items-center space-x-3 px-8 py-5 cursor-pointer hover:bg-gray-100 w-[240px] h-[60px]"
-          >
-            <i class="fas fa-tag text-gray-400 text-base"></i>
-            <span>Promotions</span>
-          </div>
-
-          <!-- Social -->
-          <div
-            class="flex items-center space-x-3 px-8 py-5 cursor-pointer hover:bg-gray-100 w-[240px] h-[60px]"
-          >
-            <i class="fa-solid fa-user-group text-gray-400 text-base"></i>
-            <span>Social</span>
-          </div>
-          <!-- Updates -->
-          <div
-            class="flex items-center space-x-3 px-8 py-5 cursor-pointer hover:bg-gray-100 w-[240px] h-[60px]"
-          >
-            <i class="fas fa-circle-info text-gray-400 text-base"></i>
-            <span>Updates</span>
-          </div>
-        </div>
 
         <div id="hpsaThreadList" aria-live="polite"></div>
       </section>

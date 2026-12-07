@@ -35,13 +35,13 @@ async function initialise(){
  const refresh=$("section.flex-1.overflow-y-auto button").find(b=>b.querySelector(".fa-sync-alt"));if(refresh)refresh.addEventListener("click",loadMessages);
  const more=$("#moreBtn");more?.addEventListener("click",()=>{const content=$("#moreContent"),icon=$("#moreIcon"),label=$("#moreText");content?.classList.toggle("hidden");icon?.classList.toggle("rotate-180");if(label)label.textContent=label.textContent==="More"?"Less":"More";});
  const mobileCompose=$(".md\\:hidden.fixed.bottom-16 button");if(mobileCompose)mobileCompose.addEventListener("click",openCompose);
- const menu=$("#menuBtn"), sidebar=$("aside.hidden.md\\:flex"), overlay=$("#overlay");
- menu?.addEventListener("click",()=>{if(window.innerWidth>=768){sidebar?.classList.toggle("hidden");sidebar?.classList.toggle("md:flex");}else{overlay?.classList.remove("hidden");}});
- overlay?.addEventListener("click",()=>overlay.classList.add("hidden"));
+ const menu=$("#menuBtn"), sidebar=$("aside"), overlay=$("#overlay");
+ menu?.addEventListener("click",()=>{if(window.innerWidth>=768){sidebar?.classList.toggle("hidden");sidebar?.classList.toggle("md:flex");}else{sidebar?.classList.remove("hidden","md:flex");sidebar?.classList.add("fixed","inset-y-0","left-0","z-50","w-64","shadow-xl");overlay?.classList.remove("hidden");}});
+ overlay?.addEventListener("click",()=>{overlay.classList.add("hidden");sidebar?.classList.add("hidden","md:flex");sidebar?.classList.remove("fixed","inset-y-0","left-0","z-50","w-64","shadow-xl");});
  window.addEventListener("keydown",e=>{if(e.key==="Escape"){$("#hpsaThread").style.display="none";$("#hpsaCompose").style.display="none";}});
  await loadMessages();
 }
-function addMailboxPicker(){const header=$("header");if(!header)return;const right=header.lastElementChild;if(!right)return;const select=document.createElement("select");select.id="hpsaMailboxSelect";select.setAttribute("aria-label","Choose mailbox");select.innerHTML=mailboxes.map(b=>'<option value="'+esc(b.id)+'">'+esc(b.email)+'</option>').join("");select.value=mailboxId;select.addEventListener("change",()=>{mailboxId=select.value;loadMessages();});right.prepend(select);}
+function addMailboxPicker(){const header=$("header");if(!header)return;const right=$("#mailboxPickerHost");if(!right)return;const select=document.createElement("select");select.id="hpsaMailboxSelect";select.setAttribute("aria-label","Choose mailbox");select.innerHTML=mailboxes.map(b=>'<option value="'+esc(b.id)+'">'+esc(b.email)+'</option>').join("");select.value=mailboxId;select.addEventListener("change",()=>{mailboxId=select.value;loadMessages();});right.prepend(select);}
 function setFolder(next){folder=next;$$("aside a[data-folder],nav a[data-folder]").forEach(a=>{const active=a.dataset.folder===folder;a.classList.toggle("bg-blue-200",active);a.classList.toggle("text-blue-600",active);});loadMessages();}
 function listHost(){return $("#hpsaThreadList");}
 function renderMessages(threads){
