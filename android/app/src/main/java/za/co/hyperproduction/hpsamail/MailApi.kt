@@ -146,7 +146,7 @@ object MailApi {
         val f = URLEncoder.encode(folder.lowercase(), "UTF-8")
         val q = URLEncoder.encode(query, "UTF-8")
         val mailbox = if (mailboxId.isBlank()) "" else "&mailboxId=" + URLEncoder.encode(mailboxId, "UTF-8")
-        val result = requestObject(context, "GET", "/api/threads?folder=$f&q=$q$mailbox")
+        val result = requestObject(context, "GET", "/api/threads?folder=$f&q=$q$mailbox&limit=100")
         if (query.isBlank()) writeCache(context, "threads_${folder.lowercase()}_${mailboxId}", result.toString())
         return result
     }
