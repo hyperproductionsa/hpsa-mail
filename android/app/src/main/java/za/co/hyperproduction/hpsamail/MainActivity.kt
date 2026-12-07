@@ -710,6 +710,27 @@ private fun HpsaMailApp() {
                     activeMailbox = mailboxes.firstOrNull { it.id == selectedMailboxId },
                     mailboxes = mailboxes,
                     onMailboxSelect = { selectedMailboxId = it },
+                    onBulkArchive = { ids ->
+                        scope.launch {
+                            runCatching { withContext(Dispatchers.IO) { ids.forEach { MailApi.updateThread(context, it, isArchived = true) } } }
+                                .onSuccess { threads = threads.filterNot { it.id in ids } }
+                                .onFailure { authError = it.message ?: "Unable to archive selected messages" }
+                        }
+                    },
+                    onBulkDelete = { ids ->
+                        scope.launch {
+                            runCatching { withContext(Dispatchers.IO) { ids.forEach { MailApi.updateThread(context, it, isTrashed = true) } } }
+                                .onSuccess { threads = threads.filterNot { it.id in ids } }
+                                .onFailure { authError = it.message ?: "Unable to delete selected messages" }
+                        }
+                    },
+                    onBulkMarkUnread = { ids ->
+                        scope.launch {
+                            runCatching { withContext(Dispatchers.IO) { ids.forEach { MailApi.updateThread(context, it, isRead = false) } } }
+                                .onSuccess { threads = threads.map { if (it.id in ids) it.copy(unread = true) else it } }
+                                .onFailure { authError = it.message ?: "Unable to mark selected messages unread" }
+                        }
+                    },
                     onSignOut = {
                         MailApi.clearSession(context)
                         authenticated = false
@@ -909,6 +930,9 @@ private fun InboxScreen(
     activeMailbox: ApiMailbox?,
     mailboxes: List<ApiMailbox>,
     onMailboxSelect: (String) -> Unit,
+    onBulkArchive: (List<String>) -> Unit,
+    onBulkDelete: (List<String>) -> Unit,
+    onBulkMarkUnread: (List<String>) -> Unit,
     onSignOut: () -> Unit
 ) {
     var selected by remember { mutableStateOf(setOf<Int>()) }
@@ -1121,6 +1145,10 @@ private fun InboxScreen(
                         Spacer(Modifier.weight(1f))
                         Text("${selected.size} selected", style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary)
+                        val selectedIds = selected.mapNotNull { threads.getOrNull(it)?.id }
+                        TextButton(onClick = { onBulkArchive(selectedIds); selected = emptySet() }, enabled = selectedIds.isNotEmpty()) { Text("Archive") }
+                        TextButton(onClick = { onBulkMarkUnread(selectedIds); selected = emptySet() }, enabled = selectedIds.isNotEmpty()) { Text("Unread") }
+                        TextButton(onClick = { onBulkDelete(selectedIds); selected = emptySet() }, enabled = selectedIds.isNotEmpty()) { Text("Delete") }
                         TextButton(onClick = { selected = emptySet() }) { Text("Clear") }
                     }
                 }
@@ -1466,8 +1494,8 @@ private fun ComposeScreen(
     var listActive by remember { mutableStateOf(false) }
 
 
-    LaunchedEffect(selectedMailboxId, selectedRecipients.toList(), cc, bcc, subject, body, uploadedAttachments, currentMode, discarded) {
-        if (!discarded && selectedMailboxId.isNotBlank() && (selectedRecipients.isNotEmpty() || subject.isNotBlank() || body.isNotBlank())) {
+    LaunchedEffect(selectedMailboxId, selectedRecipients.toList(), cc, bcc, subject, body, uploadedAttachments, currentMode, discarded, sending) {
+        if (!discarded && !sending && selectedMailboxId.isNotBlank() && (selectedRecipients.isNotEmpty() || subject.isNotBlank() || body.isNotBlank())) {
             kotlinx.coroutines.delay(900)
             runCatching {
                 withContext(Dispatchers.IO) {
@@ -1502,10 +1530,12 @@ private fun ComposeScreen(
                 subject = if (initialSubject.startsWith("Re:", true)) initialSubject else "Re: $initialSubject"
             }
             ComposeMode.Forward -> {
-                cc = ""; bcc = ""
+                cc = ""; bcc = ""; showCc = false; showBcc = false
                 subject = if (initialSubject.startsWith("Fwd:", true)) initialSubject else "Fwd: $initialSubject"
             }
-            ComposeMode.New -> Unit
+            ComposeMode.New -> {
+                cc = ""; bcc = ""; showCc = false; showBcc = false
+            }
         }
         showQuote = false
     }
