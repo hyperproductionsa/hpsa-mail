@@ -1,16 +1,281 @@
-<!doctype html>
-<html lang="en">
+<!DOCTYPE html>
+<html lang="de">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#000000">
-<title>HPSA Mail</title>
-<script>
-(() => {
-  const page = matchMedia("(max-width: 760px)").matches ? "/mobile.html" : "/desktop.html";
-  location.replace(page);
-})();
-</script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Xeo</title>
+  <link rel="stylesheet" href="style.css" />
 </head>
-<body></body>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo" data-icon="mail" data-icon-size="22"></span>Xeo</div>
+    <div class="view-switch">
+      <button class="vbtn active" data-view="mail"><span data-icon="inbox" data-icon-size="15"></span> Mail</button>
+      <button class="vbtn" data-view="cal"><span data-icon="calendar" data-icon-size="15"></span> Kalender</button>
+    </div>
+    <div id="status" class="status"></div>
+    <button id="themeBtn" class="icon-btn" title="Farben anpassen" data-icon="palette"></button>
+    <button id="logoutBtn" class="icon-btn" title="Abmelden" data-icon="logout" style="display:none"></button>
+    <button id="composeBtn" class="btn-primary"><span data-icon="compose" data-icon-size="16"></span> Neue Mail</button>
+  </header>
+
+  <main class="layout">
+    <!-- Spalte 1: Ordner -->
+    <nav class="col folders">
+      <select id="accountSelect" class="account-select" title="Konto wählen"></select>
+      <ul id="folderList">
+        <li class="active"><span data-icon="inbox"></span> Posteingang</li>
+      </ul>
+      <button id="addAccountBtn" class="btn-ghost"><span data-icon="plus" data-icon-size="16"></span> Konto hinzufügen</button>
+      <button id="smartFolderBtn" class="btn-ghost"><span data-icon="search" data-icon-size="16"></span> Smartes Postfach</button>
+      <button id="newFolderBtn" class="btn-ghost"><span data-icon="folderPlus" data-icon-size="16"></span> Neuer Ordner</button>
+      <button id="refreshBtn" class="btn-ghost"><span data-icon="refresh" data-icon-size="16"></span> Aktualisieren</button>
+    </nav>
+
+    <!-- Spalte 2: Suche + Mailliste + Mailansicht -->
+    <section class="col mailpane">
+      <div class="mailsearch">
+        <span class="mailsearch-ic" data-icon="search" data-icon-size="16"></span>
+        <input id="searchInput" type="search" placeholder="Suchen: Absender, Betreff, Inhalt …" />
+      </div>
+      <div id="mailList" class="maillist">
+        <div class="placeholder">Lade Posteingang …</div>
+      </div>
+      <div id="mailResizer" class="mail-resizer" title="Ziehen, um die Aufteilung zu ändern"><span class="grip"></span></div>
+      <div id="mailView" class="mailview">
+        <div class="placeholder"><span class="big" data-icon="mail" data-icon-size="38"></span>Wähle eine Mail aus der Liste.</div>
+      </div>
+    </section>
+
+    <!-- Große Kalender-Ansicht (Apple-Stil), umschaltbar -->
+    <section class="calendarView" id="calendarView">
+      <div class="cal-head">
+        <button id="calPrev" class="icon-btn" title="Vorheriger Monat" data-icon="chevronLeft"></button>
+        <h2 id="calMonthLabel">…</h2>
+        <button id="calNext" class="icon-btn" title="Nächster Monat" data-icon="chevronRight"></button>
+        <button id="calToday" class="btn-ghost">Heute</button>
+        <div class="cal-head-spacer"></div>
+        <span class="cal-hint">Tag anklicken zum Anlegen</span>
+      </div>
+      <div class="cal-weekdays">
+        <span>Mo</span><span>Di</span><span>Mi</span><span>Do</span><span>Fr</span><span>Sa</span><span>So</span>
+      </div>
+      <div class="cal-grid" id="calGrid"></div>
+    </section>
+
+    <!-- Trenner zum Verschieben der Seitenleisten-Breite -->
+    <div id="sidebarResizer" class="v-resizer" title="Ziehen, um die Breite zu ändern"><span class="grip-v"></span></div>
+
+    <!-- Spalte 3: KI-Seitenleiste -->
+    <aside class="col sidebar">
+      <div class="tabs">
+        <button class="tab active" data-tab="chat"><span data-icon="chat" data-icon-size="15"></span> Chat</button>
+        <button class="tab" data-tab="cal"><span data-icon="calendar" data-icon-size="15"></span> Kalender</button>
+        <button class="tab" data-tab="todo"><span data-icon="checkCircle" data-icon-size="15"></span> Aufgaben</button>
+        <button class="tab" data-tab="news"><span data-icon="news" data-icon-size="15"></span> News</button>
+        <button class="tab" data-tab="wiki"><span data-icon="book" data-icon-size="15"></span> Wiki</button>
+      </div>
+
+      <!-- Chatbot -->
+      <div class="tabpanel active" id="tab-chat">
+        <div class="chat-bar">
+          <select id="chatSelect" class="chat-select" title="Chat auswählen"></select>
+          <button id="newChatBtn" class="icon-btn" title="Neuer Chat" data-icon="plus"></button>
+          <button id="deleteChatBtn" class="icon-btn" title="Diesen Chat löschen" data-icon="trash"></button>
+        </div>
+        <div id="chatLog" class="chatlog"></div>
+        <div class="chatinput">
+          <textarea id="chatText" rows="2" placeholder="Frag die KI etwas …"></textarea>
+          <button id="chatSend" class="btn-primary icon-only" title="Senden" data-icon="send" data-icon-size="18"></button>
+        </div>
+        <div class="hint">Tipp: „Erstelle morgen 15 Uhr Termin Zahnarzt" oder „Setz Milch kaufen auf die Liste".</div>
+      </div>
+
+      <!-- Kalender -->
+      <div class="tabpanel" id="tab-cal">
+        <div class="cal-add">
+          <input id="evTitle" type="text" placeholder="Titel des Termins" />
+          <div class="cal-add-row">
+            <input id="evDate" type="date" />
+            <input id="evTime" type="time" />
+            <button id="evAdd" class="btn-primary icon-only" title="Termin hinzufügen" data-icon="plus" data-icon-size="18"></button>
+          </div>
+          <label class="cal-daily"><input id="evDaily" type="checkbox" /> täglich erinnern</label>
+        </div>
+        <div id="notifyHint" class="notify-hint"></div>
+        <div id="eventList" class="event-list"></div>
+      </div>
+
+      <!-- Aufgaben (To-do) -->
+      <div class="tabpanel" id="tab-todo">
+        <div class="todo-add">
+          <input id="todoText" type="text" placeholder="Neue Aufgabe …" />
+          <button id="todoAdd" class="btn-primary icon-only" title="Hinzufügen" data-icon="plus" data-icon-size="18"></button>
+        </div>
+        <div id="todoList" class="todo-list"></div>
+      </div>
+
+      <!-- News -->
+      <div class="tabpanel" id="tab-news">
+        <button id="newsRefresh" class="btn-ghost"><span data-icon="refresh" data-icon-size="16"></span> News laden</button>
+        <div id="newsList" class="newslist"></div>
+      </div>
+
+      <!-- Wikipedia -->
+      <div class="tabpanel" id="tab-wiki">
+        <div class="wikisearch">
+          <input id="wikiQuery" type="text" placeholder="Begriff suchen …" />
+          <button id="wikiBtn" class="btn-primary icon-only" title="Suchen" data-icon="search" data-icon-size="18"></button>
+        </div>
+        <div id="wikiResult" class="wikiresult"></div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Login-Bildschirm -->
+  <div id="loginScreen" class="login-screen hidden">
+    <div class="login-card">
+      <div class="login-logo" data-icon="mail" data-icon-size="34"></div>
+      <h1>Xeo</h1>
+      <p class="login-sub">Melde dich mit deinem Gmail-Konto an</p>
+      <form id="loginForm">
+        <label>Gmail-Adresse
+          <input id="loginEmail" type="email" autocomplete="username" placeholder="deinname@gmail.com" required />
+        </label>
+        <label>App-Passwort
+          <input id="loginPass" type="password" autocomplete="current-password" placeholder="16-stelliges App-Passwort" required />
+        </label>
+        <label id="loginKeyLabel">Claude API-Schlüssel <span class="opt">(optional, für den Chatbot)</span>
+          <input id="loginKey" type="password" placeholder="sk-ant-…" />
+        </label>
+        <button id="loginSubmit" type="submit" class="btn-primary login-btn"><span data-icon="lock" data-icon-size="16"></span> Anmelden</button>
+        <div id="loginStatus" class="login-status"></div>
+      </form>
+      <details class="login-help">
+        <summary>Woher bekomme ich das App-Passwort?</summary>
+        <ol>
+          <li>Bei Google die <b>Bestätigung in zwei Schritten</b> aktivieren.</li>
+          <li>Auf <b>myaccount.google.com/apppasswords</b> ein neues App-Passwort erstellen.</li>
+          <li>Den 16-stelligen Code hier eintragen (nicht dein normales Passwort!).</li>
+        </ol>
+        Der Claude-Schlüssel kommt von <b>console.anthropic.com</b> → API Keys.
+      </details>
+    </div>
+  </div>
+
+  <!-- Schreibfenster (frei beweglich, größenveränderbar, minimierbar) -->
+  <div id="composeWindow" class="compose-window">
+    <div class="cw-header" id="cwHeader">
+      <span id="composeTitle">Neue Mail</span>
+      <span id="cwSaveState" class="cw-savestate"></span>
+      <div class="cw-hactions">
+        <button id="cwMin" class="cw-btn" title="Minimieren">–</button>
+        <button id="cwClose" class="cw-btn" title="Schließen">✕</button>
+      </div>
+    </div>
+    <div class="cw-body">
+      <label>An
+        <div class="autocomplete">
+          <input id="cTo" type="text" placeholder="Name oder E-Mail eingeben …" autocomplete="off" />
+          <div id="cToSuggest" class="suggest" style="display:none"></div>
+          <button type="button" id="ccBccToggle" class="ccbcc-toggle">Cc/Bcc</button>
+        </div>
+      </label>
+      <div id="ccBccRow" class="ccbcc-row" style="display:none">
+        <label>Cc <input id="cCc" type="text" placeholder="Kopie an …" /></label>
+        <label>Bcc <input id="cBcc" type="text" placeholder="Blindkopie an …" /></label>
+      </div>
+      <label>Betreff <input id="cSubject" type="text" /></label>
+      <label class="cw-msg">Nachricht <textarea id="cText"></textarea></label>
+      <div class="attach-row">
+        <button type="button" id="cAttachBtn" class="btn-ghost"><span data-icon="paperclip" data-icon-size="15"></span> Datei anhängen</button>
+        <input id="cFile" type="file" multiple style="display:none" />
+        <span id="cAttachInfo" class="attach-info"></span>
+      </div>
+      <div id="cAttachList" class="attach-list"></div>
+
+      <!-- Mit Xeo besprechen (Mini-Chat) -->
+      <div class="cw-assist">
+        <button type="button" id="cwAssistToggle" class="cw-assist-toggle"><span data-icon="chat" data-icon-size="15"></span> Mit Xeo besprechen</button>
+        <div id="cwAssistPanel" class="cw-assist-panel" style="display:none">
+          <div id="cwChatLog" class="cw-chatlog"></div>
+          <div class="cw-chatinput">
+            <input id="cwChatText" type="text" placeholder="z.B. „mach es förmlicher" oder „trag Donnerstag 15 Uhr Termin ein"" />
+            <button id="cwChatSend" class="btn-primary icon-only" title="Senden" data-icon="send" data-icon-size="16"></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="compose-actions">
+        <button type="button" id="cAiDraft" class="btn-ghost">✨ KI-Entwurf</button>
+        <button type="button" id="cSend" class="btn-primary">Senden</button>
+      </div>
+      <div id="cStatus" class="compose-status"></div>
+    </div>
+  </div>
+
+  <!-- Minimierter Schreibfenster-Tab (unten) -->
+  <button id="composeTab" class="compose-tab">
+    <span data-icon="compose" data-icon-size="15"></span>
+    <span class="ct-label" id="composeTabLabel">Neue Mail</span>
+    <span class="ct-close" id="composeTabClose" title="Verwerfen">✕</span>
+  </button>
+
+  <!-- Theme-Dialog: 5 Farben anpassen -->
+  <dialog id="themeDialog" class="theme-dialog">
+    <form method="dialog">
+      <h3><span data-icon="palette" data-icon-size="18"></span> Einstellungen</h3>
+      <label class="theme-sig">✍️ Signatur (wird an neue Mails angehängt)
+        <textarea id="sigInput" placeholder="z.B.\nViele Grüße\nMax Mustermann"></textarea>
+      </label>
+      <div class="theme-row">
+        <label>Hintergrund<span class="sub">Grundfläche der App</span></label>
+        <input type="color" id="col-bg" data-var="--bg" />
+      </div>
+      <div class="theme-row">
+        <label>Flächen<span class="sub">Leisten, Karten, Seitenleiste</span></label>
+        <input type="color" id="col-surface" data-var="--surface" />
+      </div>
+      <div class="theme-row">
+        <label>Linien<span class="sub">Rahmen und Trennlinien</span></label>
+        <input type="color" id="col-border" data-var="--border" />
+      </div>
+      <div class="theme-row">
+        <label>Schrift<span class="sub">Textfarbe</span></label>
+        <input type="color" id="col-text" data-var="--text" />
+      </div>
+      <div class="theme-row">
+        <label>Akzent<span class="sub">Knöpfe, Aktives, Links</span></label>
+        <input type="color" id="col-accent" data-var="--accent" />
+      </div>
+      <div class="theme-presets">
+        <button type="button" class="theme-preset" data-preset="dark">Dunkel</button>
+        <button type="button" class="theme-preset" data-preset="midnight">Mitternacht</button>
+        <button type="button" class="theme-preset" data-preset="forest">Wald</button>
+        <button type="button" class="theme-preset" data-preset="light">Hell</button>
+      </div>
+      <div class="compose-actions">
+        <button type="button" id="themeReset" class="btn-ghost">Zurücksetzen</button>
+        <button value="ok" class="btn-primary">Fertig</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Aufräum-Dialog (alle Mails eines Absenders) -->
+  <dialog id="cleanupDialog" class="theme-dialog">
+    <form method="dialog" class="cleanup-form">
+      <h3>🧹 Mails aufräumen</h3>
+      <div id="cleanupText" class="cleanup-text">…</div>
+      <div class="cleanup-actions">
+        <button type="button" id="cleanupArchive" class="btn-primary">Archivieren (sicher)</button>
+        <button type="button" id="cleanupTrash" class="btn-ghost">In den Papierkorb</button>
+        <button value="cancel" class="btn-ghost">Abbrechen</button>
+      </div>
+      <div class="cleanup-note">„Archivieren" verschiebt die Mails in den Ordner <b>Newsletter</b> – sie bleiben erhalten und durchsuchbar, gehen also nicht verloren.</div>
+      <div id="cleanupStatus" class="compose-status"></div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
 </html>
