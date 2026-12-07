@@ -156,7 +156,17 @@ const ICON_PATHS = {
   paperclip: '<path d="M13.234 20.252 21 12.3a4.243 4.243 0 0 0-6-6L4.31 17.04a2.83 2.83 0 0 0 4 4L18.83 10.3a1.414 1.414 0 0 0-2-2L7 18.13"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/>',
 };
+const HPSA_ICON_ASSETS = {
+  chevronLeft:'arrow-left', calendar:'calendar-clock', check:'check', chevronDown:'chevron-down',
+  alert:'circle-exclamation-point', clock:'clock', moreVertical:'ellipsis-vertical', more:'ellipsis',
+  externalLink:'external-link', compose:'file-pen-line', flag:'flag', inbox:'inbox', mail:'mail',
+  menu:'menu', paperclip:'paperclip', plus:'plus', refresh:'refresh-cw', replyAll:'reply-all',
+  reply:'reply', send:'send', star:'star', folder:'tag', trash:'trash', warning:'triangle-exclamation-point',
+  upload:'upload'
+};
 function icon(name, size = 18) {
+  const asset = HPSA_ICON_ASSETS[name];
+  if (asset) return `<img src="/icons/${asset}.svg" width="${size}" height="${size}" class="icon-svg" alt="" aria-hidden="true">`;
   const p = ICON_PATHS[name];
   if (!p) return '';
   return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="icon-svg">${p}</svg>`;
