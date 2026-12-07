@@ -60,7 +60,7 @@ After D1 and R2 are created and the secrets are configured:
 npx wrangler deploy
 ```
 
-Configure the Worker Email Routing destination for the mail domain after deployment. Inbound mail is parsed by PostalMime in the Worker. The original RFC 822 message and extracted MIME attachments are stored privately in R2, with message and attachment metadata recorded in D1. Outbound attachments are loaded from R2 and sent through Brevo SMTP. The browser clients support authenticated attachment upload, download, and removal of unsent temporary uploads. Uploads are limited to 20 MB per file, 20 attachments per message, and 20 MB combined per outgoing message; inbound extraction is capped at 50 attachments per message.
+Configure the Worker Email Routing destination for the mail domain after deployment. Inbound mail is parsed by PostalMime in the Worker (20 MB maximum). The original RFC 822 message and extracted MIME attachments are stored privately in R2, with message and attachment metadata recorded in D1 before the Gmail forwarding copy is sent. A durable R2 marker prevents routine Email Routing retries from forwarding the same Message-ID to Gmail repeatedly. Outbound attachments are loaded from R2 and sent through Brevo SMTP. The browser clients support authenticated attachment upload, download, and removal of unsent temporary uploads. Uploads are limited to 20 MB per file, 20 attachments per message, and 20 MB combined per outgoing message; inbound extraction is capped at 50 attachments per message.
 
 ## API
 
@@ -69,7 +69,8 @@ Configure the Worker Email Routing destination for the mail domain after deploym
 - `GET /api/threads`, `GET /api/threads/:id`, `PATCH /api/threads/:id`
 - `GET /api/contacts?q=`, `POST /api/contacts`, `DELETE /api/contacts/:id`
 - `GET /api/drafts`, `POST /api/drafts`, `DELETE /api/drafts/:id`
-- `POST /api/send`
+- `POST /api/send` (uses the draft ID or an idempotency key; otherwise a stable payload fingerprint prevents accidental duplicate sends. Supply a new idempotency key when intentionally sending identical content again)
+- `GET /api/outbox` lists unresolved/uncertain sends; `POST /api/outbox/:id` reconciles a locally missing Sent record only after the caller explicitly confirms Brevo accepted delivery (`{ "confirmDelivered": true }`)
 - `POST /api/attachments`, `GET /api/attachments/:id`, `DELETE /api/attachments/:id` (temporary uploads only)
 - `GET /api/sync?since=`, `POST /api/device-tokens`
 - `GET /health`
