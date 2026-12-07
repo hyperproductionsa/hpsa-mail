@@ -5,3 +5,4 @@
 .d-folder{display:flex;align-items:center;gap:14px}.d-folder .ui-icon{width:18px;height:18px;flex-basis:18px}
 
 .d-top{justify-content:flex-start;gap:12px}.d-brand{margin-right:auto}.d-shell.nav-hidden{grid-template-columns:0 minmax(300px,390px) minmax(0,1fr)}.d-shell.nav-hidden .d-sidebar{display:none}.d-reader-back{margin-right:auto}
+.ui-icon.ui-important{background:none!important;-webkit-mask:none!important;mask:none!important}.ui-icon.ui-important svg{display:block;width:100%;height:100%;overflow:visible}
