@@ -491,9 +491,23 @@ async function api(request: Request, env: Env): Promise<Response> {
     await env.DB.prepare("INSERT INTO outbox (id,user_id,mailbox_id,thread_id,idempotency_key,status,created_at,updated_at) VALUES (?,?,?,?,?,'processing',?,?)")
       .bind(outboxId,userId,input.mailboxId,null,idempotencyKey,now,now).run();
 
+    const outboxPayloadKey = userId + "/outbox/" + outboxId + ".json";
+    const recoveryPayload = {
+      userId, mailboxId: input.mailboxId, mailboxEmail: mailbox.email, mailboxName: mailbox.name,
+      threadId, messageId, rfcMessageId, to, cc, bcc, subject, bodyText, bodyHtml,
+      threadingHeaders, attachmentIds,
+      attachmentMetadata: attachmentRows.results.map(row => ({id:row.id,name:row.file_name,contentType:row.content_type,size:row.size_bytes})),
+      draftId: input.draftId || null, createdAt: now
+    };
     try {
       await env.DB.prepare("UPDATE outbox SET thread_id=?,message_id=?,provider_message_id=?,updated_at=? WHERE id=?")
         .bind(threadId,messageId,rfcMessageId,now,outboxId).run();
+      // Keep enough data to rebuild the local Sent record if SMTP succeeds but
+      // the subsequent D1 write fails. This is private R2 data, not a public URL.
+      await env.ATTACHMENTS.put(outboxPayloadKey, JSON.stringify(recoveryPayload), {
+        httpMetadata: { contentType: "application/json" },
+        customMetadata: { userId, purpose: "outbox-recovery" }
+      });
       await sendViaBrevoSmtp(env, mailbox.email, mailbox.name, to, cc, bcc,
       subject || "(no subject)",
       bodyHtml || bodyText.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/\n/g,"<br>"),
@@ -516,6 +530,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     ]);
     await env.DB.prepare("UPDATE outbox SET status='accepted',thread_id=?,message_id=?,provider_message_id=?,accepted_at=?,updated_at=? WHERE id=?")
       .bind(threadId,messageId,rfcMessageId,now,now,outboxId).run();
+    await env.ATTACHMENTS.delete(outboxPayloadKey);
     return json({ ok: true, threadId, messageId, rfcMessageId, idempotencyKey }, 202);
   }
 
@@ -539,6 +554,48 @@ async function api(request: Request, env: Env): Promise<Response> {
     const rows = await env.DB.prepare("SELECT id,mailbox_id,thread_id,message_id,provider_message_id,status,attempt_count,last_error,created_at,updated_at,accepted_at FROM outbox WHERE user_id=? AND status NOT IN ('accepted','delivered') ORDER BY created_at DESC LIMIT 100")
       .bind(userId).all();
     return json({ items: rows.results });
+  }
+
+  if (method === "POST" && path.startsWith("/api/outbox/")) {
+    const outboxId = routeId(path, "/api/outbox/");
+    const input = await body<{ confirmDelivered?: boolean }>(request);
+    if (input.confirmDelivered !== true) return fail("Confirm that Brevo accepted this message before reconciling it",400);
+    const row = await env.DB.prepare("SELECT id,thread_id,message_id,provider_message_id,status FROM outbox WHERE id=? AND user_id=?")
+      .bind(outboxId,userId).first<{id:string;thread_id:string|null;message_id:string|null;provider_message_id:string|null;status:string}>();
+    if (!row) return fail("Outbox record not found",404);
+    if (row.status === "accepted" || row.status === "delivered") return json({ok:true,alreadyReconciled:true});
+    const payloadObject = await env.ATTACHMENTS.get(userId + "/outbox/" + outboxId + ".json");
+    if (!payloadObject) return fail("Recovery data is unavailable; do not resend until delivery has been checked",409);
+    let payload: {
+      userId:string; mailboxId:string; mailboxEmail:string; mailboxName:string;
+      threadId:string; messageId:string; rfcMessageId:string; to:string[]; cc:string[]; bcc:string[];
+      subject:string; bodyText:string; bodyHtml:string;
+      threadingHeaders:{inReplyTo?:string;references?:string[]};
+      attachmentIds:string[];
+      attachmentMetadata:Array<{id:string;name:string;contentType:string;size:number}>;
+      draftId:string|null; createdAt:string;
+    };
+    try { payload = JSON.parse(await payloadObject.text()); }
+    catch { return fail("Outbox recovery data is invalid",500); }
+    if (payload.userId !== userId || payload.messageId !== row.message_id || payload.threadId !== row.thread_id) {
+      return fail("Outbox recovery data does not match this account",409);
+    }
+    const existingMessage = await env.DB.prepare("SELECT id FROM messages WHERE id=? AND user_id=?")
+      .bind(payload.messageId,userId).first();
+    if (!existingMessage) {
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO threads (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key,updated_at) VALUES (?,?,?,?,?,?,1,1,'sent',?) ON CONFLICT(id) DO UPDATE SET snippet=excluded.snippet,last_message_at=excluded.last_message_at,message_count=threads.message_count+1,updated_at=excluded.updated_at")
+          .bind(payload.threadId,userId,payload.mailboxId,payload.subject || "(no subject)",payload.bodyText.slice(0,180),payload.createdAt,payload.createdAt),
+        env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,provider_message_id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,sent_at,is_read,headers_json,attachment_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)")
+          .bind(payload.messageId,userId,payload.threadId,payload.mailboxId,payload.rfcMessageId,payload.mailboxName,payload.mailboxEmail,JSON.stringify(payload.to),JSON.stringify(payload.cc),JSON.stringify(payload.bcc),payload.subject,payload.bodyText,payload.bodyHtml,payload.createdAt,JSON.stringify({messageId:payload.rfcMessageId,inReplyTo:payload.threadingHeaders.inReplyTo || "",references:payload.threadingHeaders.references || []}),JSON.stringify(payload.attachmentMetadata)),
+        ...payload.attachmentIds.map(attachmentId => env.DB.prepare("UPDATE attachments SET message_id=?,draft_id=NULL WHERE id=? AND user_id=?").bind(payload.messageId,attachmentId,userId)),
+        ...(payload.draftId ? [env.DB.prepare("DELETE FROM drafts WHERE id=? AND user_id=?").bind(payload.draftId,userId)] : [])
+      ]);
+    }
+    await env.DB.prepare("UPDATE outbox SET status='accepted',thread_id=?,message_id=?,provider_message_id=?,accepted_at=COALESCE(accepted_at,?),updated_at=? WHERE id=? AND user_id=?")
+      .bind(payload.threadId,payload.messageId,payload.rfcMessageId,payload.createdAt,new Date().toISOString(),outboxId,userId).run();
+    await env.ATTACHMENTS.delete(userId + "/outbox/" + outboxId + ".json");
+    return json({ok:true,reconciled:true,threadId:payload.threadId,messageId:payload.messageId});
   }
 
   if (method === "POST" && path === "/api/device-tokens") {
