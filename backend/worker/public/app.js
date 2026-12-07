@@ -21,6 +21,7 @@ const hpsaJson = async (path, opts = {}) => {
   if (!response.ok) throw new Error(data.error || data.message || ('HTTP ' + response.status));
   return data;
 };
+const hpsaMailboxId = email => hpsaMailboxes.find(m => m.email === (email || currentAccount))?.id || hpsaPrimaryMailboxId;
 const hpsaFolderKey = value => {
   const v = String(value || 'inbox').toLowerCase();
   if (v.includes('sent') || v.includes('gesendet')) return 'sent';
@@ -75,7 +76,7 @@ const api = async (path, opts = {}) => {
     const offset = Number(q.get('offset')||0);
     if(offset===0) hpsaNextBefore=null;
     if(offset>0 && !hpsaNextBefore) return {mails:[]};
-    const params = new URLSearchParams({folder,mailboxId:hpsaPrimaryMailboxId,limit:q.get('limit')||'30'});
+    const params = new URLSearchParams({folder,mailboxId:hpsaMailboxId(currentAccount),limit:q.get('limit')||'30'});
     if(q.get('q')) params.set('q',q.get('q'));
     if(offset>0) params.set('before',hpsaNextBefore);
     const result = await hpsaJson('/api/threads?'+params);
@@ -84,7 +85,7 @@ const api = async (path, opts = {}) => {
   }
   if (path.startsWith('/api/mail/')) {
     const id = decodeURIComponent(path.split('/api/mail/')[1].split('?')[0]);
-    const result = await hpsaJson('/api/threads/'+encodeURIComponent(id)+'?mailboxId='+encodeURIComponent(hpsaPrimaryMailboxId));
+    const result = await hpsaJson('/api/threads/'+encodeURIComponent(id)+'?mailboxId='+encodeURIComponent(hpsaMailboxId(currentMailAccount || currentAccount)));
     const messages = result.messages || [];
     const m = messages[messages.length-1] || {};
     const parseList = value => { try { const v=JSON.parse(value||'[]'); return Array.isArray(v)?v:[]; } catch { return []; } };
@@ -93,14 +94,14 @@ const api = async (path, opts = {}) => {
   }
   if (path.startsWith('/api/folders?') && method === 'GET') {
     const rows=await hpsaJson('/api/folders');
-    const names={inbox:'INBOX',sent:'Sent',drafts:'Drafts',trash:'Trash',spam:'Spam',starred:'Starred',important:'Important'};
+    const names={inbox:'INBOX',sent:'Sent',trash:'Trash',spam:'Spam',starred:'Starred',important:'Important'};
     const supported = new Set(['inbox','sent','trash','spam','starred','important']);
     return {folders:(rows||[]).filter(f=>supported.has(f.system_key)).map(f=>({id:f.id,path:names[f.system_key]||f.system_key,special:f.system_key==='inbox'?'\\Inbox':f.system_key==='sent'?'\\Sent':f.system_key==='trash'?'\\Trash':f.system_key==='spam'?'\\Junk':f.system_key==='starred'?'\\Flagged':f.system_key==='important'?'\\Important':null,name:f.name}))};
   }
   if (path === '/api/contacts' && method === 'GET') return {contacts:await hpsaJson('/api/contacts')};
   if (path === '/api/send' && method === 'POST') {
     const attachmentIds=await hpsaUploadAttachments(body.attachments);
-    return hpsaJson('/api/send',{method:'POST',body:JSON.stringify({mailboxId:hpsaPrimaryMailboxId,to:hpsaAddresses(body.to),cc:hpsaAddresses(body.cc),bcc:hpsaAddresses(body.bcc),subject:body.subject||'',bodyText:body.text||'',bodyHtml:(body.text||'').split('\n').map(x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;')).join('<br>'),attachmentIds,threadId:body.threadId||undefined})});
+    return hpsaJson('/api/send',{method:'POST',body:JSON.stringify({mailboxId:hpsaMailboxId(body.account || composeAccount || currentAccount),to:hpsaAddresses(body.to),cc:hpsaAddresses(body.cc),bcc:hpsaAddresses(body.bcc),subject:body.subject||'',bodyText:body.text||'',bodyHtml:(body.text||'').split('\n').map(x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;')).join('<br>'),attachmentIds,threadId:body.threadId||undefined})});
   }
   const match=path.match(/^\/api\/(flag|seen|archive)\/?$/);
   if(match && method==='POST'){
@@ -110,7 +111,9 @@ const api = async (path, opts = {}) => {
   }
   if(path==='/api/move' && method==='POST'){
     const key=hpsaFolderKey(body.toFolder);
-    return hpsaJson('/api/threads/'+encodeURIComponent(body.uid),{method:'PATCH',body:JSON.stringify({folderKey:key,isArchived:false,isTrashed:key==='trash'})});
+    const patch = key === 'important' ? {isImportant:true} : key === 'starred' ? {isStarred:true} : {folderKey:key,isArchived:key==='inbox'?false:undefined,isTrashed:key==='trash'};
+    Object.keys(patch).forEach(k => patch[k] === undefined && delete patch[k]);
+    return hpsaJson('/api/threads/'+encodeURIComponent(body.uid),{method:'PATCH',body:JSON.stringify(patch)});
   }
   if(path==='/api/folders' && method!=='GET') throw new Error('Custom folder management is not available in the HPSA Mail Worker yet.');
   if(path.startsWith('/api/attachment/')) throw new Error('This legacy attachment URL is not supported.');
@@ -304,7 +307,7 @@ function renderLoadMore() {
   const list = $('#mailList');
   const old = $('#loadMoreBtn'); if (old) old.remove();
   // Bei „Alle Postfächer" gibt es kein sinnvolles Nachladen
-  if (noMoreMails || currentAccount === 'all') return;
+  if (noMoreMails) return;
   const btn = document.createElement('button');
   btn.id = 'loadMoreBtn';
   btn.className = 'load-more';
@@ -348,9 +351,6 @@ async function openMail(uid, el, account) {
     const mail = await api('/api/mail/' + uid + '?folder=' + encodeURIComponent(currentFolder) + acctQ);
     currentMail = mail;
     if (!mail.seen) { await hpsaJson('/api/threads/' + encodeURIComponent(uid), {method:'PATCH', body:JSON.stringify({isRead:true})}); mail.seen = true; }
-    const unsubBtn = mail.unsubscribe
-      ? `<button class="btn-ghost" id="unsubBtn">${icon('trash', 16)} Newsletter abbestellen</button>`
-      : '';
     // Verschieben-Menü mit allen Ordnern außer dem aktuellen
     const moveOpts = foldersCache
       .filter((f) => f.path !== currentFolder)
@@ -522,75 +522,6 @@ function renderTextThread(container, text) {
   });
 }
 
-// ---------- Newsletter abbestellen ----------
-async function unsubscribeCurrent(unsub) {
-  const btn = $('#unsubBtn');
-  const orig = btn.innerHTML;
-  const sender = currentMail?.fromAddress || '';
-  if (unsub.mailto) {
-    if (!confirm('Eine Abmelde-Mail an den Absender senden? Damit wirst du aus dem Newsletter entfernt.')) return;
-    btn.disabled = true;
-    btn.textContent = 'Sende Abmeldung …';
-    try {
-      await api('/api/unsubscribe', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mailto: unsub.mailto, account: currentMailAccount }),
-      });
-      btn.textContent = '✓ Abgemeldet';
-      promptCleanup(sender);
-    } catch (err) {
-      btn.disabled = false; btn.innerHTML = orig;
-      if (unsub.http && confirm('Abmelde-Mail fehlgeschlagen. Stattdessen die Abmelde-Seite öffnen?')) {
-        window.open(unsub.http, '_blank', 'noopener');
-      } else {
-        alert('Abbestellen fehlgeschlagen: ' + err.message);
-      }
-    }
-  } else if (unsub.http) {
-    window.open(unsub.http, '_blank', 'noopener');
-    btn.textContent = '↗ Abmelde-Seite geöffnet';
-    promptCleanup(sender);
-  }
-}
-
-// ---------- Alle Mails eines Absenders aufräumen (sicher) ----------
-async function promptCleanup(sender) {
-  if (!sender) return;
-  const dlg = $('#cleanupDialog');
-  const txt = $('#cleanupText');
-  const st = $('#cleanupStatus');
-  st.textContent = '';
-  txt.innerHTML = `Zähle bestehende Mails von <b>${escapeHtml(sender)}</b> …`;
-  dlg.showModal();
-  let count = 0;
-  try {
-    const r = await api('/api/bulk-from', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sender, folder: currentFolder, action: 'count', account: currentMailAccount }),
-    });
-    count = r.count;
-  } catch (err) { txt.textContent = '⚠️ ' + err.message; return; }
-  if (!count) { txt.innerHTML = `Keine weiteren Mails von <b>${escapeHtml(sender)}</b> im Posteingang gefunden.`; return; }
-  txt.innerHTML = `<b>${count}</b> Mail(s) von <b>${escapeHtml(sender)}</b> im Posteingang gefunden.<br>` +
-    `Was möchtest du damit tun? <span style="color:var(--muted-2)">(Wichtige Mails desselben Absenders – z.B. von der Bank – würden mit erfasst, deshalb ist Archivieren empfohlen.)</span>`;
-
-  const run = async (action) => {
-    st.textContent = action === 'archive' ? 'Archiviere …' : 'Verschiebe in Papierkorb …';
-    try {
-      const r = await api('/api/bulk-from', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sender, folder: currentFolder, action, account: currentMailAccount }),
-      });
-      st.textContent = `✓ ${r.count} Mail(s) ${action === 'archive' ? 'in den Newsletter-Ordner verschoben' : 'in den Papierkorb verschoben'}.`;
-      await loadFolders();
-      loadMails();
-      setTimeout(() => dlg.close(), 1300);
-    } catch (err) { st.textContent = '⚠️ ' + err.message; }
-  };
-  $('#cleanupArchive').onclick = () => run('archive');
-  $('#cleanupTrash').onclick = () => { if (confirm(`Wirklich ${count} Mail(s) von ${sender} in den Papierkorb verschieben?`)) run('trash'); };
-}
-
 // ---------- Theme (5 Farben, im Browser gespeichert) ----------
 const THEME_VARS = ['--bg', '--surface', '--border', '--text', '--accent'];
 const THEME_PRESETS = {
@@ -655,9 +586,8 @@ function renderAccountSelect() {
     return;
   }
   sel.style.display = '';
-  sel.innerHTML = ['<option value="all">📥 Alle Postfächer</option>']
-    .concat(accountsList.map((a) => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`)).join('');
-  if (!currentAccount || (currentAccount !== 'all' && !accountsList.includes(currentAccount))) currentAccount = 'all';
+  sel.innerHTML = accountsList.map((a) => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join('');
+  if (!accountsList.includes(currentAccount)) currentAccount = accountsList[0] || '';
   sel.value = currentAccount;
 }
 $('#accountSelect').addEventListener('change', (e) => {
@@ -666,12 +596,7 @@ $('#accountSelect').addEventListener('change', (e) => {
   $('#mailView').innerHTML = `<div class="placeholder"><span class="big">${icon('mail', 38)}</span>Wähle eine Mail aus der Liste.</div>`;
   loadFolders(); loadMails();
 });
-$('#addAccountBtn').addEventListener('click', () => {
-  $('#loginEmail').value = ''; $('#loginPass').value = '';
-  $('#loginStatus').textContent = '';
-  $('.login-sub') && ($('.login-sub').textContent = 'Weiteres Gmail-Konto hinzufügen');
-  showLogin();
-});
+// Mailbox identities are provisioned by the HPSA account; public account-add is disabled.
 
 // ============================================================
 //  ORDNER
@@ -696,10 +621,10 @@ async function loadFolders() {
   foldersCache = folders.map((f) => ({ ...f, label: folderLabel(f) }));
   const ul = $('#folderList');
   ul.innerHTML = '';
-  const NAME_ICONS = { 'Newsletter': 'news', 'Archiviert': 'folder' };
+  const NAME_ICONS = {};
   for (const f of foldersCache) {
     const meta = FOLDER_META[f.special] || { icon: NAME_ICONS[f.label] || 'folder' };
-    const isCustom = !f.special; // nur selbst angelegte Ordner darf man löschen
+    const isCustom = false;
     const li = document.createElement('li');
     li.className = f.path === currentFolder ? 'active' : '';
     li.innerHTML = `<span data-icon="${meta.icon}"></span> <span class="fname">${escapeHtml(f.label)}</span>` +
@@ -757,8 +682,7 @@ function renderSmartFolders(ul) {
 }
 function openSmartFolder(s, li) {
   // Suche über „Alle Nachrichten" (findet auch alte Mails), sonst Posteingang
-  const all = foldersCache.find((f) => f.special === '\\All');
-  currentFolder = all ? all.path : 'INBOX';
+  currentFolder = 'INBOX';
   currentQuery = s.query;
   $('#searchInput').value = s.query;
   document.querySelectorAll('#folderList li').forEach((n) => n.classList.remove('active'));
@@ -786,28 +710,8 @@ function selectFolder(path, li) {
   $('#mailView').innerHTML = `<div class="placeholder"><span class="big">${icon('mail', 38)}</span>Wähle eine Mail aus der Liste.</div>`;
   loadMails();
 }
-$('#newFolderBtn').addEventListener('click', async () => {
-  const name = prompt('Name des neuen Ordners:');
-  if (!name || !name.trim()) return;
-  try {
-    await api('/api/folders', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: name.trim() }),
-    });
-    await loadFolders();
-  } catch (err) { alert('Ordner anlegen fehlgeschlagen: ' + err.message); }
-});
-async function deleteFolder(path, label) {
-  if (!confirm(`Ordner „${label}" wirklich löschen?\n(Mails darin gehen bei Gmail in „Alle Nachrichten" nicht verloren.)`)) return;
-  try {
-    await api('/api/folders', {
-      method: 'DELETE', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path }),
-    });
-    if (currentFolder === path) { currentFolder = 'INBOX'; loadMails(); }
-    await loadFolders();
-  } catch (err) { alert('Ordner löschen fehlgeschlagen: ' + err.message); }
-}
+/* Custom folders are not supported by the Worker; no create-folder action is exposed. */
+*/
 async function moveMail(uid, toFolder, fromDrag, account) {
   if (!toFolder) return;
   // Beim Ziehen sofort optisch aus der Liste entfernen (fühlt sich flott an)
@@ -998,7 +902,7 @@ function openReply(mode = 'reply') {
     } else {
       title = 'Antwort an ' + sender;
     }
-    $('#cText').placeholder = 'Antwort schreiben – oder Stichworte eingeben und „✨ KI-Entwurf" klicken …';
+    $('#cText').placeholder = 'Antwort schreiben …';
   }
 
   $('#composeTitle').textContent = title;
@@ -1013,7 +917,7 @@ function openReply(mode = 'reply') {
   composeAttachments = [];
   renderComposeAttachments();
   setSaveState('');
-  composeAccount = currentMailAccount || (currentAccount === 'all' ? accountsList[0] : currentAccount) || '';
+  composeAccount = currentMailAccount || currentAccount || accountsList[0] || '';
   loadContactsCache();
   openComposeWindow();
 }
@@ -1063,7 +967,7 @@ $('#ccBccToggle').addEventListener('click', (e) => {
 });
 $('#composeBtn').addEventListener('click', () => {
   replyContext = null;
-  composeAccount = (currentAccount === 'all' ? accountsList[0] : currentAccount) || accountsList[0] || '';
+  composeAccount = currentAccount || accountsList[0] || '';
   $('#composeTitle').textContent = 'Neue Mail' + (accountsList.length > 1 && composeAccount ? ' (von ' + composeAccount + ')' : '');
   $('#cText').placeholder = '';
   $('#cStatus').textContent = '';
@@ -1096,7 +1000,7 @@ $('#cSend').addEventListener('click', async () => {
       subject: $('#cSubject').value, text: $('#cText').value, attachments: composeAttachments,
       account: composeAccount,
     };
-    if (replyContext?.messageId) { body.inReplyTo = replyContext.messageId; body.references = replyContext.messageId; body.threadId = replyContext.threadId; }
+    if (replyContext?.threadId) body.threadId = replyContext.threadId;
     await api('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     $('#cStatus').textContent = '✅ Gesendet!';
     clearDraft();
@@ -1130,7 +1034,7 @@ $('#loginForm').addEventListener('submit', async (e) => {
     });
     status.className = 'login-status ok';
     status.textContent = '✓ Angemeldet!';
-    currentAccount = $('#loginEmail').value.trim(); // gerade hinzugefügtes/angemeldetes Konto zeigen
+    currentAccount = $('#loginEmail').value.trim(); // selected mailbox
     $('#loginPass').value = '';
     hideLogin();
     await loadStatus();
