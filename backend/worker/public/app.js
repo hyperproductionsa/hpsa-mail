@@ -122,6 +122,7 @@ const api = async (path, opts = {}) => {
 // ============================================================
 const ICON_PATHS = {
   inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+  important: '<path d="M4 3L18 12L4 21"/>',
   send: '<path d="M14.54 21.69a.5.5 0 0 0 .94-.02l6.5-19a.5.5 0 0 0-.64-.64l-19 6.5a.5.5 0 0 0-.02.94l7.93 3.18a2 2 0 0 1 1.11 1.11z"/><path d="m21.85 2.15-10.94 10.94"/>',
   drafts: '<path d="M12.5 22H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8.5L20 7.5V12"/><path d="M14 2v6h6"/><path d="M21.4 13.6a2 2 0 0 1 0 2.83l-4.24 4.24-2.83.7.71-2.83 4.24-4.24a2 2 0 0 1 2.12-.7z"/>',
   trash: '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/>',
@@ -888,7 +889,7 @@ const FOLDER_META = {
   '\\Junk':      { name: 'Spam', icon: 'alert' },
   '\\All':       { name: 'Alle Nachrichten', icon: 'inbox' },
   '\\Flagged':   { name: 'Markiert', icon: 'sparkles' },
-  '\\Important': { name: 'Wichtig', icon: 'alert' },
+  '\\Important': { name: 'Wichtig', icon: 'important' },
 };
 function folderLabel(f) {
   return FOLDER_META[f.special]?.name || f.name.replace(/^\[Gmail\]\//, '');
