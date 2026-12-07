@@ -407,8 +407,8 @@ async function openMail(uid, el, account) {
     $('#forwardBtn').addEventListener('click', () => openReply('forward'));
     $('#seenBtn').addEventListener('click', () => toggleSeen(uid, mail.seen === false, currentMailAccount));
     $('#archiveBtn').addEventListener('click', () => archiveMail(uid, currentMailAccount));
-    $('#deleteBtn').addEventListener('click', () => deleteMail(uid, currentMailAccount));\n    $('#spamBtn').addEventListener('click', async () => { await moveMail(uid, 'Spam', false, currentMailAccount); $('#mailView').innerHTML = '<div class="placeholder">Reported as spam.</div>'; });
-    if (mail.unsubscribe) $('#unsubBtn').addEventListener('click', () => unsubscribeCurrent(mail.unsubscribe));
+    $('#deleteBtn').addEventListener('click', () => deleteMail(uid, currentMailAccount));
+    $('#spamBtn').addEventListener('click', async () => { await moveMail(uid, 'Spam', false, currentMailAccount); $('#mailView').innerHTML = '<div class="placeholder">Reported as spam.</div>'; });
     const mvStar = $('#mvStar');
     mvStar.addEventListener('click', () => {
       const now = !mvStar.classList.contains('on');
