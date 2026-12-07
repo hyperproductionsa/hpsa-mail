@@ -382,7 +382,6 @@ async function openMail(uid, el, account) {
           `<button type="button" class="att-chip" data-attachment-id="${escapeHtml(a.id)}" data-filename="${escapeHtml(a.filename)}">` +
           `${icon('paperclip', 13)} ${escapeHtml(a.filename)} <span class="att-size">${fmtSize(a.size)}</span></button>`).join('')
       }</div>` : ''}
-      <div id="mailSummary" class="mail-summary" style="display:none"></div>
       <div id="mailBody" class="body"></div>`;
     renderMailBody(mail);
     renderIcons(view);
@@ -668,7 +667,7 @@ $('#accountSelect').addEventListener('change', (e) => {
   loadFolders(); loadMails();
 });
 $('#addAccountBtn').addEventListener('click', () => {
-  $('#loginEmail').value = ''; $('#loginPass').value = ''; $('#loginKey').value = '';
+  $('#loginEmail').value = ''; $('#loginPass').value = '';
   $('#loginStatus').textContent = '';
   $('.login-sub') && ($('.login-sub').textContent = 'Weiteres Gmail-Konto hinzufügen');
   showLogin();
@@ -896,37 +895,6 @@ async function loadContactsCache() {
   cTo.addEventListener('blur', () => setTimeout(() => { sug.style.display = 'none'; }, 150));
 })();
 
-// ============================================================
-//  SEITENLEISTE BREITE ZIEHEN (vertikaler Trenner)
-// ============================================================
-(function setupSidebarResizer() {
-  const resizer = $('#sidebarResizer');
-  const layout = document.querySelector('.layout');
-  if (!resizer || !layout) return;
-  const saved = localStorage.getItem('xeo-sidebar-w');
-  if (saved) layout.style.setProperty('--sidebar-w', saved);
-  let dragging = false;
-  resizer.addEventListener('mousedown', (e) => { dragging = true; e.preventDefault(); document.body.style.userSelect = 'none'; });
-  window.addEventListener('mousemove', (e) => {
-    if (!dragging) return;
-    // Breite = Abstand vom rechten Fensterrand
-    let w = window.innerWidth - e.clientX;
-    w = Math.max(0, Math.min(w, window.innerWidth - 420)); // 0 = ganz zu
-    layout.style.setProperty('--sidebar-w', w + 'px');
-  });
-  window.addEventListener('mouseup', () => {
-    if (!dragging) return;
-    dragging = false;
-    document.body.style.userSelect = '';
-    localStorage.setItem('xeo-sidebar-w', getComputedStyle(layout).getPropertyValue('--sidebar-w').trim());
-  });
-  // Doppelklick setzt zurück
-  resizer.addEventListener('dblclick', () => {
-    layout.style.setProperty('--sidebar-w', '360px');
-    localStorage.setItem('xeo-sidebar-w', '360px');
-  });
-})();
-
 // ---------- Compose (frei bewegliches Fenster) ----------
 const composeWin = $('#composeWindow');
 let composeAttachments = []; // [{filename, contentType, dataBase64, size}]
@@ -1140,8 +1108,6 @@ $('#cSend').addEventListener('click', async () => {
 // ---------- Login / Logout ----------
 function showLogin(prefillEmail) {
   if (prefillEmail) $('#loginEmail').value = prefillEmail;
-  // Claude-Schlüssel nicht erneut abfragen, wenn schon eingerichtet
-  $('#loginKeyLabel').style.display = 'none';
   $('#loginScreen').classList.remove('hidden');
 }
 function hideLogin() { $('#loginScreen').classList.add('hidden'); }
@@ -1160,7 +1126,6 @@ $('#loginForm').addEventListener('submit', async (e) => {
       body: JSON.stringify({
         gmailUser: $('#loginEmail').value.trim(),
         gmailPassword: $('#loginPass').value,
-        anthropicKey: $('#loginKey').value.trim(),
       }),
     });
     status.className = 'login-status ok';
