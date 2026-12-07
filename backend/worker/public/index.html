@@ -3,26 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Google Mail Clone</title>
+    <title>HPSA Mail</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link
       rel="stylesheet"
       href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"
     />
-    <style>
-      main::-webkit-scrollbar {
-        width: 8px;
-      }
-
-      main::-webkit-scrollbar-thumb {
-        background-color: rgba(0, 0, 0, 0.3);
-        border-radius: 4px;
-      }
-
-      main::-webkit-scrollbar-track {
-        background-color: transparent;
-      }
-    </style>
+    <link rel="stylesheet" href="/styles.css" />
       <script src="/app.js" defer></script>
   </head>
   <body
@@ -39,12 +26,8 @@
         <!-- Logo (visible on md+) -->
         <div class="hidden md:flex items-center space-x-1 select-none">
           <img
-            src="https://ssl.gstatic.com/ui/v1/icons/mail/rfr/logo_gmail_lockup_default_1x_r5.png"
-            srcset="
-              https://ssl.gstatic.com/ui/v1/icons/mail/rfr/logo_gmail_lockup_default_1x_r5.png 1x,
-              https://ssl.gstatic.com/ui/v1/icons/mail/rfr/logo_gmail_lockup_default_2x_r5.png 2x
-            "
-            alt="Gmail logo"
+            src="/GoogleMail.png"
+            alt="HPSA Mail"
             aria-hidden="true"
             role="presentation"
             style="width: 109px; height: 40px"
@@ -57,7 +40,7 @@
         <div class="relative">
           <input
             type="text"
-            placeholder="Search in Drive"
+            id="mailSearch" placeholder="Search mail"
             class="w-full py-3 pl-12 pr-12 rounded-full border border-gray-200 bg-[#e9eef6] focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-base text-gray-700 shadow-none"
           />
           <!-- Search Icon -->
@@ -568,7 +551,7 @@
               >
                 <i class="fas fa-inbox w-5 text-gray-700"></i>
                 <span class="font-medium">Inbox</span>
-                <span class="ml-auto text-sm font-medium pr-2">14</span>
+                
               </a>
             </li>
             <li>
@@ -752,23 +735,7 @@
         </nav>
       </aside>
 
-      <script>
-        function toggleMoreSection() {
-          const moreContent = document.getElementById("moreContent");
-          const moreIcon = document.getElementById("moreIcon");
-          const moreText = document.getElementById("moreText");
-
-          moreContent.classList.toggle("hidden");
-          moreIcon.classList.toggle("rotate-180");
-
-          // Toggle between "More" and "Less"
-          if (moreText.textContent === "More") {
-            moreText.textContent = "Less";
-          } else {
-            moreText.textContent = "More";
-          }
-        }
-      </script>
+      
       <!-- Email Content -->
       <section
         class="flex-1 overflow-y-auto overflow-x-hidden bg-white m-2 rounded-lg"
@@ -789,18 +756,10 @@
               <i class="fas fa-ellipsis-v text-gray-600"></i>
             </button>
           </div>
-          <div class="ml-auto flex items-center space-x-2">
-            <span class="text-sm text-gray-600">1-50 of 742</span>
-            <button class="p-2 rounded hover:bg-gray-100">
-              <i class="fas fa-chevron-left text-gray-300"></i>
-            </button>
-            <button class="p-2 rounded hover:bg-gray-100">
-              <i class="fas fa-chevron-right text-gray-600"></i>
-            </button>
-          </div>
+          <div class="ml-auto flex items-center space-x-2"><span id="mailboxIdentity" class="text-sm text-gray-600"></span></div>
         </div>
 
-        <!-- Categories Tabs -->
+        <!-- Message list -->
         <div class="flex border-b border-gray-200 text-base text-gray-700">
           <!-- Primary -->
           <div
@@ -834,526 +793,18 @@
           </div>
         </div>
 
-        <!-- Email Item 1 -->
-        <div
-          class="email-item flex items-center pl-4 pr-10 hover:bg-gray-50 cursor-pointer border-b border-gray-200 h-[50px]"
-        >
-          <div class="flex items-center space-x-4 w-full min-w-0">
-            <input
-              type="checkbox"
-              class="rounded text-blue-600 focus:ring-blue-500 flex-shrink-0"
-            />
-            <button
-              class="p-1 text-gray-400 hover:text-yellow-500 flex-shrink-0"
-            >
-              <i class="far fa-star"></i>
-            </button>
-            <span
-              class="text-md text-black-200 truncate font-bold w-[170px] flex-shrink-0"
-            >
-              Indeed
-            </span>
-            <div class="flex-1 min-w-0 overflow-hidden">
-              <p class="text-sm font-medium text-gray-900 truncate">
-                PHP Web Developer @ Metablock Technologies
-                <span class="text-gray-500 font-normal">
-                  – Hi JATIN, Your PHP skills and internship experience are
-                  impressive. We'd love to discuss exciting opportunities with
-                  you. Please review all available positions and apply
-                  accordingly.
-                </span>
-              </p>
-            </div>
-            <span
-              class="text-sm text-black-200 whitespace-nowrap font-medium flex-shrink-0"
-            >
-              Sep 2
-            </span>
-          </div>
-        </div>
-
-        <!-- Email Item 2 -->
-        <div
-          class="email-item flex items-center pl-4 pr-10 hover:bg-gray-50 cursor-pointer border-b border-gray-200 h-[50px]"
-        >
-          <div class="flex items-center space-x-4 w-full min-w-0">
-            <input
-              type="checkbox"
-              class="rounded text-blue-600 focus:ring-blue-500 flex-shrink-0"
-            />
-            <button
-              class="p-1 text-gray-400 hover:text-yellow-500 flex-shrink-0"
-            >
-              <i class="far fa-star"></i>
-            </button>
-            <span
-              class="text-md text-black-200 truncate font-bold w-[170px] flex-shrink-0"
-            >
-              REGex Software (Classroom)
-            </span>
-            <div class="flex-1 min-w-0 overflow-hidden">
-              <p class="text-sm font-medium text-gray-900 truncate">
-                New material: Core Java Lecture - 08 | Operators - 02
-                <span class="text-gray-500 font-normal">
-                  – Check out the latest lessons to enhance your Java expertise.
-                  These detailed explanations and examples help you master
-                  operators efficiently for your upcoming assessments.
-                </span>
-              </p>
-            </div>
-            <span
-              class="text-sm text-black-200 whitespace-nowrap font-medium flex-shrink-0"
-            >
-              Sep 3
-            </span>
-          </div>
-        </div>
-
-        <!-- Email Item 3 -->
-        <div
-          class="email-item flex items-center pl-4 pr-10 hover:bg-gray-50 cursor-pointer border-b border-gray-200 h-[50px]"
-        >
-          <div class="flex items-center space-x-4 w-full min-w-0">
-            <input
-              type="checkbox"
-              class="rounded text-blue-600 focus:ring-blue-500 flex-shrink-0"
-            />
-            <button
-              class="p-1 text-gray-400 hover:text-yellow-500 flex-shrink-0"
-            >
-              <i class="far fa-star"></i>
-            </button>
-            <span
-              class="text-md text-black-200 truncate font-bold w-[170px] flex-shrink-0"
-            >
-              ChatGPT
-            </span>
-            <div class="flex-1 min-w-0 overflow-hidden">
-              <p class="text-sm font-medium text-gray-900 truncate">
-                Try ChatGPT for free
-                <span class="text-gray-500 font-normal">
-                  – Experience smarter and faster AI assistance with new updates
-                  and improvements. Explore now for your productivity boost and
-                  creative projects.
-                </span>
-              </p>
-            </div>
-            <span
-              class="text-sm text-black-200 whitespace-nowrap font-medium flex-shrink-0"
-            >
-              Sep 4
-            </span>
-          </div>
-        </div>
-
-        <!-- Email Item 4 -->
-        <div
-          class="email-item flex items-center pl-4 pr-10 hover:bg-gray-50 cursor-pointer border-b border-gray-200 h-[50px]"
-        >
-          <div class="flex items-center space-x-4 w-full min-w-0">
-            <input
-              type="checkbox"
-              class="rounded text-blue-600 focus:ring-blue-500 flex-shrink-0"
-            />
-            <button
-              class="p-1 text-gray-400 hover:text-yellow-500 flex-shrink-0"
-            >
-              <i class="far fa-star"></i>
-            </button>
-            <span
-              class="text-md text-black-200 truncate font-bold w-[170px] flex-shrink-0"
-            >
-              GitHub
-            </span>
-            <div class="flex-1 min-w-0 overflow-hidden">
-              <p class="text-sm font-medium text-gray-900 truncate">
-                New Pull Request in your repository
-                <span class="text-gray-500 font-normal">
-                  – Review the latest changes and merge if approved. Make sure
-                  to check for any conflicts or required checks before merging.
-                </span>
-              </p>
-            </div>
-            <span
-              class="text-sm text-black-200 whitespace-nowrap font-medium flex-shrink-0"
-            >
-              Sep 5
-            </span>
-          </div>
-        </div>
-
-        <!-- Email Item 5 -->
-        <div
-          class="email-item flex items-center pl-4 pr-10 hover:bg-gray-50 cursor-pointer border-b border-gray-200 h-[50px]"
-        >
-          <div class="flex items-center space-x-4 w-full min-w-0">
-            <input
-              type="checkbox"
-              class="rounded text-blue-600 focus:ring-blue-500 flex-shrink-0"
-            />
-            <button
-              class="p-1 text-gray-400 hover:text-yellow-500 flex-shrink-0"
-            >
-              <i class="far fa-star"></i>
-            </button>
-            <span
-              class="text-md text-black-200 truncate font-bold w-[170px] flex-shrink-0"
-            >
-              LinkedIn
-            </span>
-            <div class="flex-1 min-w-0 overflow-hidden">
-              <p class="text-sm font-medium text-gray-900 truncate">
-                Invitation to connect
-                <span class="text-gray-500 font-normal">
-                  – [Name] would like to add you to their professional network.
-                  Respond soon to expand your connections.
-                </span>
-              </p>
-            </div>
-            <span
-              class="text-sm text-black-200 whitespace-nowrap font-medium flex-shrink-0"
-            >
-              Sep 5
-            </span>
-          </div>
-        </div>
-
-        <!-- Email Item 6 -->
-        <div
-          class="email-item flex items-center pl-4 pr-10 hover:bg-gray-50 cursor-pointer border-b border-gray-200 h-[50px]"
-        >
-          <div class="flex items-center space-x-4 w-full min-w-0">
-            <input
-              type="checkbox"
-              class="rounded text-blue-600 focus:ring-blue-500 flex-shrink-0"
-            />
-            <button
-              class="p-1 text-gray-400 hover:text-yellow-500 flex-shrink-0"
-            >
-              <i class="far fa-star"></i>
-            </button>
-            <span
-              class="text-md text-black-200 truncate font-bold w-[170px] flex-shrink-0"
-            >
-              Slack
-            </span>
-            <div class="flex-1 min-w-0 overflow-hidden">
-              <p class="text-sm font-medium text-gray-900 truncate">
-                New message in #general channel
-                <span class="text-gray-500 font-normal">
-                  – Don't miss the latest updates from your team, including
-                  reminders and important announcements.
-                </span>
-              </p>
-            </div>
-            <span
-              class="text-sm text-black-200 whitespace-nowrap font-medium flex-shrink-0"
-            >
-              Sep 6
-            </span>
-          </div>
-        </div>
-
-        <!-- Email Item 7 -->
-        <div
-          class="email-item flex items-center pl-4 pr-10 hover:bg-gray-50 cursor-pointer border-b border-gray-200 h-[50px]"
-        >
-          <div class="flex items-center space-x-4 w-full min-w-0">
-            <input
-              type="checkbox"
-              class="rounded text-blue-600 focus:ring-blue-500 flex-shrink-0"
-            />
-            <button
-              class="p-1 text-gray-400 hover:text-yellow-500 flex-shrink-0"
-            >
-              <i class="far fa-star"></i>
-            </button>
-            <span
-              class="text-md text-black-200 truncate font-bold w-[170px] flex-shrink-0"
-            >
-              Dropbox
-            </span>
-            <div class="flex-1 min-w-0 overflow-hidden">
-              <p class="text-sm font-medium text-gray-900 truncate">
-                Shared folder updated
-                <span class="text-gray-500 font-normal">
-                  – New files have been added to your project folder. Visit
-                  Dropbox to access them anytime, anywhere.
-                </span>
-              </p>
-            </div>
-            <span
-              class="text-sm text-black-200 whitespace-nowrap font-medium flex-shrink-0"
-            >
-              Sep 6
-            </span>
-          </div>
-        </div>
-
-        <!-- Email Item 8 -->
-        <div
-          class="email-item flex items-center pl-4 pr-10 hover:bg-gray-50 cursor-pointer border-b border-gray-200 h-[50px]"
-        >
-          <div class="flex items-center space-x-4 w-full min-w-0">
-            <input
-              type="checkbox"
-              class="rounded text-blue-600 focus:ring-blue-500 flex-shrink-0"
-            />
-            <button
-              class="p-1 text-gray-400 hover:text-yellow-500 flex-shrink-0"
-            >
-              <i class="far fa-star"></i>
-            </button>
-            <span
-              class="text-md text-black-200 truncate font-bold w-[170px] flex-shrink-0"
-            >
-              Zoom
-            </span>
-            <div class="flex-1 min-w-0 overflow-hidden">
-              <p class="text-sm font-medium text-gray-900 truncate">
-                Upcoming meeting reminder
-                <span class="text-gray-500 font-normal">
-                  – Your Zoom meeting starts in 15 minutes. Make sure to join on
-                  time and prepare presentation slides if needed.
-                </span>
-              </p>
-            </div>
-            <span
-              class="text-sm text-black-200 whitespace-nowrap font-medium flex-shrink-0"
-            >
-              Sep 7
-            </span>
-          </div>
-        </div>
-
-        <!-- Email Item 9 -->
-        <div
-          class="email-item flex items-center pl-4 pr-10 hover:bg-gray-50 cursor-pointer border-b border-gray-200 h-[50px]"
-        >
-          <div class="flex items-center space-x-4 w-full min-w-0">
-            <input
-              type="checkbox"
-              class="rounded text-blue-600 focus:ring-blue-500 flex-shrink-0"
-            />
-            <button
-              class="p-1 text-gray-400 hover:text-yellow-500 flex-shrink-0"
-            >
-              <i class="far fa-star"></i>
-            </button>
-            <span
-              class="text-md text-black-200 truncate font-bold w-[170px] flex-shrink-0"
-            >
-              Spotify
-            </span>
-            <div class="flex-1 min-w-0 overflow-hidden">
-              <p class="text-sm font-medium text-gray-900 truncate">
-                Your playlist update
-                <span class="text-gray-500 font-normal">
-                  – New songs added based on your listening history to
-                  personalize your experience. Enjoy fresh tracks daily.
-                </span>
-              </p>
-            </div>
-            <span
-              class="text-sm text-black-200 whitespace-nowrap font-medium flex-shrink-0"
-            >
-              Sep 7
-            </span>
-          </div>
-        </div>
-
-        <!-- Email Item 10 -->
-        <div
-          class="email-item flex items-center pl-4 pr-10 hover:bg-gray-50 cursor-pointer border-b border-gray-200 h-[50px]"
-        >
-          <div class="flex items-center space-x-4 w-full min-w-0">
-            <input
-              type="checkbox"
-              class="rounded text-blue-600 focus:ring-blue-500 flex-shrink-0"
-            />
-            <button
-              class="p-1 text-gray-400 hover:text-yellow-500 flex-shrink-0"
-            >
-              <i class="far fa-star"></i>
-            </button>
-            <span
-              class="text-md text-black-200 truncate font-bold w-[170px] flex-shrink-0"
-            >
-              Amazon
-            </span>
-            <div class="flex-1 min-w-0 overflow-hidden">
-              <p class="text-sm font-medium text-gray-900 truncate">
-                Order shipped
-                <span class="text-gray-500 font-normal">
-                  – Your package is on the way with tracking info available.
-                  Check your shipment status regularly to stay updated.
-                </span>
-              </p>
-            </div>
-            <span
-              class="text-sm text-black-200 whitespace-nowrap font-medium flex-shrink-0"
-            >
-              Sep 8
-            </span>
-          </div>
-        </div>
-
-        <!-- Email Item 11 -->
-        <div
-          class="email-item flex items-center pl-4 pr-10 hover:bg-gray-50 cursor-pointer border-b border-gray-200 h-[50px]"
-        >
-          <div class="flex items-center space-x-4 w-full min-w-0">
-            <input
-              type="checkbox"
-              class="rounded text-blue-600 focus:ring-blue-500 flex-shrink-0"
-            />
-            <button
-              class="p-1 text-gray-400 hover:text-yellow-500 flex-shrink-0"
-            >
-              <i class="far fa-star"></i>
-            </button>
-            <span
-              class="text-md text-black-200 truncate font-bold w-[170px] flex-shrink-0"
-            >
-              Twitter
-            </span>
-            <div class="flex-1 min-w-0 overflow-hidden">
-              <p class="text-sm font-medium text-gray-900 truncate">
-                New follower alert
-                <span class="text-gray-500 font-normal">
-                  – [Name] started following you. Check their profile and engage
-                  with their content.
-                </span>
-              </p>
-            </div>
-            <span
-              class="text-sm text-black-200 whitespace-nowrap font-medium flex-shrink-0"
-            >
-              Sep 8
-            </span>
-          </div>
-        </div>
-
-        <!-- Email Item 12 -->
-        <div
-          class="email-item flex items-center pl-4 pr-10 hover:bg-gray-50 cursor-pointer border-b border-gray-200 h-[50px]"
-        >
-          <div class="flex items-center space-x-4 w-full min-w-0">
-            <input
-              type="checkbox"
-              class="rounded text-blue-600 focus:ring-blue-500 flex-shrink-0"
-            />
-            <button
-              class="p-1 text-gray-400 hover:text-yellow-500 flex-shrink-0"
-            >
-              <i class="far fa-star"></i>
-            </button>
-            <span
-              class="text-md text-black-200 truncate font-bold w-[170px] flex-shrink-0"
-            >
-              Netflix
-            </span>
-            <div class="flex-1 min-w-0 overflow-hidden">
-              <p class="text-sm font-medium text-gray-900 truncate">
-                New episode available
-                <span class="text-gray-500 font-normal">
-                  – Catch up on the latest episode of your favorite series now
-                  streaming in HD quality with subtitles available in multiple
-                  languages.
-                </span>
-              </p>
-            </div>
-            <span
-              class="text-sm text-black-200 whitespace-nowrap font-medium flex-shrink-0"
-            >
-              Sep 8
-            </span>
-          </div>
-        </div>
+        <div id="hpsaThreadList" aria-live="polite"></div>
       </section>
 
-      <!-- Right Sidebar - Hidden on mobile and tablet, visible on large screens -->
-      <aside class="hidden lg:block w-16 bg-[#f8fafd] p-2">
-        <div class="flex flex-col items-center space-y-6 mt-4">
-          <!-- Calendar -->
-          <a
-            href="#"
-            class="w-10 h-10 flex items-center justify-center rounded-full hover:bg-gray-100"
-          >
-            <img
-              src="https://www.gstatic.com/companion/icon_assets/calendar_2020q4_2x.png"
-              alt="Calendar"
-              class="w-6 h-6"
-            />
-          </a>
 
-          <!-- Notes -->
-          <a
-            href="#"
-            class="w-10 h-10 flex items-center justify-center rounded-full hover:bg-gray-100"
-          >
-            <img
-              src="https://www.gstatic.com/companion/icon_assets/keep_2020q4v3_2x.png"
-              alt="Notes"
-              class="w-6 h-6"
-            />
-          </a>
-
-          <!-- Tasks -->
-          <a
-            href="#"
-            class="w-10 h-10 flex items-center justify-center rounded-full hover:bg-gray-100"
-          >
-            <img
-              src="https://www.gstatic.com/companion/icon_assets/tasks_2021_2x.png"
-              alt="Tasks"
-              class="w-6 h-6"
-            />
-          </a>
-
-          <!-- Contacts -->
-          <a
-            href="#"
-            class="w-10 h-10 flex items-center justify-center rounded-full hover:bg-gray-100"
-          >
-            <img
-              src="https://www.gstatic.com/companion/icon_assets/contacts_2022_2x.png"
-              alt="Contacts"
-              class="w-6 h-6"
-            />
-          </a>
-
-          <a
-            href="#"
-            class="w-10 h-10 flex items-center justify-center rounded-full hover:bg-gray-100"
-          >
-            <i class="fas fa-plus text-gray-600"></i>
-          </a>
-        </div>
-      </aside>
     </div>
 
-    <!-- Bottom Bar - Mobile only -->
-    <nav
-      class="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200"
-    >
+    <nav class="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 z-20">
       <div class="flex justify-around">
-        <a href="#" class="flex flex-col items-center py-2 px-3 text-blue-600">
-          <i class="fas fa-home mb-1"></i>
-          <span class="text-xs">Home</span>
-        </a>
-        <a href="#" class="flex flex-col items-center py-2 px-3 text-gray-600">
-          <i class="fas fa-star mb-1"></i>
-          <span class="text-xs">Starred</span>
-        </a>
-        <a href="#" class="flex flex-col items-center py-2 px-3 text-gray-600">
-          <i class="fas fa-users mb-1"></i>
-          <span class="text-xs">Shared</span>
-        </a>
-        <a href="#" class="flex flex-col items-center py-2 px-3 text-gray-600">
-          <i class="fas fa-folder mb-1"></i>
-          <span class="text-xs">Files</span>
-        </a>
+        <a href="#" data-folder="inbox" class="flex flex-col items-center py-2 px-3 text-blue-600"><i class="fas fa-inbox mb-1"></i><span class="text-xs">Inbox</span></a>
+        <a href="#" data-folder="starred" class="flex flex-col items-center py-2 px-3 text-gray-600"><i class="far fa-star mb-1"></i><span class="text-xs">Starred</span></a>
+        <a href="#" data-folder="sent" class="flex flex-col items-center py-2 px-3 text-gray-600"><i class="fas fa-paper-plane mb-1"></i><span class="text-xs">Sent</span></a>
+        <a href="#" data-folder="drafts" class="flex flex-col items-center py-2 px-3 text-gray-600"><i class="far fa-file-alt mb-1"></i><span class="text-xs">Drafts</span></a>
       </div>
     </nav>
 
@@ -1366,98 +817,6 @@
       </button>
     </div>
 
-    <script>
-      // Function to toggle the "More" section
-      function toggleMoreSection() {
-        const moreContent = document.getElementById("moreContent");
-        const moreIcon = document.getElementById("moreIcon");
-        const moreText = document.getElementById("moreText");
-
-        moreContent.classList.toggle("hidden");
-        moreIcon.classList.toggle("rotate-180");
-
-        // Toggle between "More" and "Less"
-        if (moreText.textContent === "More") {
-          moreText.textContent = "Less";
-        } else {
-          moreText.textContent = "More";
-        }
-      }
-
-      // Main sidebar functionality
-      document.addEventListener("DOMContentLoaded", function () {
-        const menuBtn = document.getElementById("menuBtn");
-        const desktopSidebar = document.querySelector("aside");
-        const mobileSidebar = document.getElementById("mobileSidebar");
-        const overlay = document.getElementById("overlay");
-        const closeBtn = document.getElementById("closeBtn");
-
-        // Check if sidebar state is saved in localStorage
-        const isSidebarCollapsed =
-          localStorage.getItem("sidebarCollapsed") === "true";
-
-        // Set initial state based on saved preference or default
-        if (window.innerWidth >= 768) {
-          if (isSidebarCollapsed) {
-            desktopSidebar.classList.add("hidden");
-            desktopSidebar.classList.remove("md:flex");
-          }
-        }
-
-        // Hamburger menu click handler
-        menuBtn.addEventListener("click", () => {
-          if (window.innerWidth >= 768) {
-            // Toggle desktop sidebar
-            const isCurrentlyHidden =
-              desktopSidebar.classList.contains("hidden");
-
-            if (isCurrentlyHidden) {
-              desktopSidebar.classList.remove("hidden");
-              desktopSidebar.classList.add("md:flex");
-              localStorage.setItem("sidebarCollapsed", "false");
-            } else {
-              desktopSidebar.classList.add("hidden");
-              desktopSidebar.classList.remove("md:flex");
-              localStorage.setItem("sidebarCollapsed", "true");
-            }
-          } else {
-            // Mobile behavior
-            if (mobileSidebar) {
-              mobileSidebar.classList.remove("-translate-x-full");
-              overlay.classList.remove("hidden");
-            }
-          }
-        });
-
-        // Close button handler (for mobile)
-        if (closeBtn) {
-          closeBtn.addEventListener("click", () => {
-            if (mobileSidebar) {
-              mobileSidebar.classList.add("-translate-x-full");
-              overlay.classList.add("hidden");
-            }
-          });
-        }
-
-        // Overlay click handler
-        if (overlay) {
-          overlay.addEventListener("click", () => {
-            if (mobileSidebar) {
-              mobileSidebar.classList.add("-translate-x-full");
-              overlay.classList.add("hidden");
-            }
-          });
-        }
-
-        // Function to toggle sections (if you have any)
-        function toggleSection(id, btn) {
-          const section = document.getElementById(id);
-          const icon = btn.querySelector("i");
-
-          section.classList.toggle("hidden");
-          icon.classList.toggle("rotate-90"); // rotate arrow down
-        }
-      });
-    </script>
+    
   </body>
 </html>
