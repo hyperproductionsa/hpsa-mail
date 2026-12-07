@@ -104,7 +104,7 @@ const api = async (path, opts = {}) => {
   if (path === '/api/contacts' && method === 'GET') return {contacts:(await hpsaJson('/api/contacts')).map(c=>({...c,address:c.email}))};
   if (path === '/api/send' && method === 'POST') {
     const attachmentIds=await hpsaUploadAttachments(body.attachments);
-    return hpsaJson('/api/send',{method:'POST',body:JSON.stringify({mailboxId:hpsaMailboxId(body.account || composeAccount || currentAccount),to:hpsaAddresses(body.to),cc:hpsaAddresses(body.cc),bcc:hpsaAddresses(body.bcc),subject:body.subject||'',bodyText:body.text||'',bodyHtml:(body.text||'').split('\n').map(x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;')).join('<br>'),attachmentIds,threadId:body.threadId||undefined})});
+    return hpsaJson('/api/send',{method:'POST',body:JSON.stringify({mailboxId:hpsaMailboxId(body.account || composeAccount || currentAccount),to:hpsaAddresses(body.to),cc:hpsaAddresses(body.cc),bcc:hpsaAddresses(body.bcc),subject:body.subject||'',bodyText:body.text||'',bodyHtml:(body.text||'').split('\n').map(x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;')).join('<br>'),attachmentIds,threadId:body.threadId||undefined,draftId:body.draftId||undefined})});
   }
   const match=path.match(/^\/api\/(flag|seen|archive)\/?$/);
   if(match && method==='POST'){
@@ -900,7 +900,7 @@ function clearDraft() {
   if(id) hpsaJson('/api/drafts/'+encodeURIComponent(id),{method:'DELETE'}).catch(()=>{});
   setSaveState('');
 }
-['#cTo', '#cSubject', '#cText'].forEach((sel) => $(sel).addEventListener('input', markDraftUnsaved));
+['#cTo', '#cCc', '#cBcc', '#cSubject', '#cText'].forEach((sel) => $(sel).addEventListener('input', markDraftUnsaved));
 
 // Antworten / Allen antworten / Weiterleiten
 function openReply(mode = 'reply') {
@@ -967,6 +967,7 @@ function renderComposeAttachments() {
   box.querySelectorAll('.att-x').forEach((b) => b.addEventListener('click', () => {
     composeAttachments.splice(+b.dataset.i, 1);
     renderComposeAttachments();
+    markDraftUnsaved();
   }));
 }
 $('#cAttachBtn').addEventListener('click', () => $('#cFile').click());
@@ -983,6 +984,7 @@ $('#cFile').addEventListener('change', (e) => {
         $('#cAttachInfo').textContent = '⚠️ Zu groß – Gmail erlaubt max. ~25 MB.';
       }
       renderComposeAttachments();
+      markDraftUnsaved();
     };
     reader.readAsDataURL(f);
   }
@@ -994,7 +996,7 @@ $('#ccBccToggle').addEventListener('click', (e) => {
   const row = $('#ccBccRow');
   row.style.display = row.style.display === 'none' ? 'flex' : 'none';
 });
-$('#composeBtn').addEventListener('click', () => {
+$('#composeBtn').addEventListener('click', async () => {
   replyContext = null;
   composeAccount = currentAccount || accountsList[0] || '';
   $('#composeTitle').textContent = 'Neue Mail' + (accountsList.length > 1 && composeAccount ? ' (von ' + composeAccount + ')' : '');
@@ -1017,6 +1019,7 @@ $('#composeBtn').addEventListener('click', () => {
     if(d){
       const parse=value=>{try{return JSON.parse(value||'[]')}catch{return []}};
       activeDraftId=d.id;
+      if(d.thread_id) replyContext={threadId:d.thread_id};
       $('#cTo').value=parse(d.to_json).join(', ');
       $('#cCc').value=parse(d.cc_json).join(', ');
       $('#cBcc').value=parse(d.bcc_json).join(', ');
