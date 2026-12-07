@@ -30,9 +30,10 @@ async function initialise(){
  const search=$("#mailSearch");if(search){search.addEventListener("input",()=>{clearTimeout(search._timer);search._timer=setTimeout(()=>{searchTerm=search.value.trim();loadMessages();},300);});search.addEventListener("keydown",e=>{if(e.key==="Enter"){clearTimeout(search._timer);searchTerm=search.value.trim();loadMessages();}});}
  $$("button").filter(b=>b.textContent.trim()==="Compose").forEach(b=>b.addEventListener("click",openCompose));
  $$("a[data-folder]").forEach(a=>a.addEventListener("click",e=>{e.preventDefault();setFolder(a.dataset.folder);if(window.innerWidth<768)$("#overlay")?.classList.add("hidden");}));
- const folderMap={Inbox:"inbox",Starred:"starred",Sent:"sent",Drafts:"drafts",Important:"important","All Mail":"archive",Spam:"spam",Trash:"trash"};
+ const folderMap={Inbox:"inbox",Starred:"starred",Sent:"sent",Drafts:"drafts",Important:"important",Archived:"archive",Spam:"spam",Trash:"trash"};
  $$("aside a").forEach(a=>{const label=a.textContent.trim().replace(/\s+/g," ");const key=folderMap[label];if(key){a.dataset.folder=key;a.addEventListener("click",e=>{e.preventDefault();setFolder(key);});}});
- const refresh=$$("section.flex-1.overflow-y-auto button").find(b=>b.querySelector(".fa-sync-alt"));if(refresh)refresh.addEventListener("click",loadMessages);
+ const refresh=$("section.flex-1.overflow-y-auto button").find(b=>b.querySelector(".fa-sync-alt"));if(refresh)refresh.addEventListener("click",loadMessages);
+ const more=$("#moreBtn");more?.addEventListener("click",()=>{const content=$("#moreContent"),icon=$("#moreIcon"),label=$("#moreText");content?.classList.toggle("hidden");icon?.classList.toggle("rotate-180");if(label)label.textContent=label.textContent==="More"?"Less":"More";});
  const mobileCompose=$(".md\\:hidden.fixed.bottom-16 button");if(mobileCompose)mobileCompose.addEventListener("click",openCompose);
  const menu=$("#menuBtn"), sidebar=$("aside.hidden.md\\:flex"), overlay=$("#overlay");
  menu?.addEventListener("click",()=>{if(window.innerWidth>=768){sidebar?.classList.toggle("hidden");sidebar?.classList.toggle("md:flex");}else{overlay?.classList.remove("hidden");}});
