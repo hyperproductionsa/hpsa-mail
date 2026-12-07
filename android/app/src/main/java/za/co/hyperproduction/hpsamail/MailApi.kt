@@ -232,6 +232,7 @@ object MailApi {
             connectTimeout = 20000
             readTimeout = 60000
             doOutput = true
+            setChunkedStreamingMode(64 * 1024)
             setRequestProperty("Accept", "application/json")
             setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
             token(context)?.let { setRequestProperty("Authorization", "Bearer $it") }
@@ -258,7 +259,7 @@ object MailApi {
         }
     }
 
-    fun downloadAttachment(context: Context, id: String): ByteArray {
+    fun downloadAttachment(context: Context, id: String, destination: java.io.OutputStream) {
         val connection = (URL(API_BASE_URL + "/api/attachments/" + URLEncoder.encode(id, "UTF-8")).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 15000
@@ -267,8 +268,12 @@ object MailApi {
         }
         try {
             val code = connection.responseCode
-            if (code !in 200..299) throw IllegalStateException("Attachment download failed ($code)")
-            return connection.inputStream.use { it.readBytes() }
+            if (code !in 200..299) {
+                val response = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                val message = runCatching { JSONObject(response).optString("error") }.getOrNull().orEmpty()
+                throw MailApiException(code, message.ifBlank { "Attachment download failed ($code)" })
+            }
+            connection.inputStream.use { input -> input.copyTo(destination) }
         } finally {
             connection.disconnect()
         }
