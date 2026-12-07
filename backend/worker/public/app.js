@@ -367,13 +367,27 @@ async function openMail(uid, el, account) {
       </div>
       ${(mail.attachments && mail.attachments.length) ? `<div class="mail-attachments">${
         mail.attachments.map((a) =>
-          `<a class="att-chip" href="/api/attachment/${uid}/${a.index}?folder=${encodeURIComponent(currentFolder)}&account=${encodeURIComponent(currentMailAccount)}&t=${encodeURIComponent(API_TOKEN)}" target="_blank" rel="noopener" download="${escapeHtml(a.filename)}">` +
-          `${icon('paperclip', 13)} ${escapeHtml(a.filename)} <span class="att-size">${fmtSize(a.size)}</span></a>`).join('')
+          `<button type="button" class="att-chip" data-attachment-id="${escapeHtml(a.id)}" data-filename="${escapeHtml(a.filename)}">` +
+          `${icon('paperclip', 13)} ${escapeHtml(a.filename)} <span class="att-size">${fmtSize(a.size)}</span></button>`).join('')
       }</div>` : ''}
       <div id="mailSummary" class="mail-summary" style="display:none"></div>
       <div id="mailBody" class="body"></div>`;
     renderMailBody(mail);
     renderIcons(view);
+    view.querySelectorAll('[data-attachment-id]').forEach(button => button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        const response = await fetch('/api/attachments/' + encodeURIComponent(button.dataset.attachmentId), {headers:hpsaHeaders()});
+        if (!response.ok) throw new Error('Attachment download failed');
+        const blob = await response.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = objectUrl; link.download = button.dataset.filename || 'attachment';
+        document.body.appendChild(link); link.click(); link.remove();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+      } catch (error) { alert(error.message); }
+      finally { button.disabled = false; }
+    }));
     $('#replyBtn').addEventListener('click', () => openReply('reply'));
     $('#replyAllBtn').addEventListener('click', () => openReply('replyAll'));
     $('#forwardBtn').addEventListener('click', () => openReply('forward'));
