@@ -365,7 +365,9 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   if (method === "GET" && path === "/api/drafts") {
     const mailboxId = url.searchParams.get("mailboxId") || "";
-    const rows = await env.DB.prepare("SELECT * FROM drafts WHERE user_id=? AND (?='' OR mailbox_id=?) ORDER BY updated_at DESC")
+    const rows = await env.DB.prepare(`SELECT d.*,
+      (SELECT json_group_array(json_object('id',a.id,'name',a.file_name,'size',a.size_bytes,'contentType',a.content_type)) FROM attachments a WHERE a.user_id=d.user_id AND a.draft_id=d.id) AS attachments_json
+      FROM drafts d WHERE d.user_id=? AND (?='' OR d.mailbox_id=?) ORDER BY d.updated_at DESC`)
       .bind(userId,mailboxId,mailboxId).all();
     return json(rows.results);
   }
