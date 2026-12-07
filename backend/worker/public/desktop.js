@@ -1,17 +1,18 @@
 import { api, esc, dateLabel } from "./app.js";
-const folders=[["inbox","Inbox"],["starred","Starred"],["important","Important"],["sent","Sent"],["trash","Trash"]];
+const folders=[["inbox","Inbox","inbox"],["starred","Starred","star"],["important","Important","tag"],["sent","Sent","send"],["trash","Trash","trash"]];
+const icon=(name,extra="")=>`<span class="ui-icon ${extra}" style="--icon:url(/icons/${name}.svg)" aria-hidden="true"></span>`;
 export function mountDesktop(root,state) {
  root.innerHTML=`
  <header class="d-top"><div class="d-brand">HPSA <span>Mail</span></div><div class="d-top-right"><span>${esc(state.me.email)}</span><button class="d-plain" id="d-signout">Sign out</button></div></header>
  <div class="d-shell">
-  <aside class="d-sidebar"><button class="d-compose" id="d-compose">＋ Compose</button><nav id="d-folders"></nav></aside>
+  <aside class="d-sidebar"><button class="d-compose" id="d-compose">${icon("plus")}<span>Compose</span></button><nav id="d-folders"></nav></aside>
   <section class="d-list"><div class="d-search"><input id="d-search" type="search" placeholder="Search in emails"></div><div id="d-threads"></div></section>
   <main class="d-reader" id="d-reader"><div class="d-empty">Select an email to read</div></main>
  </div>
  <section class="d-compose-view" id="d-compose-view" hidden></section>`;
  const $=id=>root.querySelector("#"+id);
  let selected=null, searchTimer=null;
- const drawFolders=()=>{$("d-folders").innerHTML=folders.map(([key,label])=>`<button class="d-folder ${state.folder===key?"active":""}" data-folder="${key}">${label}</button>`).join("");};
+ const drawFolders=()=>{$("d-folders").innerHTML=folders.map(([key,label,svg])=>`<button class="d-folder ${state.folder===key?"active":""}" data-folder="${key}">${icon(svg)}<span>${label}</span></button>`).join("");};
  async function load(){ $("d-threads").innerHTML='<p class="d-muted">Loading…</p>'; try{
   const data=await api("/api/threads?folder="+encodeURIComponent(state.folder)+"&q="+encodeURIComponent($("d-search").value.trim()));
   state.threads=data.threads||[];
