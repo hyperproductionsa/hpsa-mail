@@ -1525,7 +1525,7 @@ private fun ComposeScreen(
                         to = selectedRecipients.map { it.first },
                         cc = cc.split(",").map { it.trim() }.filter { it.isNotBlank() },
                         bcc = bcc.split(",").map { it.trim() }.filter { it.isNotBlank() },
-                        subject = subject, bodyText = body,
+                        subject = subject,
                         bodyHtml = composeBodyHtml(body, boldActive, italicActive, underlineActive, strikeActive, listActive) + (quote?.let { quoteAsHtml(it) } ?: ""),
                         bodyText = body + (quote?.let { "\n\n" + quoteAsPlainText(it) } ?: ""),
                         attachments = uploadedAttachments.map { it.first },
