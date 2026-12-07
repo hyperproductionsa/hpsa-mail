@@ -120,6 +120,18 @@ object MailApi {
         return value
     }
 
+    fun changePassword(context: Context, email: String, password: String, setupKey: String): String {
+        val payload = JSONObject()
+            .put("email", email.trim())
+            .put("password", password)
+            .put("setupKey", setupKey)
+        val result = requestObject(context, "POST", "/api/auth/password", payload)
+        val value = result.optString("token")
+        if (value.isBlank()) throw IllegalStateException("The server did not return a session token")
+        saveSession(context, value)
+        return value
+    }
+
     fun authSetupAvailable(context: Context): Boolean =
         requestObject(context, "GET", "/api/auth/status").optBoolean("initialized").not()
 
