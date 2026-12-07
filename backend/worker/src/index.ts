@@ -698,12 +698,28 @@ export default {
     });
     const inboundMessageId = email.messageId || message.headers.get("message-id") || "";
 
-    // Keep the Gmail copy independent from the app's D1/R2 archive, including duplicates.
-    await message.forward("hyperproductionsa@gmail.com");
+    // Persist locally before forwarding. If Gmail forwarding fails, Email Routing
+    // can retry; the duplicate path below then retries only the missing forward.
+    const forwardMarkerKey = inboundMessageId
+      ? mailbox.user_id + "/inbound-forwarded/" + await sha256Hex(mailbox.id + "|" + inboundMessageId)
+      : "";
+    const forwardGmailCopy = async (): Promise<void> => {
+      if (forwardMarkerKey && await env.ATTACHMENTS.head(forwardMarkerKey)) return;
+      await message.forward("hyperproductionsa@gmail.com");
+      if (forwardMarkerKey) {
+        await env.ATTACHMENTS.put(forwardMarkerKey, "forwarded", {
+          httpMetadata: { contentType: "text/plain" },
+          customMetadata: { userId: mailbox.user_id, purpose: "inbound-forward-marker" }
+        });
+      }
+    };
     if (inboundMessageId) {
       const duplicate = await env.DB.prepare("SELECT id FROM messages WHERE mailbox_id=? AND json_extract(headers_json,'$.messageId')=? LIMIT 1")
         .bind(mailbox.id,inboundMessageId).first();
-      if (duplicate) return;
+      if (duplicate) {
+        await forwardGmailCopy();
+        return;
+      }
     }
 
     const now = new Date().toISOString();
@@ -826,5 +842,6 @@ export default {
       })));
       throw error;
     }
+    await forwardGmailCopy();
   }
 };
