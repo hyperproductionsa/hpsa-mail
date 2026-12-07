@@ -621,14 +621,15 @@ private fun HpsaMailApp() {
                         workerConnected = true
                     }
                 }.onFailure { error ->
-                    workerConnected = false
-                    authError = error.message ?: "Unable to refresh mailbox"
-                    // Only an explicit unauthorised response invalidates a session.
-                    // Timeouts, offline mode and Worker 5xx errors must not sign the user out.
-                    if (searchQuery.trim() == query && selectedFolder == requestedFolder && selectedMailboxId == requestedMailboxId &&
-                        (error as? MailApiException)?.statusCode == 401) {
-                        MailApi.clearSession(context)
-                        authenticated = false
+                    if (searchQuery.trim() == query && selectedFolder == requestedFolder && selectedMailboxId == requestedMailboxId) {
+                        workerConnected = false
+                        authError = error.message ?: "Unable to refresh mailbox"
+                        // Only an explicit unauthorised response invalidates a session.
+                        // Timeouts, offline mode and Worker 5xx errors must not sign the user out.
+                        if ((error as? MailApiException)?.statusCode == 401) {
+                            MailApi.clearSession(context)
+                            authenticated = false
+                        }
                     }
                 }
             }
@@ -966,7 +967,7 @@ private fun InboxScreen(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val folders = listOf("Inbox", "Starred", "Important", "Sent", "Drafts", "Archive", "Spam", "Trash")
-    LaunchedEffect(searchQuery, selectedFolder) { selected = emptySet() }
+    LaunchedEffect(searchQuery, selectedFolder, activeMailbox?.id, threads) { selected = emptySet() }
 
     val visibleThreads = threads.mapIndexed { index, thread -> index to thread }.filter { (_, thread) ->
         val inFolder = when (selectedFolder) {
@@ -1471,7 +1472,7 @@ private fun ComposeScreen(
     }
     val selectedMailbox = mailboxes.firstOrNull { it.id == selectedMailboxId }
     val queryIsEmail = android.util.Patterns.EMAIL_ADDRESS.matcher(recipientQuery.trim()).matches()
-    val canAddTypedAddress = recipientQuery.isNotBlank() && !matchingContacts.any { it.email.equals(recipientQuery.trim(), true) } && !selectedRecipients.any { it.first.equals(recipientQuery.trim(), true) }
+    val canAddTypedAddress = queryIsEmail && !matchingContacts.any { it.email.equals(recipientQuery.trim(), true) } && !selectedRecipients.any { it.first.equals(recipientQuery.trim(), true) }
     var cc by remember(draft, mode, initialCc) {
         mutableStateOf(if (draft != null) jsonArrayStrings(draft.optString("cc_json")).joinToString(", ")
             else if (mode == ComposeMode.ReplyAll) initialCc.joinToString(", ") else "")
