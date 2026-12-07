@@ -697,11 +697,12 @@ export default {
       maxRfc822NestingDepth: 3
     });
     const inboundMessageId = email.messageId || message.headers.get("message-id") || "";
+    const inboundFromEmail = email.from?.address || message.from;
 
     // Persist locally before forwarding. If Gmail forwarding fails, Email Routing
     // can retry; the duplicate path below then retries only the missing forward.
     const forwardMarkerKey = inboundMessageId
-      ? mailbox.user_id + "/inbound-forwarded/" + await sha256Hex(mailbox.id + "|" + inboundMessageId)
+      ? mailbox.user_id + "/inbound-forwarded/" + await sha256Hex(mailbox.id + "|" + inboundFromEmail.toLowerCase() + "|" + inboundMessageId)
       : "";
     const forwardGmailCopy = async (): Promise<void> => {
       if (forwardMarkerKey && await env.ATTACHMENTS.head(forwardMarkerKey)) return;
@@ -714,8 +715,8 @@ export default {
       }
     };
     if (inboundMessageId) {
-      const duplicate = await env.DB.prepare("SELECT id FROM messages WHERE mailbox_id=? AND json_extract(headers_json,'$.messageId')=? LIMIT 1")
-        .bind(mailbox.id,inboundMessageId).first();
+      const duplicate = await env.DB.prepare("SELECT id FROM messages WHERE mailbox_id=? AND lower(from_email)=lower(?) AND json_extract(headers_json,'$.messageId')=? LIMIT 1")
+        .bind(mailbox.id,inboundFromEmail,inboundMessageId).first();
       if (duplicate) {
         await forwardGmailCopy();
         return;
@@ -734,7 +735,7 @@ export default {
     });
 
     const subject = email.subject || message.headers.get("subject") || "(no subject)";
-    const fromEmail = email.from?.address || message.from;
+    const fromEmail = inboundFromEmail;
     const fromName = email.from?.name || fromEmail;
     const addresses = (value: unknown): string[] => {
       if (!value) return [];
