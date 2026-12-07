@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
@@ -161,7 +162,8 @@ private data class MailThread(
     val starred: Boolean = false,
     val important: Boolean = false,
     val messages: List<MailMessage>,
-    val id: String? = null
+    val id: String? = null,
+    val archived: Boolean = false
 )
 
 private val designOriginal = MailMessage(
@@ -237,7 +239,8 @@ private fun mailThreadFromSummary(row: JSONObject): MailThread {
         unread = row.optInt("is_read") == 0,
         starred = row.optInt("is_starred") == 1,
         important = row.optInt("is_important") == 1,
-        messages = listOf(preview), id = row.optString("id"))
+        messages = listOf(preview), id = row.optString("id"),
+        archived = row.optInt("is_archived") == 1)
 }
 
 private fun jsonArrayStrings(value: String): List<String> {
@@ -386,7 +389,8 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
         starred = thread.optInt("is_starred") == 1,
         important = thread.optInt("is_important") == 1,
         messages = messages,
-        id = thread.optString("id")
+        id = thread.optString("id"),
+        archived = thread.optInt("is_archived") == 1
     )
 }
 
@@ -733,10 +737,14 @@ private fun HpsaMailApp() {
                     mailboxes = mailboxes,
                     onMailboxSelect = { selectedMailboxId = it },
                     onBulkArchive = { ids ->
+                        val shouldArchive = selectedFolder != "Archive"
                         scope.launch {
-                            runCatching { withContext(Dispatchers.IO) { ids.forEach { MailApi.updateThread(context, it, isArchived = true) } } }
-                                .onSuccess { threads = threads.filterNot { it.id in ids } }
-                                .onFailure { authError = it.message ?: "Unable to archive selected messages" }
+                            runCatching { withContext(Dispatchers.IO) { ids.forEach { MailApi.updateThread(context, it, isArchived = shouldArchive) } } }
+                                .onSuccess {
+                                    threads = threads.filterNot { it.id in ids }
+                                    if (!shouldArchive) selectedFolder = "Inbox"
+                                }
+                                .onFailure { authError = it.message ?: "Unable to update selected messages" }
                         }
                     },
                     onBulkDelete = { ids ->
@@ -799,10 +807,15 @@ private fun HpsaMailApp() {
                     onArchive = {
                         val current = threads.getOrNull(selectedThread) ?: return@ThreadScreen
                         val id = current.id ?: return@ThreadScreen
+                        val shouldArchive = !current.archived
                         scope.launch {
-                            runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, id, isArchived = true) } }
-                                .onSuccess { threads = threads.filterNot { it.id == id }; screen = MailScreen.Inbox }
-                                .onFailure { authError = it.message ?: "Unable to archive thread" }
+                            runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, id, isArchived = shouldArchive) } }
+                                .onSuccess {
+                                    threads = threads.filterNot { it.id == id }
+                                    if (!shouldArchive) selectedFolder = "Inbox"
+                                    screen = MailScreen.Inbox
+                                }
+                                .onFailure { authError = it.message ?: "Unable to update archive status" }
                         }
                     },
                     onReply = { composeHeaderScrolled = false; composeMode = ComposeMode.Reply; screen = MailScreen.Compose },
@@ -1198,7 +1211,9 @@ private fun InboxScreen(
                         Text("${selected.size} selected", style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary)
                         val selectedIds = selected.mapNotNull { threads.getOrNull(it)?.id?.takeUnless { id -> id.startsWith("draft:") } }
-                        TextButton(onClick = { onBulkArchive(selectedIds); selected = emptySet() }, enabled = selectedIds.isNotEmpty()) { Text("Archive") }
+                        TextButton(onClick = { onBulkArchive(selectedIds); selected = emptySet() }, enabled = selectedIds.isNotEmpty()) {
+                            Text(if (selectedFolder == "Archive") "Move to inbox" else "Archive")
+                        }
                         TextButton(onClick = { onBulkMarkUnread(selectedIds); selected = emptySet() }, enabled = selectedIds.isNotEmpty()) { Text("Unread") }
                         TextButton(onClick = { onBulkDelete(selectedIds); selected = emptySet() }, enabled = selectedIds.isNotEmpty()) { Text("Delete") }
                         TextButton(onClick = { selected = emptySet() }) { Text("Clear") }
@@ -1317,7 +1332,10 @@ private fun ThreadScreen(
                 Icon(Icons.Default.LabelImportant, contentDescription = "Important",
                     tint = if (thread.important) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            IconButton(onClick = onArchive) { Icon(Icons.Default.Archive, contentDescription = "Archive thread") }
+            IconButton(onClick = onArchive) {
+                Icon(if (thread.archived) Icons.Default.Unarchive else Icons.Default.Archive,
+                    contentDescription = if (thread.archived) "Move to inbox" else "Archive thread")
+            }
             IconButton(onClick = onMarkUnread) { Icon(Icons.Default.MarkEmailUnread, contentDescription = "Mark unread") }
             IconButton(onClick = onMarkSpam) { Icon(Icons.Default.Report, contentDescription = "Mark as spam") }
             IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "Delete thread") }
