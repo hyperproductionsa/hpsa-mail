@@ -973,7 +973,6 @@ private fun HpsaMailApp() {
         }
         }
     }
-}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
