@@ -613,6 +613,7 @@ const FOLDER_META = {
   '\\All':       { name: 'Alle Nachrichten', icon: 'inbox' },
   '\\Flagged':   { name: 'Markiert', icon: 'sparkles' },
   '\\Important': { name: 'Wichtig', icon: 'important' },
+  '\\Archive':   { name: 'Archiviert', icon: 'folder' },
 };
 function folderLabel(f) {
   return FOLDER_META[f.special]?.name || f.name.replace(/^\[Gmail\]\//, '');
@@ -626,19 +627,11 @@ async function loadFolders() {
   ul.innerHTML = '';
   const NAME_ICONS = {};
   for (const f of foldersCache) {
-    const meta = FOLDER_META[f.special] || { icon: NAME_ICONS[f.label] || 'folder' };
-    const isCustom = false;
+    const meta = FOLDER_META[f.special] || { icon: 'folder' };
     const li = document.createElement('li');
     li.className = f.path === currentFolder ? 'active' : '';
-    li.innerHTML = `<span data-icon="${meta.icon}"></span> <span class="fname">${escapeHtml(f.label)}</span>` +
-      (isCustom ? `<button class="folder-del icon-btn" title="Ordner löschen" data-icon="x" data-icon-size="14"></button>` : '');
+    li.innerHTML = `<span data-icon="${meta.icon}"></span> <span class="fname">${escapeHtml(f.label)}</span>`;
     li.addEventListener('click', () => selectFolder(f.path, li));
-    if (isCustom) {
-      li.querySelector('.folder-del').addEventListener('click', (e) => {
-        e.stopPropagation();
-        deleteFolder(f.path, f.label);
-      });
-    }
     // Drag & Drop: Mail auf diesen Ordner ziehen = verschieben
     li.addEventListener('dragover', (e) => {
       if (f.path === currentFolder) return;
@@ -979,9 +972,9 @@ $('#cFile').addEventListener('change', (e) => {
       const dataBase64 = String(reader.result).split(',')[1] || '';
       composeAttachments.push({ filename: f.name, contentType: f.type || 'application/octet-stream', dataBase64, size: f.size });
       const total = composeAttachments.reduce((s, a) => s + a.size, 0);
-      if (total > 24 * 1048576) {
+      if (total > 20 * 1048576) {
         composeAttachments.pop();
-        $('#cAttachInfo').textContent = '⚠️ Zu groß – Gmail erlaubt max. ~25 MB.';
+        $('#cAttachInfo').textContent = '⚠️ Attachment limit: 20 MB total.';
       }
       renderComposeAttachments();
       markDraftUnsaved();
@@ -1142,7 +1135,7 @@ async function archiveMail(uid, account) {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ uid, fromFolder: currentFolder, account: account || currentAccount, folderName: 'Archiviert' }),
     });
-    $('#mailView').innerHTML = `<div class="placeholder"><span class="big">${icon('folder', 38)}</span>Mail archiviert (Ordner „Archiviert").</div>`;
+    $('#mailView').innerHTML = `<div class="placeholder"><span class="big">${icon('folder', 38)}</span>Mail archiviert.</div>`;
     await loadFolders();
     loadMails();
   } catch (err) { alert('Archivieren fehlgeschlagen: ' + err.message); loadMails(); }
