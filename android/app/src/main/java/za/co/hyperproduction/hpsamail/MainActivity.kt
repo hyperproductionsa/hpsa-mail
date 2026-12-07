@@ -395,11 +395,68 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
 }
 
 @Composable
-private fun LoginScreen(setupAvailable: Boolean, onAuthenticate: (String, String, Boolean, String) -> Unit, error: String, busy: Boolean) {
+private fun ChangePasswordDialog(
+    email: String,
+    busy: Boolean,
+    error: String,
+    onDismiss: () -> Unit,
+    onSubmit: (String, String) -> Unit
+) {
+    var setupKey by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var localError by remember { mutableStateOf("") }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.fillMaxWidth().padding(24.dp)) {
+                Text("Change password", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text(email, Modifier.padding(top = 6.dp, bottom = 16.dp),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(setupKey, { setupKey = it }, Modifier.fillMaxWidth(),
+                    label = { Text("Setup API key") }, singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(),
+                    label = { Text("New password") }, singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(confirm, { confirm = it }, Modifier.fillMaxWidth(),
+                    label = { Text("Confirm new password") }, singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                val message = localError.ifBlank { error }
+                if (message.isNotBlank()) {
+                    Text(message, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }
+                    Button(
+                        onClick = {
+                            if (password.length < 12) localError = "Password must be at least 12 characters."
+                            else if (password != confirm) localError = "Passwords do not match."
+                            else { localError = ""; onSubmit(setupKey, password) }
+                        },
+                        enabled = !busy && setupKey.isNotBlank() && password.length >= 12 && confirm.isNotBlank()
+                    ) { Text(if (busy) "Updating…" else "Update") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoginScreen(
+    setupAvailable: Boolean,
+    onAuthenticate: (String, String, Boolean, String) -> Unit,
+    onChangePassword: (String, String, String) -> Unit,
+    error: String,
+    busy: Boolean
+) {
     var email by remember { mutableStateOf("contact@hyperproduction.co.za") }
     var password by remember { mutableStateOf("") }
     var setupKey by remember { mutableStateOf("") }
     var registering by remember(setupAvailable) { mutableStateOf(setupAvailable) }
+    var resetting by remember { mutableStateOf(false) }
     Box(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.safeDrawing)
@@ -414,9 +471,9 @@ private fun LoginScreen(setupAvailable: Boolean, onAuthenticate: (String, String
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Password") },
             singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
-        if (registering) {
+        if (registering || resetting) {
             Spacer(Modifier.height(12.dp))
-            OutlinedTextField(setupKey, { setupKey = it }, Modifier.fillMaxWidth(), label = { Text("One-time setup key") },
+            OutlinedTextField(setupKey, { setupKey = it }, Modifier.fillMaxWidth(), label = { Text("Setup API key") },
                 singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
         }
         if (error.isNotBlank()) {
@@ -424,18 +481,32 @@ private fun LoginScreen(setupAvailable: Boolean, onAuthenticate: (String, String
             Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
         Spacer(Modifier.height(20.dp))
-        Button(onClick = { onAuthenticate(email.trim(), password, registering, setupKey) },
-            Modifier.fillMaxWidth(), enabled = !busy && email.isNotBlank() && password.isNotBlank() &&
-                (!registering || (password.length >= 12 && setupKey.isNotBlank()))) {
-            Text(if (busy) "Please wait…" else if (registering) "Set up owner account" else "Sign in")
+        Button(
+            onClick = {
+                if (resetting) onChangePassword(email.trim(), password, setupKey)
+                else onAuthenticate(email.trim(), password, registering, setupKey)
+            },
+            Modifier.fillMaxWidth(),
+            enabled = !busy && email.isNotBlank() && password.length >= if (registering || resetting) 12 else 1 &&
+                (!(registering || resetting) || setupKey.isNotBlank())
+        ) {
+            Text(if (busy) "Please wait…" else if (resetting) "Update password" else if (registering) "Set up owner account" else "Sign in")
         }
-        if (setupAvailable) {
+        if (resetting) {
+            TextButton(onClick = { resetting = false; password = ""; setupKey = "" },
+                Modifier.align(Alignment.CenterHorizontally)) { Text("Back to sign in") }
+        } else if (setupAvailable) {
             TextButton(onClick = { registering = !registering }, Modifier.align(Alignment.CenterHorizontally)) {
                 Text(if (registering) "Already set up? Sign in" else "Initialise HPSA owner account")
             }
         }
+        if (!registering && !resetting) {
+            TextButton(onClick = { resetting = true; password = ""; setupKey = "" },
+                Modifier.align(Alignment.CenterHorizontally)) { Text("Change password using setup API key") }
+        }
         Text(
-            if (registering) "One-time setup is restricted to the primary HPSA mailbox. All seven sender identities will be provisioned together."
+            if (resetting) "Enter the owner setup API key to update the existing account password. Mail data and account records are preserved."
+            else if (registering) "One-time setup is restricted to the primary HPSA mailbox. All seven sender identities will be provisioned together."
             else "Sign in with the primary HPSA account.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -641,6 +712,17 @@ private fun HpsaMailApp() {
         if (!authenticated) {
             LoginScreen(
                 setupAvailable = setupAvailable,
+                onChangePassword = { email, password, setupKey ->
+                    authBusy = true
+                    authError = ""
+                    scope.launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) { MailApi.changePassword(context, email, password, setupKey) }
+                        }.onSuccess { authenticated = true }
+                            .onFailure { authError = it.message ?: "Password change failed" }
+                        authBusy = false
+                    }
+                },
                 onAuthenticate = { email, password, register, setupKey ->
                     authBusy = true
                     authError = ""
@@ -767,6 +849,18 @@ private fun HpsaMailApp() {
                         accountProfile = JSONObject()
                         mailboxes = emptyList()
                         selectedMailboxId = ""
+                    },
+                    onChangePassword = { setupKey, newPassword ->
+                        authBusy = true
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    MailApi.changePassword(context, primaryEmail, newPassword, setupKey)
+                                }
+                            }.onSuccess { authError = "Password updated successfully" }
+                                .onFailure { authError = it.message ?: "Password change failed" }
+                            authBusy = false
+                        }
                     }
                 )
                 MailScreen.Thread -> threads.getOrNull(selectedThread)?.let { activeThread -> ThreadScreen(
@@ -996,10 +1090,12 @@ private fun InboxScreen(
     onBulkArchive: (List<String>) -> Unit,
     onBulkDelete: (List<String>) -> Unit,
     onBulkMarkUnread: (List<String>) -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onChangePassword: (String, String) -> Unit
 ) {
     var selected by remember { mutableStateOf(setOf<Int>()) }
     var accountOpen by remember { mutableStateOf(false) }
+    var changePasswordOpen by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val folders = listOf("Inbox", "Starred", "Important", "Sent", "Drafts", "Archive", "Spam", "Trash")
@@ -1189,6 +1285,12 @@ private fun InboxScreen(
                                         TextButton(onClick = onToggleTheme) { Text(themeActionLabel) }
                                     }
                                     TextButton(
+                                        onClick = { accountOpen = false; changePasswordOpen = true },
+                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                                    ) {
+                                        Text("Change password", color = MaterialTheme.colorScheme.onSurface)
+                                    }
+                                    TextButton(
                                         onClick = { accountOpen = false; onSignOut() },
                                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
                                     ) {
@@ -1198,6 +1300,18 @@ private fun InboxScreen(
                             }
                         }
                     }
+                }
+                if (changePasswordOpen) {
+                    ChangePasswordDialog(
+                        email = primaryEmail,
+                        busy = false,
+                        error = "",
+                        onDismiss = { changePasswordOpen = false },
+                        onSubmit = { setupKey, newPassword ->
+                            changePasswordOpen = false
+                            onChangePassword(setupKey, newPassword)
+                        }
+                    )
                 }
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
