@@ -22,9 +22,7 @@
       <ul id="folderList">
         <li class="active"><span data-icon="inbox"></span> Posteingang</li>
       </ul>
-      <button id="addAccountBtn" class="btn-ghost"><span data-icon="plus" data-icon-size="16"></span> Konto hinzufügen</button>
       <button id="smartFolderBtn" class="btn-ghost"><span data-icon="search" data-icon-size="16"></span> Smartes Postfach</button>
-      <button id="newFolderBtn" class="btn-ghost"><span data-icon="folderPlus" data-icon-size="16"></span> Neuer Ordner</button>
       <button id="refreshBtn" class="btn-ghost"><span data-icon="refresh" data-icon-size="16"></span> Aktualisieren</button>
     </nav>
 
@@ -159,21 +157,6 @@
     </form>
   </dialog>
 
-  <!-- Aufräum-Dialog (alle Mails eines Absenders) -->
-  <dialog id="cleanupDialog" class="theme-dialog">
-    <form method="dialog" class="cleanup-form">
-      <h3>🧹 Mails aufräumen</h3>
-      <div id="cleanupText" class="cleanup-text">…</div>
-      <div class="cleanup-actions">
-        <button type="button" id="cleanupArchive" class="btn-primary">Archivieren (sicher)</button>
-        <button type="button" id="cleanupTrash" class="btn-ghost">In den Papierkorb</button>
-        <button value="cancel" class="btn-ghost">Abbrechen</button>
-      </div>
-      <div class="cleanup-note">„Archivieren" verschiebt die Mails in den Ordner <b>Newsletter</b> – sie bleiben erhalten und durchsuchbar, gehen also nicht verloren.</div>
-      <div id="cleanupStatus" class="compose-status"></div>
-    </form>
-  </dialog>
-
-  <script src="app.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
