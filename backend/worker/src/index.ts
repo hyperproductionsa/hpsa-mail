@@ -262,9 +262,29 @@ async function api(request: Request, env: Env): Promise<Response> {
     const input = await body<{ email: string; password: string; setupKey: string }>(request);
     const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
     const setupKey = typeof input.setupKey === "string" ? input.setupKey : "";
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    const attemptKey = await sha256Hex("password-reset|" + ip);
+    const now = new Date().toISOString();
+    const activeLock = await env.DB.prepare(
+      "SELECT locked_until FROM login_attempts WHERE attempt_key=? AND locked_until>?"
+    ).bind(attemptKey, now).first<{ locked_until: string }>();
+    if (activeLock) return fail("Too many password-change attempts. Try again later.", 429);
     if (!env.OWNER_SETUP_SECRET || !constantTimeEqual(setupKey, env.OWNER_SETUP_SECRET)) {
+      const windowStart = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+      await env.DB.prepare(
+        "INSERT INTO login_attempts (attempt_key,window_started_at,attempt_count,updated_at) VALUES (?,?,1,?) ON CONFLICT(attempt_key) DO UPDATE SET attempt_count=CASE WHEN login_attempts.window_started_at<? THEN 1 ELSE login_attempts.attempt_count+1 END,window_started_at=CASE WHEN login_attempts.window_started_at<? THEN excluded.window_started_at ELSE login_attempts.window_started_at END,updated_at=excluded.updated_at"
+      ).bind(attemptKey, now, now, windowStart, windowStart).run();
+      const attempts = await env.DB.prepare("SELECT attempt_count FROM login_attempts WHERE attempt_key=?")
+        .bind(attemptKey).first<{ attempt_count: number }>();
+      if ((attempts?.attempt_count || 0) >= 5) {
+        const lockedUntil = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+        await env.DB.prepare("UPDATE login_attempts SET locked_until=?,updated_at=? WHERE attempt_key=?")
+          .bind(lockedUntil, now, attemptKey).run();
+        return fail("Too many password-change attempts. Try again in 15 minutes.", 429);
+      }
       return fail("Password change is not authorised. Check the setup API key.", 403);
     }
+    await env.DB.prepare("DELETE FROM login_attempts WHERE attempt_key=?").bind(attemptKey).run();
     if (email !== "contact@hyperproduction.co.za") {
       return fail("Password recovery is restricted to the primary HPSA account.", 403);
     }
