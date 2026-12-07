@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Xeo</title>
+  <title>HPSA Mail</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="logo" data-icon="mail" data-icon-size="22"></span>Xeo</div>
+    <div class="brand"><span class="logo" data-icon="mail" data-icon-size="22"></span>HPSA Mail</div>
     <div class="view-switch">
       <button class="vbtn active" data-view="mail"><span data-icon="inbox" data-icon-size="15"></span> Mail</button>
       <button class="vbtn" data-view="cal"><span data-icon="calendar" data-icon-size="15"></span> Kalender</button>
@@ -136,29 +136,29 @@
   <div id="loginScreen" class="login-screen hidden">
     <div class="login-card">
       <div class="login-logo" data-icon="mail" data-icon-size="34"></div>
-      <h1>Xeo</h1>
-      <p class="login-sub">Melde dich mit deinem Gmail-Konto an</p>
+      <h1>HPSA Mail</h1>
+      <p class="login-sub">Sign in to your HPSA Mail account</p>
       <form id="loginForm">
-        <label>Gmail-Adresse
-          <input id="loginEmail" type="email" autocomplete="username" placeholder="deinname@gmail.com" required />
+        <label>Email address
+          <input id="loginEmail" type="email" autocomplete="username" placeholder="contact@hyperproduction.co.za" required />
         </label>
-        <label>App-Passwort
-          <input id="loginPass" type="password" autocomplete="current-password" placeholder="16-stelliges App-Passwort" required />
+        <label>Password
+          <input id="loginPass" type="password" autocomplete="current-password" placeholder="Your HPSA Mail password" required />
         </label>
-        <label id="loginKeyLabel">Claude API-Schlüssel <span class="opt">(optional, für den Chatbot)</span>
+        <label id="loginKeyLabel">Claude API key (not used by HPSA Mail)
           <input id="loginKey" type="password" placeholder="sk-ant-…" />
         </label>
         <button id="loginSubmit" type="submit" class="btn-primary login-btn"><span data-icon="lock" data-icon-size="16"></span> Anmelden</button>
         <div id="loginStatus" class="login-status"></div>
       </form>
       <details class="login-help">
-        <summary>Woher bekomme ich das App-Passwort?</summary>
+        <summary>HPSA Mail sign-in</summary>
         <ol>
-          <li>Bei Google die <b>Bestätigung in zwei Schritten</b> aktivieren.</li>
-          <li>Auf <b>myaccount.google.com/apppasswords</b> ein neues App-Passwort erstellen.</li>
-          <li>Den 16-stelligen Code hier eintragen (nicht dein normales Passwort!).</li>
+          <li>Use your HPSA Mail account credentials.</li>
+          <li>Do not use a Gmail app password.</li>
+          <li>Enter your HPSA Mail password.</li>
         </ol>
-        Der Claude-Schlüssel kommt von <b>console.anthropic.com</b> → API Keys.
+        
       </details>
     </div>
   </div>
