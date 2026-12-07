@@ -367,7 +367,7 @@ async function openMail(uid, el, account) {
         <button class="btn-ghost" id="forwardBtn" title="Weiterleiten">${icon('send', 16)} Weiterleiten</button>
         <button class="btn-ghost" id="seenBtn">${icon('check', 16)} ${mail.seen === false ? 'Als gelesen' : 'Als ungelesen'}</button>
         <button class="btn-ghost" id="archiveBtn">${icon('folder', 16)} Archivieren</button>
-        <button class="btn-ghost" id="deleteBtn">${icon('trash', 16)} Löschen</button>
+        <button class="btn-ghost" id="deleteBtn">${icon('trash', 16)} Löschen</button>\n        <button class="btn-ghost" id="spamBtn">${icon('flag', 16)} Report spam</button>
         <button class="btn-ghost" id="summarizeBtn">${icon('sparkles', 16)} Zusammenfassen</button>
         <button class="btn-ghost" id="replyAiBtn">${icon('sparkles', 16)} Schnellantwort</button>
         ${calBtn}
@@ -409,7 +409,7 @@ async function openMail(uid, el, account) {
     $('#forwardBtn').addEventListener('click', () => openReply('forward'));
     $('#seenBtn').addEventListener('click', () => toggleSeen(uid, mail.seen === false, currentMailAccount));
     $('#archiveBtn').addEventListener('click', () => archiveMail(uid, currentMailAccount));
-    $('#deleteBtn').addEventListener('click', () => deleteMail(uid, currentMailAccount));
+    $('#deleteBtn').addEventListener('click', () => deleteMail(uid, currentMailAccount));\n    $('#spamBtn').addEventListener('click', async () => { await moveMail(uid, 'Spam', false, currentMailAccount); $('#mailView').innerHTML = '<div class="placeholder">Reported as spam.</div>'; });
     $('#summarizeBtn').addEventListener('click', summarizeCurrent);
     $('#replyAiBtn').addEventListener('click', () => {
       switchTab('chat');
