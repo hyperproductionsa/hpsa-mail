@@ -840,27 +840,51 @@ private fun HpsaMailApp() {
                         }
                     },
                     onDownloadAttachment = { attachment ->
-                        scope.launch {
-                            runCatching {
-                                withContext(Dispatchers.IO) {
-                                    val values = android.content.ContentValues().apply {
-                                        put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, attachment.name)
-                                        put(android.provider.MediaStore.MediaColumns.MIME_TYPE, attachment.contentType)
-                                        put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+                        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q &&
+                            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                                != android.content.pm.PackageManager.PERMISSION_GRANTED
+                        ) {
+                            activity?.let {
+                                androidx.core.app.ActivityCompat.requestPermissions(
+                                    it, arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 501
+                                )
+                            }
+                            android.widget.Toast.makeText(context, "Allow storage access, then tap the attachment again", android.widget.Toast.LENGTH_LONG).show()
+                        } else {
+                            scope.launch {
+                                runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                                            val values = android.content.ContentValues().apply {
+                                                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, attachment.name)
+                                                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, attachment.contentType)
+                                                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+                                            }
+                                            val uri = context.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                                                ?: throw IllegalStateException("Unable to create Downloads file")
+                                            try {
+                                                val output = context.contentResolver.openOutputStream(uri)
+                                                    ?: throw IllegalStateException("Unable to open Downloads file")
+                                                output.use { MailApi.downloadAttachment(context, attachment.id, it) }
+                                            } catch (error: Exception) {
+                                                context.contentResolver.delete(uri, null, null)
+                                                throw error
+                                            }
+                                        } else {
+                                            val directory = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+                                            if (!directory.exists() && !directory.mkdirs()) throw IllegalStateException("Unable to create Downloads folder")
+                                            val fileName = attachment.name.substringAfterLast('/').substringAfterLast('\\')
+                                                .replace(Regex("[\\r\\n]"), "_")
+                                            val file = java.io.File(directory, fileName.ifBlank { "attachment" })
+                                            java.io.FileOutputStream(file).use { MailApi.downloadAttachment(context, attachment.id, it) }
+                                            android.media.MediaScannerConnection.scanFile(
+                                                context, arrayOf(file.absolutePath), arrayOf(attachment.contentType), null
+                                            )
+                                        }
                                     }
-                                    val uri = context.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                                        ?: throw IllegalStateException("Unable to create Downloads file")
-                                    try {
-                                        val output = context.contentResolver.openOutputStream(uri)
-                                            ?: throw IllegalStateException("Unable to open Downloads file")
-                                        output.use { MailApi.downloadAttachment(context, attachment.id, it) }
-                                    } catch (error: Exception) {
-                                        context.contentResolver.delete(uri, null, null)
-                                        throw error
-                                    }
-                                }
-                            }.onSuccess { android.widget.Toast.makeText(context, "Attachment saved to Downloads", android.widget.Toast.LENGTH_SHORT).show() }
-                                .onFailure { android.widget.Toast.makeText(context, it.message ?: "Download failed", android.widget.Toast.LENGTH_LONG).show() }
+                                }.onSuccess { android.widget.Toast.makeText(context, "Attachment saved to Downloads", android.widget.Toast.LENGTH_SHORT).show() }
+                                    .onFailure { android.widget.Toast.makeText(context, it.message ?: "Download failed", android.widget.Toast.LENGTH_LONG).show() }
+                            }
                         }
                     }
                 ) } ?: Text("Message is no longer available", modifier = Modifier.padding(24.dp))
