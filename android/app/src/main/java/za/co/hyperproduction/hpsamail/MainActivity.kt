@@ -487,7 +487,7 @@ private fun LoginScreen(
                 else onAuthenticate(email.trim(), password, registering, setupKey)
             },
             Modifier.fillMaxWidth(),
-            enabled = !busy && email.isNotBlank() && password.length >= if (registering || resetting) 12 else 1 &&
+            enabled = !busy && email.isNotBlank() && password.length >= (if (registering || resetting) 12 else 1) &&
                 (!(registering || resetting) || setupKey.isNotBlank())
         ) {
             Text(if (busy) "Please wait…" else if (resetting) "Update password" else if (registering) "Set up owner account" else "Sign in")
@@ -855,7 +855,7 @@ private fun HpsaMailApp() {
                         scope.launch {
                             runCatching {
                                 withContext(Dispatchers.IO) {
-                                    MailApi.changePassword(context, primaryEmail, newPassword, setupKey)
+                                    MailApi.changePassword(context, accountProfile.optString("email"), newPassword, setupKey)
                                 }
                             }.onSuccess { authError = "Password updated successfully" }
                                 .onFailure { authError = it.message ?: "Password change failed" }
