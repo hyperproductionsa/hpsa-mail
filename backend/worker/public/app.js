@@ -370,7 +370,6 @@ async function openMail(uid, el, account) {
         <button class="btn-ghost" id="seenBtn">${icon('check', 16)} ${mail.seen === false ? 'Als gelesen' : 'Als ungelesen'}</button>
         <button class="btn-ghost" id="archiveBtn">${icon('folder', 16)} Archivieren</button>
         <button class="btn-ghost" id="deleteBtn">${icon('trash', 16)} Löschen</button>\n        <button class="btn-ghost" id="spamBtn">${icon('flag', 16)} Report spam</button>
-              ${unsubBtn}
         ${moveSel}
       </div>
       <h2>${escapeHtml(mail.subject)}
