@@ -401,7 +401,7 @@ private fun LoginScreen(setupAvailable: Boolean, onAuthenticate: (String, String
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
       Column(
-          Modifier.fillMaxSize().padding(horizontal = 28.dp),
+          Modifier.fillMaxSize().padding(horizontal = 28.dp).imePadding().verticalScroll(rememberScrollState()),
           verticalArrangement = Arrangement.Center
       ) {
         Text("HPSA Mail", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
