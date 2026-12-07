@@ -33,6 +33,14 @@ function cors(request: Request, response: Response, env: Env): Response {
   return new Response(response.body, { status: response.status, headers });
 }
 function id(): string { return crypto.randomUUID(); }
+function constantTimeEqual(a: string, b: string): boolean {
+  const left = encoder.encode(a);
+  const right = encoder.encode(b);
+  let mismatch = left.length ^ right.length;
+  const length = Math.max(left.length, right.length);
+  for (let i = 0; i < length; i++) mismatch |= (left[i] || 0) ^ (right[i] || 0);
+  return mismatch === 0;
+}
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
   for (let offset = 0; offset < bytes.length; offset += 0x8000) {
@@ -246,6 +254,38 @@ async function api(request: Request, env: Env): Promise<Response> {
       throw error;
     }
     return json({ token: await issueToken(userId, env.AUTH_SECRET), user: { id: userId, email, displayName } }, 201);
+  }
+
+  if (method === "POST" && path === "/api/auth/password") {
+    // Recovery/change flow: the owner setup secret authorises a password update
+    // for the existing primary account only. It never creates or replaces a user.
+    const input = await body<{ email: string; password: string; setupKey: string }>(request);
+    const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+    const setupKey = typeof input.setupKey === "string" ? input.setupKey : "";
+    if (!env.OWNER_SETUP_SECRET || !constantTimeEqual(setupKey, env.OWNER_SETUP_SECRET)) {
+      return fail("Password change is not authorised. Check the setup API key.", 403);
+    }
+    if (email !== "contact@hyperproduction.co.za") {
+      return fail("Password recovery is restricted to the primary HPSA account.", 403);
+    }
+    if (typeof input.password !== "string" || input.password.length < 12 || input.password.length > 256) {
+      return fail("Password must be between 12 and 256 characters.", 400);
+    }
+    const user = await env.DB.prepare(
+      "SELECT id,email,display_name FROM users WHERE email=? AND status='active'"
+    ).bind(email).first<{ id: string; email: string; display_name: string }>();
+    if (!user) return fail("The existing HPSA account was not found.", 404);
+
+    const credential = await passwordHash(input.password);
+    const updated = await env.DB.prepare(
+      "UPDATE users SET password_salt=?,password_hash=? WHERE id=? AND status='active'"
+    ).bind(credential.salt, credential.hash, user.id).run();
+    if ((updated.meta?.changes || 0) !== 1) return fail("Password was not changed. Please try again.", 409);
+
+    return json({
+      token: await issueToken(user.id, env.AUTH_SECRET),
+      user: { id: user.id, email: user.email, displayName: user.display_name }
+    });
   }
 
   if (method === "POST" && path === "/api/auth/login") {
