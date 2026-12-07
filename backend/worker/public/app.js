@@ -181,9 +181,8 @@ async function loadStatus() {
     claudeConfigured = !!s.claude;
     accountsList = s.accounts || (s.email ? [s.email] : []);
     renderAccountSelect();
-    const pill = (ok, label) => `<span class="pill ${ok ? 'ok' : 'err'}">${label}${ok ? '' : ' fehlt'}</span>`;
-    $('#status').innerHTML = (s.email ? `<span class="pill ok">${escapeHtml(s.email)}</span>` : '') +
-      pill(s.gmail, 'Gmail') + pill(s.claude, 'Claude');
+    const pill = (ok, label) => `<span class="pill ${ok ? 'ok' : 'err'}">${label}${ok ? '' : ' unavailable'}</span>`;
+    $('#status').innerHTML = (s.email ? `<span class="pill ok">${escapeHtml(s.email)}</span>` : '') + pill(s.gmail, 'HPSA Mail');
     const logoutBtn = $('#logoutBtn');
     if (logoutBtn) logoutBtn.style.display = s.gmail ? '' : 'none';
     return s;
@@ -618,7 +617,7 @@ function switchTab(name) {
 document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => switchTab(t.dataset.tab)));
 
 // ---------- Chatbot mit mehreren Sitzungen ----------
-const CHAT_WELCOME = 'Hallo! 👋 Ich bin Xeo. Ich kann dein Postfach für dich bedienen – sag mir z.B.:\n' +
+const CHAT_WELCOME = 'Hallo! 👋 Ich bin HPSA Mail. Ich kann dein Postfach für dich bedienen – sag mir z.B.:\n' +
   '• „Such alle Newsletter und archiviere sie"\n' +
   '• „Schreib an max@firma.de eine Zusage für morgen"\n' +
   '• „Finde Mails von der Bank"\n' +
@@ -1357,7 +1356,7 @@ $('#cAiDraft').addEventListener('click', async () => {
   }
 });
 
-// ---------- Mini-Chat im Schreibfenster (mit Xeo besprechen) ----------
+// ---------- Mini-Chat im Schreibfenster (mit HPSA Mail besprechen) ----------
 $('#cwAssistToggle').addEventListener('click', () => {
   const p = $('#cwAssistPanel');
   p.style.display = p.style.display === 'none' ? '' : 'none';
@@ -1393,7 +1392,7 @@ async function cwSend() {
     thinking.textContent = reply;
     cwChat.push({ role: 'assistant', content: reply });
     if (typeof draft === 'string' && draft) {
-      $('#cText').value = draft; // Xeo hat den Entwurf angepasst
+      $('#cText').value = draft; // HPSA Mail hat den Entwurf angepasst
     }
     if (changed) { loadEvents(); loadTodos(); }
     if (mailChanged) { loadFolders(); loadMails(); }
@@ -1408,7 +1407,7 @@ $('#cwChatText').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e
 function showLogin(prefillEmail) {
   if (prefillEmail) $('#loginEmail').value = prefillEmail;
   // Claude-Schlüssel nicht erneut abfragen, wenn schon eingerichtet
-  $('#loginKeyLabel').style.display = claudeConfigured ? 'none' : '';
+  $('#loginKeyLabel').style.display = 'none';
   $('#loginScreen').classList.remove('hidden');
 }
 function hideLogin() { $('#loginScreen').classList.add('hidden'); }
@@ -1527,7 +1526,7 @@ function renderEvents() {
   const sorted = [...eventsCache].sort((a, b) =>
     (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
   if (!sorted.length) {
-    box.innerHTML = `<div class="placeholder"><span class="big">${icon('calendar', 36)}</span>Noch keine Termine.<br>Leg einen an oder sag Xeo im Chat „erstelle morgen 15 Uhr Termin …".</div>`;
+    box.innerHTML = `<div class="placeholder"><span class="big">${icon('calendar', 36)}</span>Noch keine Termine.<br>Leg einen an oder sag HPSA Mail im Chat „erstelle morgen 15 Uhr Termin …".</div>`;
     return;
   }
   box.innerHTML = '';
@@ -1656,7 +1655,7 @@ function renderTodos() {
   const box = $('#todoList');
   if (!box) return;
   if (!todosCache.length) {
-    box.innerHTML = `<div class="placeholder"><span class="big">${icon('checkCircle', 36)}</span>Keine Aufgaben.<br>Sag Xeo „setz X auf die Liste" oder tipp oben.</div>`;
+    box.innerHTML = `<div class="placeholder"><span class="big">${icon('checkCircle', 36)}</span>Keine Aufgaben.<br>Sag HPSA Mail „setz X auf die Liste" oder tipp oben.</div>`;
     return;
   }
   box.innerHTML = '';
