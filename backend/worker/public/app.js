@@ -10,7 +10,7 @@ const $ = (sel) => document.querySelector(sel);
 const HPSA_TOKEN_KEY = 'hpsa_mail_token';
 let hpsaToken = sessionStorage.getItem(HPSA_TOKEN_KEY) || '';
 let hpsaMailboxes = [];
-let hpsaPrimaryMailboxId = '';
+let hpsaPrimaryMailboxId = '';\nlet hpsaNextBefore = null;
 const hpsaHeaders = (extra = {}) => ({ ...extra, ...(hpsaToken ? { Authorization: 'Bearer ' + hpsaToken } : {}) });
 const hpsaJson = async (path, opts = {}) => {
   const headers = hpsaHeaders({ ...(opts.headers || {}) });
@@ -71,9 +71,14 @@ const api = async (path, opts = {}) => {
   if (path.startsWith('/api/mails?')) {
     const q = new URLSearchParams(path.split('?')[1]);
     const folder = hpsaFolderKey(q.get('folder'));
+    const offset = Number(q.get('offset')||0);
+    if(offset===0) hpsaNextBefore=null;
+    if(offset>0 && !hpsaNextBefore) return {mails:[]};
     const params = new URLSearchParams({folder,mailboxId:hpsaPrimaryMailboxId,limit:q.get('limit')||'30'});
     if(q.get('q')) params.set('q',q.get('q'));
+    if(offset>0) params.set('before',hpsaNextBefore);
     const result = await hpsaJson('/api/threads?'+params);
+    hpsaNextBefore=result.nextBefore||null;
     return {mails:(result.threads||[]).map(t=>({uid:t.id,fromName:t.participants||'',from:t.participants||'',subject:t.subject||'(no subject)',date:t.last_message_at,seen:!!t.is_read,flagged:!!t.is_starred,account:hpsaMailboxes.find(m=>m.id===hpsaPrimaryMailboxId)?.email||''}))};
   }
   if (path.startsWith('/api/mail/')) {
