@@ -91,7 +91,7 @@ const api = async (path, opts = {}) => {
     const m = messages[messages.length-1] || {};
     const parseList = value => { try { const v=JSON.parse(value||'[]'); return Array.isArray(v)?v:[]; } catch { return []; } };
     const toAddresses=parseList(m.to_json), ccAddresses=parseList(m.cc_json);
-    return {uid:id,threadId:id,messageId:m.provider_message_id||'',from:m.from_name?m.from_name+' <'+m.from_email+'>':m.from_email,fromAddress:m.from_email||'',toAddresses,ccAddresses,subject:m.subject||result.thread?.subject||'',date:m.sent_at||m.received_at,text:m.body_text||'',html:m.body_html||'',seen:!!m.is_read,flagged:!!result.thread?.is_starred,attachments:parseList(m.attachment_json).map(a=>({id:a.id,filename:a.name,size:a.size}))};
+    return {uid:id,threadId:id,messageId:m.provider_message_id||'',from:m.from_name?m.from_name+' <'+m.from_email+'>':m.from_email,fromAddress:m.from_email||'',toAddresses,ccAddresses,subject:m.subject||result.thread?.subject||'',date:m.sent_at||m.received_at,text:m.body_text||'',html:m.body_html||'',seen:!!result.thread?.is_read,flagged:!!result.thread?.is_starred,attachments:parseList(m.attachment_json).map(a=>({id:a.id,filename:a.name,size:a.size}))};
   }
   if (path.startsWith('/api/folders?') && method === 'GET') {
     const rows=await hpsaJson('/api/folders');
@@ -101,7 +101,7 @@ const api = async (path, opts = {}) => {
     const virtual=[{id:'virtual-starred',name:'Starred',system_key:'starred'},{id:'virtual-important',name:'Important',system_key:'important'},{id:'virtual-archive',name:'Archived',system_key:'archive'}];
     return {folders:[...base,...virtual].map(f=>({id:f.id,path:names[f.system_key]||f.system_key,special:f.system_key==='inbox'?'\\Inbox':f.system_key==='sent'?'\\Sent':f.system_key==='trash'?'\\Trash':f.system_key==='spam'?'\\Junk':f.system_key==='starred'?'\\Flagged':f.system_key==='important'?'\\Important':f.system_key==='archive'?'\\Archive':null,name:f.name}))};
   }
-  if (path === '/api/contacts' && method === 'GET') return {contacts:await hpsaJson('/api/contacts')};
+  if (path === '/api/contacts' && method === 'GET') return {contacts:(await hpsaJson('/api/contacts')).map(c=>({...c,address:c.email}))};
   if (path === '/api/send' && method === 'POST') {
     const attachmentIds=await hpsaUploadAttachments(body.attachments);
     return hpsaJson('/api/send',{method:'POST',body:JSON.stringify({mailboxId:hpsaMailboxId(body.account || composeAccount || currentAccount),to:hpsaAddresses(body.to),cc:hpsaAddresses(body.cc),bcc:hpsaAddresses(body.bcc),subject:body.subject||'',bodyText:body.text||'',bodyHtml:(body.text||'').split('\n').map(x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;')).join('<br>'),attachmentIds,threadId:body.threadId||undefined})});
@@ -853,6 +853,8 @@ $('#composeTabClose').addEventListener('click', (e) => { e.stopPropagation(); cl
 
 // ---------- Entwurf automatisch speichern + Status anzeigen ----------
 let draftSaveTimer = null;
+let activeDraftId = null;
+let draftSaveInFlight = false;
 function setSaveState(state) {
   const el = $('#cwSaveState');
   if (state === 'saving') { el.textContent = '● nicht gespeichert'; el.className = 'cw-savestate unsaved'; }
@@ -861,18 +863,43 @@ function setSaveState(state) {
     el.textContent = '✓ gespeichert ' + t; el.className = 'cw-savestate';
   } else { el.textContent = ''; el.className = 'cw-savestate'; }
 }
-function saveDraftNow() {
-  const d = { to: $('#cTo').value, subject: $('#cSubject').value, text: $('#cText').value, reply: !!replyContext };
-  if (!d.to && !d.subject && !d.text) { localStorage.removeItem('xeo-draft'); setSaveState(''); return; }
-  localStorage.setItem('xeo-draft', JSON.stringify(d));
-  setSaveState('saved');
+async function saveDraftNow() {
+  if (draftSaveInFlight) return;
+  const to=$('#cTo').value, cc=$('#cCc').value, bcc=$('#cBcc').value;
+  const subject=$('#cSubject').value, bodyText=$('#cText').value;
+  if (!to.trim() && !subject.trim() && !bodyText.trim() && !composeAttachments.length) {
+    if (activeDraftId) hpsaJson('/api/drafts/'+encodeURIComponent(activeDraftId),{method:'DELETE'}).catch(()=>{});
+    activeDraftId=null; setSaveState(''); return;
+  }
+  draftSaveInFlight=true;
+  try {
+    const attachmentIds=await hpsaUploadAttachments(composeAttachments);
+    composeAttachments=composeAttachments.map((a,i)=>({...a,id:attachmentIds[i],dataBase64:undefined}));
+    renderComposeAttachments();
+    const saved=await hpsaJson('/api/drafts',{method:'POST',body:JSON.stringify({
+      id:activeDraftId||undefined,mailboxId:hpsaMailboxId(composeAccount),threadId:replyContext?.threadId||undefined,
+      to:hpsaAddresses(to),cc:hpsaAddresses(cc),bcc:hpsaAddresses(bcc),subject,bodyText,
+      bodyHtml:bodyText.split('\\n').map(x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;')).join('<br>'),
+      attachments:attachmentIds
+    })});
+    activeDraftId=saved.id;
+    setSaveState('saved');
+  } catch(error) {
+    setSaveState('');
+    $('#cStatus').textContent='Entwurf konnte nicht gespeichert werden: '+error.message;
+  } finally { draftSaveInFlight=false; }
 }
 function markDraftUnsaved() {
   setSaveState('saving');
   clearTimeout(draftSaveTimer);
-  draftSaveTimer = setTimeout(saveDraftNow, 800);
+  draftSaveTimer=setTimeout(()=>saveDraftNow(),800);
 }
-function clearDraft() { localStorage.removeItem('xeo-draft'); clearTimeout(draftSaveTimer); setSaveState(''); }
+function clearDraft() {
+  clearTimeout(draftSaveTimer);
+  const id=activeDraftId; activeDraftId=null;
+  if(id) hpsaJson('/api/drafts/'+encodeURIComponent(id),{method:'DELETE'}).catch(()=>{});
+  setSaveState('');
+}
 ['#cTo', '#cSubject', '#cText'].forEach((sel) => $(sel).addEventListener('input', markDraftUnsaved));
 
 // Antworten / Allen antworten / Weiterleiten
@@ -977,20 +1004,30 @@ $('#composeBtn').addEventListener('click', () => {
   $('#cCc').value = ''; $('#cBcc').value = ''; $('#ccBccRow').style.display = 'none';
   composeAttachments = [];
   renderComposeAttachments();
-  // Gespeicherten Entwurf wiederherstellen (falls vorhanden und kein Antwort-Entwurf)
-  let restored = false;
+  activeDraftId=null;
+  $('#cTo').value=''; $('#cSubject').value='';
+  const sig=getSignature();
+  $('#cText').value=sig?'\\n\\n'+sig:'';
+  composeAttachments=[];
+  renderComposeAttachments();
+  setSaveState('');
   try {
-    const d = JSON.parse(localStorage.getItem('xeo-draft') || 'null');
-    if (d && !d.reply && (d.to || d.subject || d.text)) {
-      $('#cTo').value = d.to || ''; $('#cSubject').value = d.subject || ''; $('#cText').value = d.text || '';
-      setSaveState('saved'); restored = true;
+    const drafts=await hpsaJson('/api/drafts?mailboxId='+encodeURIComponent(hpsaMailboxId(composeAccount)));
+    const d=drafts?.[0];
+    if(d){
+      const parse=value=>{try{return JSON.parse(value||'[]')}catch{return []}};
+      activeDraftId=d.id;
+      $('#cTo').value=parse(d.to_json).join(', ');
+      $('#cCc').value=parse(d.cc_json).join(', ');
+      $('#cBcc').value=parse(d.bcc_json).join(', ');
+      $('#ccBccRow').style.display=($('#cCc').value||$('#cBcc').value)?'flex':'none';
+      $('#cSubject').value=d.subject||'';
+      $('#cText').value=d.body_text||'';
+      composeAttachments=parse(d.attachments_json).map(a=>({id:a.id,filename:a.name,size:a.size,contentType:a.contentType}));
+      renderComposeAttachments();
+      setSaveState('saved');
     }
-  } catch { /* egal */ }
-  if (!restored) {
-    const sig = getSignature();
-    $('#cTo').value = ''; $('#cSubject').value = ''; $('#cText').value = sig ? '\n\n' + sig : '';
-    setSaveState('');
-  }
+  } catch(error) { $('#cStatus').textContent='Entwürfe konnten nicht geladen werden: '+error.message; }
   loadContactsCache();
   openComposeWindow();
 });
@@ -1000,7 +1037,7 @@ $('#cSend').addEventListener('click', async () => {
     const body = {
       to: $('#cTo').value, cc: $('#cCc').value, bcc: $('#cBcc').value,
       subject: $('#cSubject').value, text: $('#cText').value, attachments: composeAttachments,
-      account: composeAccount,
+      account: composeAccount, draftId: activeDraftId || undefined,
     };
     if (replyContext?.threadId) body.threadId = replyContext.threadId;
     await api('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
