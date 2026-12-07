@@ -2,151 +2,27 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <title>HPSA Mail</title>
-<style>
-:root{color-scheme:dark;--bg:#000;--surface:#111;--surface2:#191919;--line:#292929;--text:#f5f5f0;--muted:#a5a59b;--accent:#e5de69;--accentText:#24220a;--danger:#ff8b8b}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}button,input,textarea,select{font:inherit}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}
-#auth{min-height:100vh;display:grid;place-items:center;padding:24px}.auth-card{width:min(420px,100%);border:1px solid var(--line);border-radius:18px;padding:28px;background:var(--surface)}h1{font-size:25px;margin:0 0 24px;font-weight:650}.field{display:grid;gap:7px;margin:14px 0}.field label{font-size:13px;color:var(--muted)}input,textarea,select{width:100%;background:#080808;color:var(--text);border:1px solid #393939;border-radius:10px;padding:12px;outline:none}input:focus,textarea:focus,select:focus{border-color:var(--accent)}.primary{border:0;background:var(--accent);color:var(--accentText);border-radius:10px;padding:12px 16px;font-weight:650}.subtle{background:transparent;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 13px}.auth-actions{display:flex;gap:10px;margin-top:20px}.auth-actions button{flex:1}.hint,.error{font-size:13px;color:var(--muted);margin-top:14px}.error{color:var(--danger)}
-#app{display:none;min-height:100vh}.topbar{height:64px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 22px;position:sticky;top:0;background:#050505;z-index:5}.brand{font-weight:700;letter-spacing:.2px}.brand span{color:var(--accent)}.top-actions{display:flex;gap:10px;align-items:center}.layout{display:grid;grid-template-columns:230px minmax(280px,420px) minmax(0,1fr);min-height:calc(100vh - 64px)}aside{padding:20px 14px;border-right:1px solid var(--line)}.compose{width:100%;padding:13px 16px;border-radius:12px;background:var(--accent);color:var(--accentText);border:0;font-weight:650;margin-bottom:20px}.folders{display:grid;gap:4px}.folder{background:none;border:0;text-align:left;color:var(--muted);padding:11px 13px;border-radius:9px}.folder.active{background:#24220e;color:var(--accent)}.list{border-right:1px solid var(--line);min-width:0}.list-head{padding:18px 16px 12px;display:flex;align-items:center;gap:10px}.list-head input{border-radius:22px}.threads{padding:0 8px}.thread{padding:14px 12px;border-bottom:1px solid var(--line);cursor:pointer;border-radius:8px}.thread:hover,.thread.selected{background:var(--surface2)}.thread.unread .thread-subject,.thread.unread .thread-sender{font-weight:750;color:#fff}.thread-sender{font-size:13px}.thread-subject{font-size:14px;margin:4px 0}.thread-snippet,.thread-date{font-size:12px;color:var(--muted)}.thread-date{float:right}.reader{min-width:0;padding:26px clamp(18px,4vw,52px)}.reader-empty{height:70vh;display:grid;place-items:center;color:var(--muted)}.reader-title{font-size:23px;font-weight:650;margin:0 0 20px}.message{border-bottom:1px solid var(--line);padding:18px 0}.message-meta{display:flex;justify-content:space-between;gap:12px;font-size:13px}.message-from{font-weight:650}.message-address,.message-time{color:var(--muted)}.message-body{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:18px;line-height:1.65}.message-body a{color:var(--accent)}.compose-panel{display:none;padding:24px;max-width:820px;margin:auto}.compose-panel .field{margin:10px 0}.compose-panel textarea{min-height:260px;resize:vertical}.compose-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}.status{font-size:13px;color:var(--muted);min-height:20px}
-@media(max-width:900px){.layout{grid-template-columns:190px minmax(260px,1fr)}.reader{grid-column:1/-1;border-top:1px solid var(--line);min-height:50vh}.list{border-right:0}aside{grid-row:1/3}.layout.mobile-thread{grid-template-columns:1fr}.layout.mobile-thread aside,.layout.mobile-thread .list{display:none}.layout.mobile-thread .reader{grid-column:auto;border-top:0}}
-@media(max-width:620px){.topbar{height:58px;padding:0 14px}.layout{display:block;min-height:calc(100vh - 58px)}aside{border:0;padding:10px 12px}.compose{margin:0 0 8px}.folders{display:flex;overflow:auto}.folder{white-space:nowrap;padding:8px 11px}.list{border:0}.list-head{padding:10px 12px}.reader{display:none;padding:18px}.layout.mobile-thread .reader{display:block}.reader-title{font-size:20px}.compose-panel{padding:16px}.top-actions .account-email{display:none}}
-</style>
+<link rel="stylesheet" href="/desktop.css" media="(min-width: 761px)">
+<link rel="stylesheet" href="/mobile.css" media="(max-width: 760px)">
 </head>
 <body>
-<section id="auth">
- <div class="auth-card">
+<section id="auth" class="auth-screen">
+ <form class="auth-card" id="auth-form">
   <h1>HPSA Mail</h1>
-  <div class="field"><label for="email">Email address</label><input id="email" type="email" autocomplete="username" value="contact@hyperproduction.co.za"></div>
-  <div class="field"><label for="password">Password</label><input id="password" type="password" autocomplete="current-password"></div>
-  <div id="setup-wrap" class="field"><label for="setup-key">One-time owner setup key</label><input id="setup-key" type="password" autocomplete="off"></div>
-  <div id="auth-error" class="error" role="alert"></div>
-  <div class="auth-actions"><button id="auth-submit" class="primary">Set up owner account</button><button id="auth-toggle" class="subtle">Sign in instead</button></div>
-  <p id="auth-hint" class="hint">Initialise the owner account once. All seven sender identities will be assigned to it.</p>
- </div>
+  <label>Email address<input id="email" type="email" autocomplete="username" value="contact@hyperproduction.co.za" required></label>
+  <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+  <label id="setup-wrap">Owner setup key<input id="setup-key" type="password" autocomplete="off"></label>
+  <p id="auth-error" role="alert"></p>
+  <div class="auth-actions"><button class="primary" id="auth-submit" type="submit">Sign in</button><button class="quiet" id="auth-toggle" type="button">Owner setup</button></div>
+  <p id="auth-hint">Sign in with your HPSA Mail account.</p>
+ </form>
 </section>
-<section id="app">
- <header class="topbar"><div class="brand">HPSA <span>Mail</span></div><div class="top-actions"><span class="account-email" id="account-email"></span><button class="subtle" id="signout">Sign out</button></div></header>
- <div class="layout" id="layout">
-  <aside><button class="compose" id="new-message">Compose</button><nav class="folders" id="folders"></nav></aside>
-  <section class="list"><div class="list-head"><input id="search" type="search" placeholder="Search in emails"></div><div id="threads" class="threads"></div></section>
-  <main class="reader" id="reader"><div class="reader-empty">Select an email to read</div></main>
- </div>
- <section class="compose-panel" id="compose-panel">
-  <div style="display:flex;align-items:center;justify-content:space-between"><h2 style="font-size:21px;margin:0 0 14px">New message</h2><button class="subtle" id="close-compose">Close</button></div>
-  <div class="field"><label for="from">From</label><select id="from"></select></div>
-  <div class="field"><label for="to">To</label><input id="to" autocomplete="off" placeholder="recipient@example.com"></div>
-  <div class="field"><label for="cc">Cc</label><input id="cc" placeholder="Optional"></div>
-  <div class="field"><label for="bcc">Bcc</label><input id="bcc" placeholder="Optional"></div>
-  <div class="field"><label for="subject">Subject</label><input id="subject" placeholder="Subject"></div>
-  <div class="field"><label for="body">Message</label><textarea id="body" placeholder="Write your message"></textarea></div>
-  <div class="status" id="compose-status"></div><div class="compose-actions"><button class="subtle" id="cancel-compose">Cancel</button><button class="primary" id="send">Send</button></div>
- </section>
+<section id="app" hidden>
+ <div id="app-root"></div>
 </section>
-<script>
-(() => {
- const API = "";
- const $ = id => document.getElementById(id);
- let token = sessionStorage.getItem("hpsa_mail_token") || "";
- let registering = true, mailboxes = [], activeFolder = "inbox", activeThread = null, threadCache = [];
- const folders = [{key:"inbox",label:"Inbox"},{key:"starred",label:"Starred"},{key:"important",label:"Important"},{key:"sent",label:"Sent"},{key:"trash",label:"Trash"}];
- function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
- async function request(path, options={}) {
-  const headers = new Headers(options.headers || {});
-  headers.set("Accept","application/json");
-  if(token) headers.set("Authorization","Bearer "+token);
-  if(options.body && !(options.body instanceof FormData)) headers.set("Content-Type","application/json");
-  const res = await fetch(API+path,{...options,headers});
-  const type = res.headers.get("content-type") || "";
-  const data = type.includes("application/json") ? await res.json() : await res.text();
-  if(!res.ok) throw new Error(data?.error || "Request failed ("+res.status+")");
-  return data;
- }
- function showAuth(message=""){ $("auth").style.display="grid";$("app").style.display="none";$("auth-error").textContent=message; }
- function showApp(){ $("auth").style.display="none";$("app").style.display="block"; }
- function setAuthMode(create){registering=create;$("setup-wrap").style.display=create?"grid":"none";$("auth-submit").textContent=create?"Set up owner account":"Sign in";$("auth-toggle").textContent=create?"Sign in instead":"Owner setup";$("auth-hint").textContent=create?"Initialise the owner account once. All seven sender identities will be assigned to it.":"Sign in with the same HPSA Mail credentials used by the Android app.";$("password").autocomplete=create?"new-password":"current-password";}
- async function authenticate(){
-  $("auth-error").textContent="";$("auth-submit").disabled=true;
-  try{
-   const payload={email:$("email").value.trim(),password:$("password").value};
-   if(registering) payload.setupKey=$("setup-key").value;
-   const result=await request(registering?"/api/auth/register":"/api/auth/login",{method:"POST",body:JSON.stringify(payload)});
-   token=result.token;sessionStorage.setItem("hpsa_mail_token",token);await boot();
-  }catch(e){$("auth-error").textContent=e.message;}finally{$("auth-submit").disabled=false;}
- }
- function renderFolders(){
-  $("folders").innerHTML="";
-  folders.forEach(f=>{const b=document.createElement("button");b.className="folder"+(activeFolder===f.key?" active":"");b.textContent=f.label;b.onclick=()=>{activeFolder=f.key;activeThread=null;$("layout").classList.remove("mobile-thread");renderFolders();loadThreads();$("reader").innerHTML='<div class="reader-empty">Select an email to read</div>';};$("folders").appendChild(b);});
- }
- function fmtDate(value){if(!value)return "";const d=new Date(value);return Number.isNaN(d.getTime())?"":d.toLocaleDateString(undefined,{month:"short",day:"numeric"});}
- async function loadThreads(){
-  $("threads").innerHTML='<p class="hint" style="padding:12px">Loading…</p>';
-  try{
-   const q=encodeURIComponent($("search").value.trim());
-   const data=await request("/api/threads?folder="+encodeURIComponent(activeFolder)+"&q="+q);
-   threadCache=data.threads||[];$("threads").innerHTML="";
-   if(!threadCache.length){$("threads").innerHTML='<p class="hint" style="padding:12px">No emails in this folder.</p>';return;}
-   threadCache.forEach(t=>{
-    const el=document.createElement("article");el.className="thread"+(!t.is_read?" unread":"")+(activeThread===t.id?" selected":"");
-    const sender=t.participants||"";
-    el.innerHTML='<span class="thread-date">'+esc(fmtDate(t.last_message_at))+'</span><div class="thread-sender">'+esc(sender||"Unknown sender")+'</div><div class="thread-subject">'+esc(t.subject||"(no subject)")+'</div><div class="thread-snippet">'+esc(t.snippet||"")+'</div>';
-    el.onclick=()=>openThread(t.id);$("threads").appendChild(el);
-   });
-  }catch(e){$("threads").innerHTML='<p class="error" style="padding:12px">'+esc(e.message)+'</p>';}
- }
- async function openThread(id){
-  activeThread=id;$("layout").classList.add("mobile-thread");$("reader").innerHTML='<div class="reader-empty">Loading…</div>';
-  try{
-   const data=await request("/api/threads/"+encodeURIComponent(id));
-   const t=data.thread,messages=data.messages||[];
-   $("reader").innerHTML='<button class="subtle" id="back-list" style="margin-bottom:16px">← Back to emails</button><h2 class="reader-title">'+esc(t.subject||"(no subject)")+'</h2><div id="message-list"></div>';
-   $("back-list").onclick=()=>$("layout").classList.remove("mobile-thread");
-   const list=$("message-list");
-   messages.forEach(m=>{
-    const el=document.createElement("article");el.className="message";
-    const when=m.sent_at||m.received_at||"";
-    let body=m.body_text||"";
-    if(!body && m.body_html) body=m.body_html.replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim();
-    el.innerHTML='<div class="message-meta"><div><div class="message-from">'+esc(m.from_name||m.from_email)+'</div><div class="message-address">'+esc(m.from_email||"")+'</div></div><div class="message-time">'+esc(when?new Date(when).toLocaleString():"")+'</div></div><div class="message-body"></div>';
-    el.querySelector(".message-body").textContent=body;
-    list.appendChild(el);
-   });
-   await request("/api/threads/"+encodeURIComponent(id),{method:"PATCH",body:JSON.stringify({isRead:true})}).catch(()=>{});
-   const cached=threadCache.find(x=>x.id===id);if(cached)cached.is_read=1;loadThreads();
-  }catch(e){$("reader").textContent=e.message;}
- }
- function showCompose(){
-  $("layout").style.display="none";$("compose-panel").style.display="block";$("compose-status").textContent="";
-  $("from").innerHTML=mailboxes.map(m=>'<option value="'+esc(m.id)+'">'+esc(m.name+' <'+m.email+'>')+'</option>').join("");
-  $("to").focus();
- }
- function hideCompose(){$("compose-panel").style.display="none";$("layout").style.display="grid";$("compose-status").textContent="";}
- function parseList(v){return v.split(/[;,]/).map(x=>x.trim()).filter(Boolean);}
- async function send(){
-  $("send").disabled=true;$("compose-status").textContent="Sending…";
-  try{
-   await request("/api/send",{method:"POST",body:JSON.stringify({mailboxId:$("from").value,to:parseList($("to").value),cc:parseList($("cc").value),bcc:parseList($("bcc").value),subject:$("subject").value,bodyText:$("body").value})});
-   $("compose-status").textContent="Message sent.";["to","cc","bcc","subject","body"].forEach(id=>$(id).value="");
-   setTimeout(()=>{hideCompose();activeFolder="sent";renderFolders();loadThreads();},500);
-  }catch(e){$("compose-status").textContent=e.message;}finally{$("send").disabled=false;}
- }
- async function boot(){
-  try{
-   const me=await request("/api/me");mailboxes=await request("/api/mailboxes");
-   if(!mailboxes.length)throw new Error("No sender mailboxes are assigned to this account.");
-   $("account-email").textContent=me.email;showApp();renderFolders();loadThreads();
-  }catch(e){token="";sessionStorage.removeItem("hpsa_mail_token");showAuth(e.message);}
- }
- $("auth-submit").onclick=authenticate;$("auth-toggle").onclick=()=>setAuthMode(!registering);
- $("password").addEventListener("keydown",e=>{if(e.key==="Enter")authenticate();});
- $("signout").onclick=()=>{token="";sessionStorage.removeItem("hpsa_mail_token");showAuth();setAuthMode(false);};
- $("new-message").onclick=showCompose;$("close-compose").onclick=hideCompose;$("cancel-compose").onclick=hideCompose;$("send").onclick=send;
- let searchTimer; $("search").addEventListener("input",()=>{clearTimeout(searchTimer);searchTimer=setTimeout(loadThreads,250);});
- setAuthMode(false);
- if(token){boot();}
- else {request("/api/auth/status").then(status=>setAuthMode(!status.initialized)).catch(()=>setAuthMode(false));}
-})();
-</script>
+<script type="module" src="/app.js"></script>
 </body>
 </html>

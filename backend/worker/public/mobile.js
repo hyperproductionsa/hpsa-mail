@@ -1,0 +1,26 @@
+import { api, esc, dateLabel } from "./app.js";
+const folders=[["inbox","Inbox"],["starred","Starred"],["important","Important"],["sent","Sent"],["trash","Trash"]];
+export function mountMobile(root,state) {
+ root.innerHTML=`
+ <header class="m-top"><button class="m-icon" id="m-menu" aria-label="Menu">☰</button><div class="m-search"><input id="m-search" type="search" placeholder="Search in emails"></div><button class="m-avatar" id="m-account" aria-label="Account">${esc((state.me.email||"H").slice(0,1).toUpperCase())}</button></header>
+ <nav class="m-folders" id="m-folders"></nav><main class="m-content" id="m-content"><div id="m-threads"></div></main>
+ <button class="m-fab" id="m-compose" aria-label="Compose">✎</button>
+ <section class="m-compose-view" id="m-compose-view" hidden></section>`;
+ const $=id=>root.querySelector("#"+id);
+ let selected=null, timer=null, view="list";
+ function drawFolders(){$("m-folders").innerHTML=folders.map(([key,label])=>`<button class="m-folder ${state.folder===key?"active":""}" data-folder="${key}">${label}</button>`).join("");}
+ async function load(){if(view!=="list")return;$("m-threads").innerHTML='<p class="m-muted">Loading…</p>';try{const data=await api("/api/threads?folder="+encodeURIComponent(state.folder)+"&q="+encodeURIComponent($("m-search").value.trim()));state.threads=data.threads||[];$("m-threads").innerHTML=state.threads.length?state.threads.map(t=>`<button class="m-thread ${!t.is_read?"unread":""}" data-id="${esc(t.id)}"><span class="m-thread-top"><strong>${esc(t.participants||"Unknown sender")}</strong><time>${esc(dateLabel(t.last_message_at))}</time></span><b>${esc(t.subject||"(no subject)")}</b><small>${esc(t.snippet||"")}</small></button>`).join(""):'<p class="m-muted">No emails in this folder.</p>';}catch(e){$("m-threads").textContent=e.message;}}
+ async function open(id){selected=id;view="thread";$("m-folders").hidden=true;$("m-content").innerHTML='<div class="m-thread-view"><header><button id="m-back" class="m-icon" aria-label="Back">←</button><span> </span></header><div id="m-detail" class="m-detail">Loading…</div></div>';$("m-back").onclick=back;try{const data=await api("/api/threads/"+encodeURIComponent(id));const t=data.thread;$("m-detail").innerHTML=`<h1>${esc(t.subject||"(no subject)")}</h1><div id="m-messages"></div>`;for(const m of data.messages||[]){const body=m.body_text||(m.body_html||"").replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim();const a=document.createElement("article");a.className="m-message";a.innerHTML=`<div class="m-message-meta"><strong>${esc(m.from_name||m.from_email)}</strong><time>${esc(dateLabel(m.sent_at||m.received_at,true))}</time></div><small>${esc(m.from_email||"")}</small><div class="m-body"></div>`;a.querySelector(".m-body").textContent=body;$("m-messages").append(a);}await api("/api/threads/"+encodeURIComponent(id),{method:"PATCH",body:JSON.stringify({isRead:true})}).catch(()=>{});load();}catch(e){$("m-detail").textContent=e.message;}}
+ function back(){view="list";$("m-folders").hidden=false;$("m-content").innerHTML='<div id="m-threads"></div>';load();}
+ function compose(){view="compose";$("m-folders").hidden=true;$("m-compose-view").hidden=false;$("m-compose-view").innerHTML=`<header><button id="m-compose-back" class="m-icon" aria-label="Back">←</button><strong>Compose</strong><button id="m-send" class="m-send">Send</button></header><div class="m-compose-fields"><label>From<select id="m-from">${state.mailboxes.map(m=>`<option value="${esc(m.id)}">${esc(m.name+" <"+m.email+">")}</option>`).join("")}</select></label><label>To<input id="m-to" placeholder="Recipients"></label><label>Cc<input id="m-cc"></label><label>Bcc<input id="m-bcc"></label><label>Subject<input id="m-subject"></label><textarea id="m-body" placeholder="Compose email"></textarea><p id="m-status"></p></div>`;$("m-compose-back").onclick=closeCompose;$("m-send").onclick=send;$("m-to").focus();}
+ function closeCompose(){$("m-compose-view").hidden=true;view="list";$("m-folders").hidden=false;}
+ async function send(){const b=$("m-send");b.disabled=true;$("m-status").textContent="Sending…";const list=id=>$("m-"+id).value.split(/[;,]/).map(x=>x.trim()).filter(Boolean);try{await api("/api/send",{method:"POST",body:JSON.stringify({mailboxId:$("m-from").value,to:list("to"),cc:list("cc"),bcc:list("bcc"),subject:$("m-subject").value,bodyText:$("m-body").value})});$("m-status").textContent="Message sent.";setTimeout(()=>{closeCompose();state.folder="sent";drawFolders();load();},450);}catch(e){$("m-status").textContent=e.message;}finally{b.disabled=false;}}
+ drawFolders();load();
+ $("m-folders").addEventListener("click",e=>{const b=e.target.closest("[data-folder]");if(!b)return;state.folder=b.dataset.folder;drawFolders();load();});
+ $("m-threads").addEventListener("click",e=>{const b=e.target.closest("[data-id]");if(b)open(b.dataset.id);});
+ $("m-search").addEventListener("input",()=>{clearTimeout(timer);timer=setTimeout(load,250);});
+ $("m-compose").onclick=compose;
+ $("m-menu").onclick=()=>{$("m-folders").hidden=!$("m-folders").hidden;};
+ $("m-account").onclick=()=>{if(confirm("Sign out of HPSA Mail?")){sessionStorage.removeItem("hpsa_mail_token");location.reload();}};
+ return ()=>clearTimeout(timer);
+}
