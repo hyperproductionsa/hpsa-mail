@@ -10,7 +10,8 @@ const $ = (sel) => document.querySelector(sel);
 const HPSA_TOKEN_KEY = 'hpsa_mail_token';
 let hpsaToken = sessionStorage.getItem(HPSA_TOKEN_KEY) || '';
 let hpsaMailboxes = [];
-let hpsaPrimaryMailboxId = '';\nlet hpsaNextBefore = null;
+let hpsaPrimaryMailboxId = '';
+let hpsaNextBefore = null;
 const hpsaHeaders = (extra = {}) => ({ ...extra, ...(hpsaToken ? { Authorization: 'Bearer ' + hpsaToken } : {}) });
 const hpsaJson = async (path, opts = {}) => {
   const headers = hpsaHeaders({ ...(opts.headers || {}) });
