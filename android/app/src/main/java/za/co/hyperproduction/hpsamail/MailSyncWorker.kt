@@ -29,10 +29,25 @@ class MailSyncWorker(
 
         val preferences = MailApi.accountPreferences(context, "hpsa_mail_sync")
             ?: return@withContext Result.success()
-        val since = preferences.getString("last_sync_at", null) ?: Instant.now().toString()
-
         try {
-            val response = MailApi.sync(context, since)
+            val storedSince = preferences.getString("last_sync_at", null)
+            if (storedSince.isNullOrBlank()) {
+                // Establish a baseline first so existing unread mail or ordinary thread edits
+                // are not mistaken for newly arrived messages on the first background run.
+                val baseline = MailApi.threads(context, "inbox")
+                val rows = baseline.optJSONArray("threads")
+                val editor = preferences.edit()
+                if (rows != null) {
+                    for (index in 0 until rows.length()) {
+                        val item = rows.optJSONObject(index) ?: continue
+                        val id = item.optString("id")
+                        if (id.isNotBlank()) editor.putInt("message_count_$id", item.optInt("message_count"))
+                    }
+                }
+                editor.putString("last_sync_at", Instant.now().toString()).apply()
+                return@withContext Result.success()
+            }
+            val response = MailApi.sync(context, storedSince)
             val changes = response.optJSONArray("changes")
             if (changes != null) {
                 for (index in 0 until changes.length()) {
