@@ -244,6 +244,31 @@ private fun jsonArrayStrings(value: String): List<String> {
     val array = runCatching { JSONArray(value) }.getOrDefault(JSONArray())
     return buildList { for (i in 0 until array.length()) array.optString(i).takeIf { it.isNotBlank() }?.let { add(it) } }
 }
+private fun draftAttachmentPairs(draft: JSONObject?): List<Pair<String, String>> {
+    if (draft == null) return emptyList()
+    val ids = jsonArrayStrings(draft.optString("attachment_ids_json", "[]"))
+    val rows = runCatching { JSONArray(draft.optString("attachments_json", "[]")) }.getOrDefault(JSONArray())
+    val names = buildMap {
+        for (index in 0 until rows.length()) {
+            val item = rows.optJSONObject(index) ?: continue
+            val id = item.optString("id")
+            if (id.isNotBlank()) put(id, item.optString("name").ifBlank { id })
+        }
+    }
+    return ids.map { id -> id to (names[id] ?: id) }
+}
+
+private fun composeBodyHtml(body: String, bold: Boolean, italic: Boolean, underline: Boolean, strike: Boolean, bulleted: Boolean): String {
+    var content = if (bulleted) {
+        body.lineSequence().joinToString("") { "<li>${escapeMailHtml(it)}</li>" }.let { "<ul>$it</ul>" }
+    } else escapeMailHtml(body).replace("\n", "<br>")
+    if (strike) content = "<s>$content</s>"
+    if (underline) content = "<u>$content</u>"
+    if (italic) content = "<em>$content</em>"
+    if (bold) content = "<strong>$content</strong>"
+    return "<div>$content</div>"
+}
+
 private fun mailThreadFromDraft(row: JSONObject): MailThread {
     val subject = row.optString("subject").ifBlank { "(no subject)" }
     val snippet = row.optString("body_text").replace("\\s+".toRegex(), " ").take(180).ifBlank { "Draft" }
@@ -865,7 +890,7 @@ private fun HpsaMailApp() {
                     onModeChange = { composeMode = it },
                     onHeaderScrolledChange = { composeHeaderScrolled = it },
                     onBack = { back() },
-                    onSend = { to, cc, bcc, subject, body, quote, attachmentIds, draftId ->
+                    onSend = { to, cc, bcc, subject, body, quote, attachmentIds, draftId, bodyHtml ->
                         if (!sendBusy) {
                             sendBusy = true
                             scope.launch {
@@ -877,7 +902,7 @@ private fun HpsaMailApp() {
                                     MailApi.send(context, selectedMailboxId, recipients, subject, body + (quote?.let { "\n\n" + quoteAsPlainText(it) } ?: ""),
                                         if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.id else selectedDraft?.optString("thread_id")?.takeIf { it.isNotBlank() },
                                         ccRecipients, bccRecipients,
-                                        "<div>${escapeMailHtml(body).replace("\n", "<br>")}</div>" + (quote?.let { quoteAsHtml(it) } ?: ""),
+                                        bodyHtml,
                                         attachmentIds, draftId)
                                 }
                             }.onSuccess {
@@ -1406,7 +1431,7 @@ private fun ComposeScreen(
     onBack: () -> Unit,
     onModeChange: (ComposeMode) -> Unit,
     onHeaderScrolledChange: (Boolean) -> Unit,
-    onSend: (String, String, String, String, String, QuoteNode?, List<String>, String) -> Unit
+    onSend: (String, String, String, String, String, QuoteNode?, List<String>, String, String) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val composeScope = rememberCoroutineScope()
@@ -1460,7 +1485,7 @@ private fun ComposeScreen(
         )
     }
     var body by remember(draft) { mutableStateOf(draft?.optString("body_text").orEmpty()) }
-    var uploadedAttachments by remember(draft) { mutableStateOf(jsonArrayStrings(draft?.optString("attachment_ids_json").orEmpty()).map { it to it }) }
+    var uploadedAttachments by remember(draft) { mutableStateOf(draftAttachmentPairs(draft)) }
     var attachmentBusy by remember { mutableStateOf(false) }
     val attachmentPicker = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
@@ -1501,7 +1526,8 @@ private fun ComposeScreen(
                         cc = cc.split(",").map { it.trim() }.filter { it.isNotBlank() },
                         bcc = bcc.split(",").map { it.trim() }.filter { it.isNotBlank() },
                         subject = subject, bodyText = body,
-                        bodyHtml = "<div>${escapeMailHtml(body).replace("\n", "<br>")}</div>",
+                        bodyHtml = composeBodyHtml(body, boldActive, italicActive, underlineActive, strikeActive, listActive) + (quote?.let { quoteAsHtml(it) } ?: ""),
+                        bodyText = body + (quote?.let { "\n\n" + quoteAsPlainText(it) } ?: ""),
                         attachments = uploadedAttachments.map { it.first },
                         threadId = threadId
                     )
@@ -1574,7 +1600,14 @@ private fun ComposeScreen(
                 Icon(Icons.Default.AttachFile, contentDescription = "Attach file", tint = MaterialTheme.colorScheme.onSurface)
             }
             IconButton(
-                onClick = { if (!sending) onSend(selectedRecipients.joinToString(", ") { it.first }.trim(), cc, bcc, subject.trim(), body.trim(), quote, uploadedAttachments.map { it.first }, draftId) },
+                onClick = {
+                    if (!sending) onSend(
+                        selectedRecipients.joinToString(", ") { it.first }.trim(), cc, bcc, subject.trim(),
+                        body.trim(), quote, uploadedAttachments.map { it.first }, draftId,
+                        composeBodyHtml(body.trim(), boldActive, italicActive, underlineActive, strikeActive, listActive) +
+                            (quote?.let { quoteAsHtml(it) } ?: "")
+                    )
+                },
                 enabled = !sending && !attachmentBusy && selectedRecipients.isNotEmpty() && (body.isNotBlank() || subject.isNotBlank())
             ) {
                 Icon(Icons.Default.Send, contentDescription = "Send", tint = MaterialTheme.colorScheme.onSurface)
