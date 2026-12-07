@@ -9,10 +9,6 @@
 <body>
   <header class="topbar">
     <div class="brand"><span class="logo" data-icon="mail" data-icon-size="22"></span>HPSA Mail</div>
-    <div class="view-switch">
-      <button class="vbtn active" data-view="mail"><span data-icon="inbox" data-icon-size="15"></span> Mail</button>
-      <button class="vbtn" data-view="cal"><span data-icon="calendar" data-icon-size="15"></span> Kalender</button>
-    </div>
     <div id="status" class="status"></div>
     <button id="themeBtn" class="icon-btn" title="Farben anpassen" data-icon="palette"></button>
     <button id="logoutBtn" class="icon-btn" title="Abmelden" data-icon="logout" style="display:none"></button>
@@ -47,89 +43,9 @@
       </div>
     </section>
 
-    <!-- Große Kalender-Ansicht (Apple-Stil), umschaltbar -->
-    <section class="calendarView" id="calendarView">
-      <div class="cal-head">
-        <button id="calPrev" class="icon-btn" title="Vorheriger Monat" data-icon="chevronLeft"></button>
-        <h2 id="calMonthLabel">…</h2>
-        <button id="calNext" class="icon-btn" title="Nächster Monat" data-icon="chevronRight"></button>
-        <button id="calToday" class="btn-ghost">Heute</button>
-        <div class="cal-head-spacer"></div>
-        <span class="cal-hint">Tag anklicken zum Anlegen</span>
-      </div>
-      <div class="cal-weekdays">
-        <span>Mo</span><span>Di</span><span>Mi</span><span>Do</span><span>Fr</span><span>Sa</span><span>So</span>
-      </div>
-      <div class="cal-grid" id="calGrid"></div>
-    </section>
-
     <!-- Trenner zum Verschieben der Seitenleisten-Breite -->
     <div id="sidebarResizer" class="v-resizer" title="Ziehen, um die Breite zu ändern"><span class="grip-v"></span></div>
 
-    <!-- Spalte 3: KI-Seitenleiste -->
-    <aside class="col sidebar">
-      <div class="tabs">
-        <button class="tab active" data-tab="chat"><span data-icon="chat" data-icon-size="15"></span> Chat</button>
-        <button class="tab" data-tab="cal"><span data-icon="calendar" data-icon-size="15"></span> Kalender</button>
-        <button class="tab" data-tab="todo"><span data-icon="checkCircle" data-icon-size="15"></span> Aufgaben</button>
-        <button class="tab" data-tab="news"><span data-icon="news" data-icon-size="15"></span> News</button>
-        <button class="tab" data-tab="wiki"><span data-icon="book" data-icon-size="15"></span> Wiki</button>
-      </div>
-
-      <!-- Chatbot -->
-      <div class="tabpanel active" id="tab-chat">
-        <div class="chat-bar">
-          <select id="chatSelect" class="chat-select" title="Chat auswählen"></select>
-          <button id="newChatBtn" class="icon-btn" title="Neuer Chat" data-icon="plus"></button>
-          <button id="deleteChatBtn" class="icon-btn" title="Diesen Chat löschen" data-icon="trash"></button>
-        </div>
-        <div id="chatLog" class="chatlog"></div>
-        <div class="chatinput">
-          <textarea id="chatText" rows="2" placeholder="Frag die KI etwas …"></textarea>
-          <button id="chatSend" class="btn-primary icon-only" title="Senden" data-icon="send" data-icon-size="18"></button>
-        </div>
-        <div class="hint">Tipp: „Erstelle morgen 15 Uhr Termin Zahnarzt" oder „Setz Milch kaufen auf die Liste".</div>
-      </div>
-
-      <!-- Kalender -->
-      <div class="tabpanel" id="tab-cal">
-        <div class="cal-add">
-          <input id="evTitle" type="text" placeholder="Titel des Termins" />
-          <div class="cal-add-row">
-            <input id="evDate" type="date" />
-            <input id="evTime" type="time" />
-            <button id="evAdd" class="btn-primary icon-only" title="Termin hinzufügen" data-icon="plus" data-icon-size="18"></button>
-          </div>
-          <label class="cal-daily"><input id="evDaily" type="checkbox" /> täglich erinnern</label>
-        </div>
-        <div id="notifyHint" class="notify-hint"></div>
-        <div id="eventList" class="event-list"></div>
-      </div>
-
-      <!-- Aufgaben (To-do) -->
-      <div class="tabpanel" id="tab-todo">
-        <div class="todo-add">
-          <input id="todoText" type="text" placeholder="Neue Aufgabe …" />
-          <button id="todoAdd" class="btn-primary icon-only" title="Hinzufügen" data-icon="plus" data-icon-size="18"></button>
-        </div>
-        <div id="todoList" class="todo-list"></div>
-      </div>
-
-      <!-- News -->
-      <div class="tabpanel" id="tab-news">
-        <button id="newsRefresh" class="btn-ghost"><span data-icon="refresh" data-icon-size="16"></span> News laden</button>
-        <div id="newsList" class="newslist"></div>
-      </div>
-
-      <!-- Wikipedia -->
-      <div class="tabpanel" id="tab-wiki">
-        <div class="wikisearch">
-          <input id="wikiQuery" type="text" placeholder="Begriff suchen …" />
-          <button id="wikiBtn" class="btn-primary icon-only" title="Suchen" data-icon="search" data-icon-size="18"></button>
-        </div>
-        <div id="wikiResult" class="wikiresult"></div>
-      </div>
-    </aside>
   </main>
 
   <!-- Login-Bildschirm -->
@@ -144,9 +60,6 @@
         </label>
         <label>Password
           <input id="loginPass" type="password" autocomplete="current-password" placeholder="Your HPSA Mail password" required />
-        </label>
-        <label id="loginKeyLabel">Claude API key (not used by HPSA Mail)
-          <input id="loginKey" type="password" placeholder="sk-ant-…" />
         </label>
         <button id="loginSubmit" type="submit" class="btn-primary login-btn"><span data-icon="lock" data-icon-size="16"></span> Anmelden</button>
         <div id="loginStatus" class="login-status"></div>
@@ -194,20 +107,7 @@
       </div>
       <div id="cAttachList" class="attach-list"></div>
 
-      <!-- Mit Xeo besprechen (Mini-Chat) -->
-      <div class="cw-assist">
-        <button type="button" id="cwAssistToggle" class="cw-assist-toggle"><span data-icon="chat" data-icon-size="15"></span> Mit Xeo besprechen</button>
-        <div id="cwAssistPanel" class="cw-assist-panel" style="display:none">
-          <div id="cwChatLog" class="cw-chatlog"></div>
-          <div class="cw-chatinput">
-            <input id="cwChatText" type="text" placeholder="z.B. „mach es förmlicher" oder „trag Donnerstag 15 Uhr Termin ein"" />
-            <button id="cwChatSend" class="btn-primary icon-only" title="Senden" data-icon="send" data-icon-size="16"></button>
-          </div>
-        </div>
-      </div>
-
       <div class="compose-actions">
-        <button type="button" id="cAiDraft" class="btn-ghost">✨ KI-Entwurf</button>
         <button type="button" id="cSend" class="btn-primary">Senden</button>
       </div>
       <div id="cStatus" class="compose-status"></div>
