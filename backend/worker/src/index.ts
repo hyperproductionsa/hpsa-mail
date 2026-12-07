@@ -436,6 +436,21 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (allRecipients.some(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return fail("One or more recipient addresses are invalid");
     const attachmentIds = [...new Set((Array.isArray(input.attachmentIds) ? input.attachmentIds : []).filter((value): value is string => typeof value === "string" && value.length > 0))];
     if (attachmentIds.length > 20) return fail("A maximum of 20 attachments is allowed",413);
+    const stableSendFingerprint = await sha256Hex(JSON.stringify({
+      mailboxId, threadId: input.threadId || "", to, cc, bcc,
+      subject, bodyText, bodyHtml, attachmentIds
+    }));
+    // Draft IDs and caller-supplied keys take precedence. The content fingerprint
+    // makes a transport retry of a non-draft send idempotent as well.
+    const idempotencyKey = userId + ":" + (input.draftId || input.idempotencyKey || stableSendFingerprint);
+    const previousSend = await env.DB.prepare("SELECT status,thread_id,message_id FROM outbox WHERE idempotency_key=?")
+      .bind(idempotencyKey).first<{status:string;thread_id:string|null;message_id:string|null}>();
+    if (previousSend) {
+      if (previousSend.status === "accepted" || previousSend.status === "delivered") {
+        return json({ ok: true, duplicate: true, threadId: previousSend.thread_id, messageId: previousSend.message_id },202);
+      }
+      return fail("This message is already being processed or has an uncertain delivery result. Check Sent before retrying.",409);
+    }
     const attachmentRows = attachmentIds.length
       ? await env.DB.prepare("SELECT id,object_key,file_name,content_type,size_bytes FROM attachments WHERE user_id=? AND id IN (" + attachmentIds.map(() => "?").join(",") + ") AND message_id IS NULL AND (draft_id IS NULL OR draft_id=?)")
           .bind(userId,...attachmentIds,input.draftId || "").all<{id:string;object_key:string;file_name:string;content_type:string;size_bytes:number}>()
@@ -472,21 +487,6 @@ async function api(request: Request, env: Env): Promise<Response> {
     const messageId = id();
     const rfcMessageId = "<" + messageId + "@hyperproduction.co.za>";
 
-    const stableSendFingerprint = await sha256Hex(JSON.stringify({
-      mailboxId, threadId: input.threadId || "", to, cc, bcc,
-      subject, bodyText, bodyHtml, attachmentIds
-    }));
-    // Draft IDs and caller-supplied keys take precedence. The content fingerprint
-    // makes a transport retry of a non-draft send idempotent as well.
-    const idempotencyKey = userId + ":" + (input.draftId || input.idempotencyKey || stableSendFingerprint);
-    const previousSend = await env.DB.prepare("SELECT status,thread_id,message_id FROM outbox WHERE idempotency_key=?")
-      .bind(idempotencyKey).first<{status:string;thread_id:string|null;message_id:string|null}>();
-    if (previousSend) {
-      if (previousSend.status === "accepted" || previousSend.status === "delivered") {
-        return json({ ok: true, duplicate: true, threadId: previousSend.thread_id, messageId: previousSend.message_id },202);
-      }
-      return fail("This message is already being processed or has an uncertain delivery result. Check Sent before retrying.",409);
-    }
     const outboxId = id();
     await env.DB.prepare("INSERT INTO outbox (id,user_id,mailbox_id,thread_id,idempotency_key,status,created_at,updated_at) VALUES (?,?,?,?,?,'processing',?,?)")
       .bind(outboxId,userId,input.mailboxId,null,idempotencyKey,now,now).run();
