@@ -38,3 +38,5 @@ main::-webkit-scrollbar {
 #hpsaThreadList .empty{padding:56px 20px;text-align:center;color:#5f6368}
 #hpsaThreadList .attachment{display:inline-flex;margin:8px 8px 0 0;padding:8px 12px;border:1px solid #dadce0;border-radius:8px;color:#1967d2;text-decoration:none}
 @media(max-width:640px){#hpsaThreadList .hpsa-row{gap:9px;padding:0 10px}#hpsaThreadList .sender{width:95px}#hpsaThreadList .when{font-size:11px}#hpsaMailboxSelect{max-width:130px}}
+
+.hpsa-logo{width:109px;height:40px;object-fit:contain}
