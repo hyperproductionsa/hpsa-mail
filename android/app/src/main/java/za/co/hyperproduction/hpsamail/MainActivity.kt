@@ -969,8 +969,9 @@ private fun InboxScreen(
             "Important" -> thread.important
             else -> true
         }
-        inFolder && (thread.sender.contains(searchQuery, true) ||
-            thread.subject.contains(searchQuery, true) || thread.snippet.contains(searchQuery, true))
+        inFolder && (selectedFolder != "Drafts" || searchQuery.isBlank() ||
+            thread.sender.contains(searchQuery, true) || thread.subject.contains(searchQuery, true) ||
+            thread.snippet.contains(searchQuery, true))
     }
 
     ModalNavigationDrawer(
@@ -1515,7 +1516,7 @@ private fun ComposeScreen(
     var listActive by remember { mutableStateOf(false) }
 
 
-    LaunchedEffect(selectedMailboxId, selectedRecipients.toList(), cc, bcc, subject, body, uploadedAttachments, currentMode, discarded, sending) {
+    LaunchedEffect(selectedMailboxId, selectedRecipients.toList(), cc, bcc, subject, body, uploadedAttachments, currentMode, discarded, sending, boldActive, italicActive, underlineActive, strikeActive, listActive) {
         if (!discarded && !sending && selectedMailboxId.isNotBlank() && (selectedRecipients.isNotEmpty() || subject.isNotBlank() || body.isNotBlank())) {
             kotlinx.coroutines.delay(900)
             runCatching {
