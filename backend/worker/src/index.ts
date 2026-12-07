@@ -281,6 +281,8 @@ async function api(request: Request, env: Env): Promise<Response> {
       "UPDATE users SET password_salt=?,password_hash=? WHERE id=? AND status='active'"
     ).bind(credential.salt, credential.hash, user.id).run();
     if ((updated.meta?.changes || 0) !== 1) return fail("Password was not changed. Please try again.", 409);
+    // Clear stale login lockouts so the newly issued session and password can be used immediately.
+    await env.DB.prepare("DELETE FROM login_attempts").run();
 
     return json({
       token: await issueToken(user.id, env.AUTH_SECRET),
