@@ -421,15 +421,20 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   if (method === "POST" && path === "/api/send") {
     const input = await body<{ mailboxId: string; threadId?: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; bodyText: string; bodyHtml?: string; draftId?: string; attachmentIds?: string[]; idempotencyKey?: string }>(request);
-    if (!input.to?.length || !input.subject?.trim() && !input.bodyText?.trim()) return fail("Recipients and message content are required");
-    const mailbox = await env.DB.prepare("SELECT email,name FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(input.mailboxId,userId).first<{email:string;name:string}>();
+    const mailboxId = typeof input.mailboxId === "string" ? input.mailboxId : "";
+    const to = Array.isArray(input.to) ? input.to.filter((value): value is string => typeof value === "string").map(value => value.trim()).filter(Boolean) : [];
+    const cc = Array.isArray(input.cc) ? input.cc.filter((value): value is string => typeof value === "string").map(value => value.trim()).filter(Boolean) : [];
+    const bcc = Array.isArray(input.bcc) ? input.bcc.filter((value): value is string => typeof value === "string").map(value => value.trim()).filter(Boolean) : [];
+    const subject = typeof input.subject === "string" ? input.subject : "";
+    const bodyText = typeof input.bodyText === "string" ? input.bodyText : "";
+    const bodyHtml = typeof input.bodyHtml === "string" ? input.bodyHtml : "";
+    if (!mailboxId || !to.length || (!subject.trim() && !bodyText.trim())) return fail("A sender mailbox, at least one recipient, and message content are required");
+    if (to.length + cc.length + bcc.length > 100) return fail("A maximum of 100 recipients is allowed",413);
+    const mailbox = await env.DB.prepare("SELECT email,name FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(mailboxId,userId).first<{email:string;name:string}>();
     if (!mailbox) return fail("Mailbox not found",404);
-    const to = input.to || [];
-    const cc = input.cc || [];
-    const bcc = input.bcc || [];
     const allRecipients = [...to,...cc,...bcc];
     if (allRecipients.some(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return fail("One or more recipient addresses are invalid");
-    const attachmentIds = [...new Set(input.attachmentIds || [])];
+    const attachmentIds = [...new Set((Array.isArray(input.attachmentIds) ? input.attachmentIds : []).filter((value): value is string => typeof value === "string" && value.length > 0))];
     if (attachmentIds.length > 20) return fail("A maximum of 20 attachments is allowed",413);
     const attachmentRows = attachmentIds.length
       ? await env.DB.prepare("SELECT id,object_key,file_name,content_type,size_bytes FROM attachments WHERE user_id=? AND id IN (" + attachmentIds.map(() => "?").join(",") + ") AND message_id IS NULL AND (draft_id IS NULL OR draft_id=?)")
@@ -468,9 +473,8 @@ async function api(request: Request, env: Env): Promise<Response> {
     const rfcMessageId = "<" + messageId + "@hyperproduction.co.za>";
 
     const stableSendFingerprint = await sha256Hex(JSON.stringify({
-      mailboxId: input.mailboxId, threadId: input.threadId || "", to, cc, bcc,
-      subject: input.subject || "", bodyText: input.bodyText || "", bodyHtml: input.bodyHtml || "",
-      attachmentIds
+      mailboxId, threadId: input.threadId || "", to, cc, bcc,
+      subject, bodyText, bodyHtml, attachmentIds
     }));
     // Draft IDs and caller-supplied keys take precedence. The content fingerprint
     // makes a transport retry of a non-draft send idempotent as well.
@@ -488,10 +492,12 @@ async function api(request: Request, env: Env): Promise<Response> {
       .bind(outboxId,userId,input.mailboxId,null,idempotencyKey,now,now).run();
 
     try {
+      await env.DB.prepare("UPDATE outbox SET thread_id=?,message_id=?,provider_message_id=?,updated_at=? WHERE id=?")
+        .bind(threadId,messageId,rfcMessageId,now,outboxId).run();
       await sendViaBrevoSmtp(env, mailbox.email, mailbox.name, to, cc, bcc,
-      input.subject || "(no subject)",
-      input.bodyHtml || input.bodyText.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/\n/g,"<br>"),
-      input.bodyText || "",
+      subject || "(no subject)",
+      bodyHtml || bodyText.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/\n/g,"<br>"),
+      bodyText,
       rfcMessageId,
       threadingHeaders,
       outgoingAttachments);
@@ -502,9 +508,9 @@ async function api(request: Request, env: Env): Promise<Response> {
     }
     await env.DB.batch([
       env.DB.prepare("INSERT INTO threads (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key,updated_at) VALUES (?,?,?,?,?,?,1,1,'sent',?) ON CONFLICT(id) DO UPDATE SET snippet=excluded.snippet,last_message_at=excluded.last_message_at,message_count=threads.message_count+1,updated_at=excluded.updated_at")
-        .bind(threadId,userId,input.mailboxId,input.subject || "(no subject)",(input.bodyText || "").slice(0,180),now,now),
+        .bind(threadId,userId,mailboxId,subject || "(no subject)",bodyText.slice(0,180),now,now),
       env.DB.prepare("INSERT INTO messages (id,user_id,thread_id,mailbox_id,provider_message_id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,sent_at,is_read,headers_json,attachment_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)")
-        .bind(messageId,userId,threadId,input.mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(input.to),JSON.stringify(input.cc||[]),JSON.stringify(input.bcc||[]),input.subject || "",input.bodyText || "",input.bodyHtml || "",now,JSON.stringify({messageId:rfcMessageId,inReplyTo:threadingHeaders.inReplyTo || "",references:threadingHeaders.references}),JSON.stringify(attachmentRows.results.map(row => ({id:row.id,name:row.file_name,contentType:row.content_type,size:row.size_bytes})))),
+        .bind(messageId,userId,threadId,mailboxId,rfcMessageId,mailbox.name,mailbox.email,JSON.stringify(to),JSON.stringify(cc),JSON.stringify(bcc),subject,bodyText,bodyHtml,now,JSON.stringify({messageId:rfcMessageId,inReplyTo:threadingHeaders.inReplyTo || "",references:threadingHeaders.references}),JSON.stringify(attachmentRows.results.map(row => ({id:row.id,name:row.file_name,contentType:row.content_type,size:row.size_bytes})))),
       ...attachmentIds.map(attachmentId => env.DB.prepare("UPDATE attachments SET message_id=?,draft_id=NULL WHERE id=? AND user_id=?").bind(messageId,attachmentId,userId)),
       ...(input.draftId ? [env.DB.prepare("DELETE FROM drafts WHERE id=? AND user_id=?").bind(input.draftId,userId)] : [])
     ]);
@@ -527,6 +533,12 @@ async function api(request: Request, env: Env): Promise<Response> {
     fields.push("updated_at=?"); values.push(new Date().toISOString());
     await env.DB.prepare("UPDATE threads SET "+fields.join(",")+" WHERE id=? AND user_id=?").bind(...values,threadId,userId).run();
     return json({ ok: true });
+  }
+
+  if (method === "GET" && path === "/api/outbox") {
+    const rows = await env.DB.prepare("SELECT id,mailbox_id,thread_id,message_id,provider_message_id,status,attempt_count,last_error,created_at,updated_at,accepted_at FROM outbox WHERE user_id=? AND status NOT IN ('accepted','delivered') ORDER BY created_at DESC LIMIT 100")
+      .bind(userId).all();
+    return json({ items: rows.results });
   }
 
   if (method === "POST" && path === "/api/device-tokens") {
