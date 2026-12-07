@@ -1,16 +1,162 @@
-<!doctype html>
-<html lang="en">
+<!DOCTYPE html>
+<html lang="de">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#000000">
-<title>HPSA Mail</title>
-<script>
-(() => {
-  const page = matchMedia("(max-width: 760px)").matches ? "/mobile.html" : "/desktop.html";
-  location.replace(page);
-})();
-</script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HPSA Mail</title>
+  <link rel="stylesheet" href="style.css" />
 </head>
-<body></body>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo" data-icon="mail" data-icon-size="22"></span>HPSA Mail</div>
+    <div id="status" class="status"></div>
+    <button id="themeBtn" class="icon-btn" title="Farben anpassen" data-icon="palette"></button>
+    <button id="logoutBtn" class="icon-btn" title="Abmelden" data-icon="logout" style="display:none"></button>
+    <button id="composeBtn" class="btn-primary"><span data-icon="compose" data-icon-size="16"></span> Neue Mail</button>
+  </header>
+
+  <main class="layout no-sidebar">
+    <!-- Spalte 1: Ordner -->
+    <nav class="col folders">
+      <select id="accountSelect" class="account-select" title="Konto wählen"></select>
+      <ul id="folderList">
+        <li class="active"><span data-icon="inbox"></span> Posteingang</li>
+      </ul>
+      <button id="smartFolderBtn" class="btn-ghost"><span data-icon="search" data-icon-size="16"></span> Smartes Postfach</button>
+      <button id="refreshBtn" class="btn-ghost"><span data-icon="refresh" data-icon-size="16"></span> Aktualisieren</button>
+    </nav>
+
+    <!-- Spalte 2: Suche + Mailliste + Mailansicht -->
+    <section class="col mailpane">
+      <div class="mailsearch">
+        <span class="mailsearch-ic" data-icon="search" data-icon-size="16"></span>
+        <input id="searchInput" type="search" placeholder="Suchen: Absender, Betreff, Inhalt …" />
+      </div>
+      <div id="mailList" class="maillist">
+        <div class="placeholder">Lade Posteingang …</div>
+      </div>
+      <div id="mailResizer" class="mail-resizer" title="Ziehen, um die Aufteilung zu ändern"><span class="grip"></span></div>
+      <div id="mailView" class="mailview">
+        <div class="placeholder"><span class="big" data-icon="mail" data-icon-size="38"></span>Wähle eine Mail aus der Liste.</div>
+      </div>
+    </section>
+
+
+  </main>
+
+  <!-- Login-Bildschirm -->
+  <div id="loginScreen" class="login-screen hidden">
+    <div class="login-card">
+      <div class="login-logo" data-icon="mail" data-icon-size="34"></div>
+      <h1>HPSA Mail</h1>
+      <p class="login-sub">Sign in to your HPSA Mail account</p>
+      <form id="loginForm">
+        <label>Email address
+          <input id="loginEmail" type="email" autocomplete="username" placeholder="contact@hyperproduction.co.za" required />
+        </label>
+        <label>Password
+          <input id="loginPass" type="password" autocomplete="current-password" placeholder="Your HPSA Mail password" required />
+        </label>
+        <button id="loginSubmit" type="submit" class="btn-primary login-btn"><span data-icon="lock" data-icon-size="16"></span> Anmelden</button>
+        <div id="loginStatus" class="login-status"></div>
+      </form>
+      <details class="login-help">
+        <summary>HPSA Mail sign-in</summary>
+        <ol>
+          <li>Use your HPSA Mail account credentials.</li>
+          <li>Use your HPSA Mail password, not an app password.</li>
+          <li>Enter your HPSA Mail password.</li>
+        </ol>
+        
+      </details>
+    </div>
+  </div>
+
+  <!-- Schreibfenster (frei beweglich, größenveränderbar, minimierbar) -->
+  <div id="composeWindow" class="compose-window">
+    <div class="cw-header" id="cwHeader">
+      <span id="composeTitle">Neue Mail</span>
+      <span id="cwSaveState" class="cw-savestate"></span>
+      <div class="cw-hactions">
+        <button id="cwMin" class="cw-btn" title="Minimieren">–</button>
+        <button id="cwClose" class="cw-btn" title="Schließen">✕</button>
+      </div>
+    </div>
+    <div class="cw-body">
+      <label>An
+        <div class="autocomplete">
+          <input id="cTo" type="text" placeholder="Name oder E-Mail eingeben …" autocomplete="off" />
+          <div id="cToSuggest" class="suggest" style="display:none"></div>
+          <button type="button" id="ccBccToggle" class="ccbcc-toggle">Cc/Bcc</button>
+        </div>
+      </label>
+      <div id="ccBccRow" class="ccbcc-row" style="display:none">
+        <label>Cc <input id="cCc" type="text" placeholder="Kopie an …" /></label>
+        <label>Bcc <input id="cBcc" type="text" placeholder="Blindkopie an …" /></label>
+      </div>
+      <label>Betreff <input id="cSubject" type="text" /></label>
+      <label class="cw-msg">Nachricht <textarea id="cText"></textarea></label>
+      <div class="attach-row">
+        <button type="button" id="cAttachBtn" class="btn-ghost"><span data-icon="upload" data-icon-size="15"></span> Datei anhängen</button>
+        <input id="cFile" type="file" multiple style="display:none" />
+        <span id="cAttachInfo" class="attach-info"></span>
+      </div>
+      <div id="cAttachList" class="attach-list"></div>
+
+      <div class="compose-actions">
+        <button type="button" id="cSend" class="btn-primary">Senden</button>
+      </div>
+      <div id="cStatus" class="compose-status"></div>
+    </div>
+  </div>
+
+  <!-- Minimierter Schreibfenster-Tab (unten) -->
+  <button id="composeTab" class="compose-tab">
+    <span data-icon="compose" data-icon-size="15"></span>
+    <span class="ct-label" id="composeTabLabel">Neue Mail</span>
+    <span class="ct-close" id="composeTabClose" title="Verwerfen">✕</span>
+  </button>
+
+  <!-- Theme-Dialog: 5 Farben anpassen -->
+  <dialog id="themeDialog" class="theme-dialog">
+    <form method="dialog">
+      <h3><span data-icon="palette" data-icon-size="18"></span> Einstellungen</h3>
+      <label class="theme-sig">✍️ Signatur (wird an neue Mails angehängt)
+        <textarea id="sigInput" placeholder="z.B.\nViele Grüße\nMax Mustermann"></textarea>
+      </label>
+      <div class="theme-row">
+        <label>Hintergrund<span class="sub">Grundfläche der App</span></label>
+        <input type="color" id="col-bg" data-var="--bg" />
+      </div>
+      <div class="theme-row">
+        <label>Flächen<span class="sub">Leisten, Karten, Seitenleiste</span></label>
+        <input type="color" id="col-surface" data-var="--surface" />
+      </div>
+      <div class="theme-row">
+        <label>Linien<span class="sub">Rahmen und Trennlinien</span></label>
+        <input type="color" id="col-border" data-var="--border" />
+      </div>
+      <div class="theme-row">
+        <label>Schrift<span class="sub">Textfarbe</span></label>
+        <input type="color" id="col-text" data-var="--text" />
+      </div>
+      <div class="theme-row">
+        <label>Akzent<span class="sub">Knöpfe, Aktives, Links</span></label>
+        <input type="color" id="col-accent" data-var="--accent" />
+      </div>
+      <div class="theme-presets">
+        <button type="button" class="theme-preset" data-preset="dark">Dunkel</button>
+        <button type="button" class="theme-preset" data-preset="midnight">Mitternacht</button>
+        <button type="button" class="theme-preset" data-preset="forest">Wald</button>
+        <button type="button" class="theme-preset" data-preset="light">Hell</button>
+      </div>
+      <div class="compose-actions">
+        <button type="button" id="themeReset" class="btn-ghost">Zurücksetzen</button>
+        <button value="ok" class="btn-primary">Fertig</button>
+      </div>
+    </form>
+  </dialog>
+
+<script src="app.js"></script>
+</body>
 </html>

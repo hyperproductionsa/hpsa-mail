@@ -277,6 +277,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (!mailbox) return fail("Mailbox not found",404);
     const folderFilter = folder === "starred" ? "t.is_starred=1 AND t.is_trashed=0"
       : folder === "important" ? "t.is_important=1 AND t.is_trashed=0"
+      : folder === "archive" ? "t.is_archived=1 AND t.is_trashed=0"
       : folder === "sent" ? "EXISTS (SELECT 1 FROM messages sent_message WHERE sent_message.thread_id=t.id AND sent_message.sent_at IS NOT NULL) AND t.is_trashed=0"
       : folder === "trash" ? "t.is_trashed=1"
       : folder === "spam" ? "t.folder_key='spam' AND t.is_trashed=0"
@@ -364,7 +365,9 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   if (method === "GET" && path === "/api/drafts") {
     const mailboxId = url.searchParams.get("mailboxId") || "";
-    const rows = await env.DB.prepare("SELECT * FROM drafts WHERE user_id=? AND (?='' OR mailbox_id=?) ORDER BY updated_at DESC")
+    const rows = await env.DB.prepare(`SELECT d.*,
+      (SELECT json_group_array(json_object('id',a.id,'name',a.file_name,'size',a.size_bytes,'contentType',a.content_type)) FROM attachments a WHERE a.user_id=d.user_id AND a.draft_id=d.id) AS attachments_json
+      FROM drafts d WHERE d.user_id=? AND (?='' OR d.mailbox_id=?) ORDER BY d.updated_at DESC`)
       .bind(userId,mailboxId,mailboxId).all();
     return json(rows.results);
   }
