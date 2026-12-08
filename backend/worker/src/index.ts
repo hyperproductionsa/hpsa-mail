@@ -572,11 +572,11 @@ async function api(request: Request, env: Env): Promise<Response> {
 
     const outboxId = id();
     await env.DB.prepare("INSERT INTO outbox (id,user_id,mailbox_id,thread_id,idempotency_key,status,created_at,updated_at) VALUES (?,?,?,?,?,'processing',?,?)")
-      .bind(outboxId,userId,input.mailboxId,null,idempotencyKey,now,now).run();
+      .bind(outboxId,userId,mailboxId,null,idempotencyKey,now,now).run();
 
     const outboxPayloadKey = userId + "/outbox/" + outboxId + ".json";
     const recoveryPayload = {
-      userId, mailboxId: input.mailboxId, mailboxEmail: mailbox.email, mailboxName: mailbox.name,
+      userId, mailboxId, mailboxEmail: mailbox.email, mailboxName: mailbox.name,
       threadId, messageId, rfcMessageId, to, cc, bcc, subject, bodyText, bodyHtml,
       threadingHeaders, attachmentIds,
       attachmentMetadata: attachmentRows.results.map(row => ({id:row.id,name:row.file_name,contentType:row.content_type,size:row.size_bytes})),
