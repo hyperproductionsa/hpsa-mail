@@ -583,10 +583,10 @@ async function api(request: Request, env: Env): Promise<Response> {
       draftId: input.draftId || null, createdAt: now
     };
     try {
-      await env.DB.prepare("UPDATE outbox SET thread_id=?,message_id=?,provider_message_id=?,updated_at=? WHERE id=?")
-        .bind(threadId,messageId,rfcMessageId,now,outboxId).run();
       // Keep enough data to rebuild the local Sent record if SMTP succeeds but
       // the subsequent D1 write fails. This is private R2 data, not a public URL.
+      // Do not attach thread_id/message_id to outbox until those parent rows exist:
+      // both columns are foreign keys and the message is created only after SMTP accepts it.
       await env.ATTACHMENTS.put(outboxPayloadKey, JSON.stringify(recoveryPayload), {
         httpMetadata: { contentType: "application/json" },
         customMetadata: { userId, purpose: "outbox-recovery" }
@@ -660,7 +660,12 @@ async function api(request: Request, env: Env): Promise<Response> {
     };
     try { payload = JSON.parse(await payloadObject.text()); }
     catch { return fail("Outbox recovery data is invalid",500); }
-    if (payload.userId !== userId || payload.messageId !== row.message_id || payload.threadId !== row.thread_id) {
+    // A newly sent message can have null links here when SMTP accepted it but
+    // the Sent-record transaction failed. The private recovery payload is then
+    // the source of the pending IDs; reject only conflicting non-null links.
+    if (payload.userId !== userId ||
+        (row.message_id !== null && payload.messageId !== row.message_id) ||
+        (row.thread_id !== null && payload.threadId !== row.thread_id)) {
       return fail("Outbox recovery data does not match this account",409);
     }
     const existingMessage = await env.DB.prepare("SELECT id FROM messages WHERE id=? AND user_id=?")
