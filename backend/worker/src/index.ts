@@ -7,6 +7,7 @@ export interface Env {
   AUTH_SECRET: string;
   BREVO_SMTP_USERNAME?: string;
   BREVO_SMTP_KEY?: string;
+  INTERNAL_SEND_SECRET?: string;
   OWNER_SETUP_SECRET?: string;
   APP_ORIGIN?: string;
   ASSETS: Fetcher;
@@ -340,8 +341,20 @@ async function api(request: Request, env: Env): Promise<Response> {
     return json({ token: await issueToken(user.id, env.AUTH_SECRET), user: { id: user.id, email: user.email, displayName: user.display_name } });
   }
 
-  const userId = await authenticate(request, env);
-  if (!userId) return fail("Authentication required", 401);
+  const internalSend = method === "POST" && path === "/api/internal/send";
+  let userId = "";
+  if (internalSend) {
+    const supplied = request.headers.get("X-HPSA-Mail-Key") || "";
+    if (!env.INTERNAL_SEND_SECRET || !constantTimeEqual(supplied, env.INTERNAL_SEND_SECRET)) {
+      return fail("Service authentication required", 401);
+    }
+    const owner = await env.DB.prepare("SELECT id FROM users WHERE email='contact@hyperproduction.co.za' AND status='active'").first<{id:string}>();
+    if (!owner) return fail("Primary HPSA mailbox account is unavailable", 503);
+    userId = owner.id;
+  } else {
+    userId = await authenticate(request, env) || "";
+    if (!userId) return fail("Authentication required", 401);
+  }
 
   if (method === "GET" && path === "/api/me") {
     const user = await env.DB.prepare("SELECT id,email,display_name,created_at FROM users WHERE id=?").bind(userId).first();
@@ -481,9 +494,17 @@ async function api(request: Request, env: Env): Promise<Response> {
     return json({ ok: true });
   }
 
-  if (method === "POST" && path === "/api/send") {
-    const input = await body<{ mailboxId: string; threadId?: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; bodyText: string; bodyHtml?: string; draftId?: string; attachmentIds?: string[]; idempotencyKey?: string }>(request);
-    const mailboxId = typeof input.mailboxId === "string" ? input.mailboxId : "";
+  if (method === "POST" && (path === "/api/send" || internalSend)) {
+    const input = await body<{ mailboxId?: string; mailboxEmail?: string; threadId?: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; bodyText: string; bodyHtml?: string; draftId?: string; attachmentIds?: string[]; idempotencyKey?: string }>(request);
+    let mailboxId = typeof input.mailboxId === "string" ? input.mailboxId : "";
+    if (internalSend) {
+      const sender = typeof input.mailboxEmail === "string" ? input.mailboxEmail.trim().toLowerCase() : "";
+      if (sender !== "promo@hyperproduction.co.za") return fail("Service sending is restricted to the Promo mailbox", 403);
+      const serviceMailbox = await env.DB.prepare("SELECT id FROM mailboxes WHERE user_id=? AND email=? AND is_enabled=1")
+        .bind(userId, sender).first<{id:string}>();
+      if (!serviceMailbox) return fail("Authorised service mailbox was not found", 404);
+      mailboxId = serviceMailbox.id;
+    }
     const to = Array.isArray(input.to) ? input.to.filter((value): value is string => typeof value === "string").map(value => value.trim()).filter(Boolean) : [];
     const cc = Array.isArray(input.cc) ? input.cc.filter((value): value is string => typeof value === "string").map(value => value.trim()).filter(Boolean) : [];
     const bcc = Array.isArray(input.bcc) ? input.bcc.filter((value): value is string => typeof value === "string").map(value => value.trim()).filter(Boolean) : [];
