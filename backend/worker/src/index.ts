@@ -54,6 +54,71 @@ async function sha256Hex(value: string): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
   return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
 }
+
+type SpamAssessment = { score: number; reasons: string[]; decision: "inbox" | "review" | "spam" };
+
+function assessInboundSpam(
+  email: Awaited<ReturnType<typeof PostalMime.parse>>,
+  fromEmail: string,
+  subject: string,
+  bodyText: string,
+  bodyHtml: string,
+  senderFeedback: string | null
+): SpamAssessment {
+  const reasons: string[] = [];
+  const sender = fromEmail.trim().toLowerCase();
+  const senderDomain = sender.split("@")[1] || "";
+  const content = (subject + "\n" + bodyText + "\n" + bodyHtml.replace(/<[^>]*>/g, " ")).toLowerCase();
+  const headerValues = (name: string) => email.headers.filter(header => header.key === name).map(header => header.value);
+  const replyTo = email.replyTo?.map(address => address.address.toLowerCase()).filter(Boolean) || [];
+  const replyDomains = [...new Set(replyTo.map(address => address.split("@")[1] || ""))];
+  const links = [...bodyHtml.matchAll(/href\s*=\s*["']([^"']+)["']/gi)].map(match => match[1]);
+  const suspiciousExtensions = /\.(?:exe|scr|js|jse|vbs|vbe|cmd|bat|com|ps1|hta)(?:$|[?#])/i;
+  let score = 0;
+
+  if (senderFeedback === "not_spam") return { score: 0, reasons: ["Previously marked not spam by the mailbox owner"], decision: "inbox" };
+  if (senderFeedback === "spam") return { score: 100, reasons: ["Sender was previously reported as spam"], decision: "spam" };
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sender)) {
+    score += 5;
+    reasons.push("Sender address is malformed");
+  }
+  if (replyDomains.some(domain => domain && senderDomain && domain !== senderDomain)) {
+    score += 2;
+    reasons.push("Reply-To domain differs from the sender domain");
+  }
+  if (links.length >= 8) {
+    score += 2;
+    reasons.push("Message contains an unusually large number of links");
+  }
+  if (links.some(link => /(?:bit\.ly|tinyurl\.com|t\.co|is\.gd|cutt\.ly|rb\.gy)\//i.test(link))) {
+    score += 2;
+    reasons.push("Message uses a public URL-shortening service");
+  }
+  if (links.some(link => /^https?:\/\/(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\//i.test(link))) {
+    score += 3;
+    reasons.push("Message links directly to an IP address");
+  }
+  if ((email.attachments || []).some(attachment => suspiciousExtensions.test(attachment.filename || ""))) {
+    score += 5;
+    reasons.push("Message contains an executable or script attachment");
+  }
+
+  const scamPhrases = [
+    /\b(verify your account|confirm your password|account will be suspended)\b/,
+    /\b(claim your prize|you have won|winner notification)\b/,
+    /\b(urgent action required|act immediately|final warning)\b/,
+    /\b(guaranteed returns|risk[- ]free investment|double your money)\b/
+  ];
+  const phraseMatches = scamPhrases.filter(pattern => pattern.test(content)).length;
+  if (phraseMatches) {
+    score += Math.min(phraseMatches * 2, 4);
+    reasons.push("Message contains common credential-theft, prize or investment-scam language");
+  }
+  if (headerValues("list-unsubscribe").length > 0) score = Math.max(0, score - 1);
+  return { score, reasons, decision: score >= 5 ? "spam" : score >= 3 ? "review" : "inbox" };
+}
+
 function b64url(bytes: Uint8Array): string {
   let binary = "";
   bytes.forEach(byte => binary += String.fromCharCode(byte));
@@ -625,8 +690,19 @@ async function api(request: Request, env: Env): Promise<Response> {
     const threadId = routeId(path,"/api/threads/");
     const input = await body<{ isRead?: boolean; isStarred?: boolean; isImportant?: boolean; isArchived?: boolean; isTrashed?: boolean; folderKey?: string }>(request);
     if (input.folderKey !== undefined && !["inbox","sent","spam","trash"].includes(input.folderKey)) return fail("Unsupported folder");
-    const current = await env.DB.prepare("SELECT id FROM threads WHERE id=? AND user_id=?").bind(threadId,userId).first();
+    const current = await env.DB.prepare("SELECT id,folder_key FROM threads WHERE id=? AND user_id=?").bind(threadId,userId).first<{id:string;folder_key:string}>();
     if (!current) return fail("Thread not found",404);
+    const spamFeedback = input.folderKey === "spam" ? "spam"
+      : input.folderKey === "inbox" && current.folder_key === "spam" ? "not_spam" : null;
+    if (spamFeedback) {
+      await env.DB.prepare(`UPDATE messages
+        SET headers_json=json_set(
+          CASE WHEN json_valid(headers_json) THEN headers_json ELSE '{}' END,
+          '$.spamFeedback', ?, '$.spamFeedbackAt', ?
+        )
+        WHERE thread_id=? AND user_id=?`)
+        .bind(spamFeedback, new Date().toISOString(), threadId, userId).run();
+    }
     const fields: string[] = []; const values: unknown[] = [];
     for (const [key,column] of Object.entries({isRead:"is_read",isStarred:"is_starred",isImportant:"is_important",isArchived:"is_archived",isTrashed:"is_trashed",folderKey:"folder_key"})) {
       if (input[key as keyof typeof input] !== undefined) { fields.push(column+"=?"); values.push(input[key as keyof typeof input]); }
@@ -854,11 +930,12 @@ export default {
     // Match only the actual parent Message-ID. Searching every ancestor in
     // References can attach a reply to an arbitrary descendant thread.
     const parent = parentMessageId
-      ? await env.DB.prepare(`SELECT thread_id FROM messages
-          WHERE user_id=? AND mailbox_id=? AND json_extract(headers_json,'$.messageId')=?
+      ? await env.DB.prepare(`SELECT m.thread_id,t.folder_key FROM messages m
+          JOIN threads t ON t.id=m.thread_id
+          WHERE m.user_id=? AND m.mailbox_id=? AND json_extract(m.headers_json,'$.messageId')=?
           ORDER BY COALESCE(sent_at,received_at) DESC LIMIT 1`)
           .bind(mailbox.user_id, mailbox.id, parentMessageId)
-          .first<{thread_id:string}>()
+          .first<{thread_id:string;folder_key:string}>()
       : null;
     const threadId = parent?.thread_id || id();
 
@@ -901,16 +978,33 @@ export default {
     const bodyText = email.text || "";
     const bodyHtml = email.html || "";
     const snippet = (bodyText || bodyHtml.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim().slice(0, 180);
+    const senderFeedbackRow = await env.DB.prepare(`SELECT CASE WHEN json_valid(headers_json)
+        THEN json_extract(headers_json,'$.spamFeedback') ELSE NULL END AS feedback
+      FROM messages
+      WHERE user_id=? AND mailbox_id=? AND lower(from_email)=lower(?)
+        AND CASE WHEN json_valid(headers_json) THEN json_extract(headers_json,'$.spamFeedback') ELSE NULL END IN ('spam','not_spam')
+      ORDER BY COALESCE(received_at,sent_at) DESC LIMIT 1`)
+      .bind(mailbox.user_id, mailbox.id, fromEmail)
+      .first<{feedback:string}>();
+    const spamAssessment = assessInboundSpam(email, fromEmail, subject, bodyText, bodyHtml, senderFeedbackRow?.feedback || null);
+    const destinationFolder = spamAssessment.decision === "spam" || parent?.folder_key === "spam" ? "spam" : "inbox";
+    headers.spamFilter = {
+      version: 1,
+      score: spamAssessment.score,
+      reasons: spamAssessment.reasons,
+      decision: destinationFolder === "spam" ? "spam" : spamAssessment.decision,
+      assessedAt: now
+    };
 
     if (parent) {
       statements.unshift(env.DB.prepare(`UPDATE threads SET
-        subject=?,snippet=?,last_message_at=?,message_count=message_count+1,is_read=0,updated_at=?
-        WHERE id=? AND user_id=? AND mailbox_id=?`).bind(subject, snippet, receivedAt, now, threadId, mailbox.user_id, mailbox.id));
+        subject=?,snippet=?,last_message_at=?,message_count=message_count+1,is_read=0,folder_key=?,updated_at=?
+        WHERE id=? AND user_id=? AND mailbox_id=?`).bind(subject, snippet, receivedAt, destinationFolder, now, threadId, mailbox.user_id, mailbox.id));
     } else {
       statements.unshift(env.DB.prepare(`INSERT INTO threads
         (id,user_id,mailbox_id,subject,snippet,last_message_at,message_count,is_read,folder_key,updated_at)
-        VALUES (?,?,?,?,?,?,1,0,'inbox',?)`).bind(
-          threadId, mailbox.user_id, mailbox.id, subject, snippet, receivedAt, now
+        VALUES (?,?,?,?,?,?,1,0,?,?)`).bind(
+          threadId, mailbox.user_id, mailbox.id, subject, snippet, receivedAt, destinationFolder, now
         ));
     }
 
