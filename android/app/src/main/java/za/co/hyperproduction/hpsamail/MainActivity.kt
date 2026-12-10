@@ -3021,11 +3021,7 @@ private fun MailPlainText(
 private fun NestedQuote(node: QuoteNode, depth: Int = 0, compose: Boolean = false) {
     if (depth >= 8) return
     Column(
-        Modifier.fillMaxWidth().padding(start = when {
-            depth == 0 && compose -> 10.dp
-            depth == 0 -> 0.dp
-            else -> 1.dp
-        })
+        Modifier.fillMaxWidth().padding(start = if (depth == 0) 0.dp else 1.dp)
     ) {
         val senderLabel = node.message.sender.takeIf { it.isNotBlank() }
             ?: node.message.email
