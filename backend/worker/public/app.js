@@ -596,7 +596,7 @@
       const archiveStatus = $("#popArchiveStatus", pop);
       request("/admin/archive-rebuild").then(stats => {
         archiveStatus.textContent = stats.total
-          ? `${stats.completed}/${stats.total} archived messages rebuilt · ${stats.failed} failed`
+          ? `${stats.completed}/${stats.total} archived messages rebuilt · ${stats.failed} failed · ${stats.withoutRaw} without raw archive`
           : "No archived messages found";
       }).catch(() => {});
       archiveButton.addEventListener("click", async () => {
@@ -621,7 +621,7 @@
             });
             rounds++;
           }
-          archiveStatus.textContent = `${result.completed}/${result.total} messages rebuilt · ${result.failed} failed · ${result.recipientRows} recipients · ${result.mailboxMembershipRows} mailbox records`;
+          archiveStatus.textContent = `${result.completed}/${result.total} messages rebuilt · ${result.failed} failed · ${result.withoutRaw} without raw archive · ${result.recipientRows} recipients · ${result.mailboxMembershipRows} mailbox records`;
           if (result.done) notify("Email archive rebuild completed.");
           else notify("Archive rebuild stopped with " + result.failed + " failed messages.", true);
         } catch (error) {
