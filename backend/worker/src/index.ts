@@ -320,6 +320,323 @@ function assessInboundSpam(
   return { score, reasons, decision: score >= 5 ? "spam" : score >= 3 ? "review" : "inbox" };
 }
 
+
+async function sha256HexBytes(value: ArrayBuffer | Uint8Array): Promise<string> {
+  const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function postalRecipientEntries(value: unknown): Array<{ address: string; name: string }> {
+  const list = Array.isArray(value) ? value : value ? [value] : [];
+  const result: Array<{ address: string; name: string }> = [];
+  for (const item of list) {
+    if (item && typeof item === "object" && "group" in item && Array.isArray((item as {group?:unknown}).group)) {
+      result.push(...postalRecipientEntries((item as {group:unknown[]}).group));
+    } else if (item && typeof item === "object" && "address" in item && typeof (item as {address?:unknown}).address === "string") {
+      const address = (item as {address:string}).address.trim();
+      if (address) result.push({ address, name: typeof (item as {name?:unknown}).name === "string" ? (item as {name:string}).name : "" });
+    } else if (typeof item === "string") {
+      for (const address of emailAddresses(item)) result.push({ address, name: "" });
+    }
+  }
+  return result;
+}
+
+function parseJsonObject(value: string | null | undefined): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(value || "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+  } catch { return {}; }
+}
+
+function parseJsonStringArray(value: string | null | undefined): string[] {
+  try {
+    const parsed: unknown = JSON.parse(value || "[]");
+    return Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === "string") : [];
+  } catch { return []; }
+}
+
+function postalReferences(value: unknown): string[] {
+  if (Array.isArray(value)) return value.filter((entry): entry is string => typeof entry === "string" && Boolean(entry.trim()));
+  if (typeof value === "string") return value.split(/\s+/).filter(Boolean);
+  return [];
+}
+
+function attachmentBytes(content: string | ArrayBuffer | Uint8Array, encoding?: string): Uint8Array {
+  if (typeof content === "string") {
+    if (encoding === "base64") return Uint8Array.from(atob(content), char => char.charCodeAt(0));
+    return encoder.encode(content);
+  }
+  if (content instanceof ArrayBuffer) return new Uint8Array(content);
+  return new Uint8Array(content.buffer, content.byteOffset, content.byteLength);
+}
+
+type ArchiveMessageRow = {
+  id: string; user_id: string; mailbox_id: string; thread_id: string; raw_object_key: string;
+  message_id: string | null; in_reply_to: string | null; references_json: string | null;
+  parent_message_id: string | null; from_name: string | null; from_email: string;
+  to_json: string; cc_json: string; bcc_json: string; subject: string;
+  body_text: string; body_html: string; received_at: string | null; sent_at: string | null;
+  headers_json: string | null; attachment_json: string | null; folder_key: string;
+  root_message_id: string | null; participant_json: string | null;
+};
+
+async function rebuildArchivedMessage(env: Env, userId: string, messageId: string): Promise<void> {
+  const row = await env.DB.prepare(
+    "SELECT m.id,m.user_id,m.mailbox_id,m.thread_id,m.raw_object_key,m.message_id,m.in_reply_to,m.references_json,m.parent_message_id," +
+    "m.from_name,m.from_email,m.to_json,m.cc_json,m.bcc_json,m.subject,m.body_text,m.body_html,m.received_at,m.sent_at," +
+    "m.headers_json,m.attachment_json,t.folder_key,t.root_message_id,t.participant_json " +
+    "FROM messages m JOIN threads t ON t.id=m.thread_id WHERE m.id=? AND m.user_id=? AND m.raw_object_key IS NOT NULL"
+  ).bind(messageId, userId).first<ArchiveMessageRow>();
+  if (!row) throw new Error("Message row or raw archive key not found");
+
+  const rawObject = await env.ATTACHMENTS.get(row.raw_object_key);
+  if (!rawObject) throw new Error("Original R2 .eml object is missing: " + row.raw_object_key);
+  const raw = await rawObject.arrayBuffer();
+  const parsed = await PostalMime.parse(raw, { maxNestingDepth: 50, maxPartCount: 1000, maxRfc822NestingDepth: 3 });
+
+  const rawSource = new TextDecoder("utf-8", { fatal: false }).decode(raw);
+  const headerSeparator = rawSource.search(/\r?\n\r?\n/);
+  const rawHeaders = headerSeparator >= 0 ? rawSource.slice(0, headerSeparator) : rawSource;
+  const fingerprint = await sha256HexBytes(raw);
+  const now = new Date().toISOString();
+  const headerFields = parsed.headers || [];
+  const headerValue = (name: string) => headerFields.find(header => header.key.trim().toLowerCase() === name.toLowerCase())?.value || "";
+  const fromEmail = parsed.from?.address || row.from_email || "";
+  const fromName = parsed.from?.name || row.from_name || fromEmail;
+  const subject = parsed.subject || row.subject || "";
+  const bodyText = typeof parsed.text === "string" && parsed.text.length ? parsed.text : row.body_text || "";
+  const bodyHtml = typeof parsed.html === "string" && parsed.html.length ? parsed.html : row.body_html || "";
+  const toEntries = postalRecipientEntries(parsed.to);
+  const ccEntries = postalRecipientEntries(parsed.cc);
+  const bccEntries = postalRecipientEntries(parsed.bcc);
+  const replyToEntries = postalRecipientEntries(parsed.replyTo);
+  if (!toEntries.length) toEntries.push(...postalRecipientEntries(parseJsonStringArray(row.to_json)));
+  if (!ccEntries.length) ccEntries.push(...postalRecipientEntries(parseJsonStringArray(row.cc_json)));
+  if (!bccEntries.length) bccEntries.push(...postalRecipientEntries(parseJsonStringArray(row.bcc_json)));
+  const to = toEntries.map(entry => entry.address);
+  const cc = ccEntries.map(entry => entry.address);
+  const bcc = bccEntries.map(entry => entry.address);
+  const replyTo = replyToEntries.map(entry => entry.address);
+  const messageRfcId = parsed.messageId || headerValue("message-id") || row.message_id || "";
+  const inReplyTo = parsed.inReplyTo || headerValue("in-reply-to") || row.in_reply_to || "";
+  const parsedReferences = postalReferences(parsed.references);
+  const references = parsedReferences.length ? parsedReferences : parseJsonStringArray(row.references_json);
+  const parsedDate = parsed.date && !Number.isNaN(Date.parse(parsed.date)) ? new Date(parsed.date).toISOString() : null;
+  const receivedAt = row.received_at || parsedDate || row.sent_at || now;
+  const authentication = cloudflareMailAuthResults(raw);
+  const spamHeaders = headerFields
+    .filter(header => /spam|spamexperts|proofpoint|authentication-results|received-spf|arc-|cf-spamh|recommended-action|filter-id|originating-ip|authuser|exchange-organization-scl/i.test(header.key.trim()))
+    .map(header => ({ name: header.key.trim(), value: header.value }));
+
+  const headers = parseJsonObject(row.headers_json);
+  headers.messageId = messageRfcId;
+  headers.inReplyTo = inReplyTo;
+  headers.references = references;
+  headers.date = parsed.date || headerValue("date") || receivedAt;
+  headers.replyTo = replyTo;
+  headers.spamSignals = spamHeaders;
+  headers.authentication = authentication;
+  headers.archive = {
+    ...parseJsonObject(JSON.stringify(headers.archive || {})),
+    source: "r2-original-eml", rawHeadersPreserved: true, fingerprint,
+    parser: "postal-mime", rebuiltAt: now, headerCount: headerFields.length,
+    attachmentCount: (parsed.attachments || []).length
+  };
+  if (!headers.spamFilter || typeof headers.spamFilter !== "object") {
+    const feedback = headers.spamFeedback === "spam" || headers.spamFeedback === "not_spam" ? headers.spamFeedback : null;
+    const assessment = assessInboundSpam(parsed, fromEmail, subject, bodyText, bodyHtml, feedback, authentication, null);
+    headers.spamFilter = {
+      version: 1, score: assessment.score, reasons: assessment.reasons,
+      decision: row.folder_key === "spam" ? "spam" : assessment.decision,
+      assessedAt: now, authentication, ai: null, source: "archive-rebuild", reconstructed: true
+    };
+  }
+
+  const attachmentPrefix = row.raw_object_key.replace(/\.eml$/i, "") + "/";
+  const existingAttachments = await env.DB.prepare(
+    "SELECT id,object_key,file_name,content_type,size_bytes FROM attachments WHERE user_id=? AND object_key LIKE ? ORDER BY created_at,id"
+  ).bind(userId, attachmentPrefix + "%").all<{
+    id: string; object_key: string; file_name: string; content_type: string; size_bytes: number;
+  }>();
+  const existingAttachmentRows = existingAttachments.results || [];
+  const storedAttachmentObjects = await env.ATTACHMENTS.list({ prefix: attachmentPrefix, limit: 100 });
+  const existingR2Objects = storedAttachmentObjects.objects || [];
+  const usedAttachmentIds = new Set<string>();
+  const usedObjectKeys = new Set<string>();
+  const attachmentStatements: D1PreparedStatement[] = [];
+  const attachmentMetadata: Array<Record<string, unknown>> = [];
+
+  for (const [index, attachment] of (parsed.attachments || []).entries()) {
+    const rawName = attachment.filename || "attachment-" + (index + 1);
+    const fileName = rawName.replace(/[\\/\u0000-\u001f]/g, "_").slice(0, 255) || "attachment-" + (index + 1);
+    const contentType = /^[A-Za-z0-9.+-]+\/[A-Za-z0-9.+-]+$/.test(attachment.mimeType || "")
+      ? attachment.mimeType : "application/octet-stream";
+    const bytes = attachmentBytes(attachment.content, attachment.encoding);
+    const size = bytes.byteLength;
+    const checksum = await sha256HexBytes(bytes);
+    const existing = existingAttachmentRows.find(item =>
+      !usedAttachmentIds.has(item.id) && item.file_name === fileName &&
+      item.content_type === contentType && Number(item.size_bytes) === size
+    );
+    const stableIdHash = await sha256Hex(row.id + "|" + index + "|" + checksum);
+    const attachmentId = existing?.id || "r2-" + stableIdHash.slice(0, 32);
+    let objectKey = existing?.object_key || "";
+    if (existing) usedAttachmentIds.add(existing.id);
+    if (!objectKey) {
+      const archivedObject = existingR2Objects.find(item =>
+        !usedObjectKeys.has(item.key) && item.size === size && item.customMetadata?.fileName === fileName
+      );
+      objectKey = archivedObject?.key || attachmentPrefix + "rebuild-" + stableIdHash.slice(0, 32);
+    }
+    usedObjectKeys.add(objectKey);
+    if (!await env.ATTACHMENTS.head(objectKey)) {
+      await env.ATTACHMENTS.put(objectKey, bytes, {
+        httpMetadata: { contentType },
+        customMetadata: { userId, fileName, rebuiltFrom: row.raw_object_key }
+      });
+    }
+    const disposition = attachment.disposition || "";
+    const isInline = Boolean(attachment.related || disposition.toLowerCase() === "inline");
+    const metadataJson = JSON.stringify({
+      partIndex: index, related: Boolean(attachment.related), description: attachment.description || "",
+      method: attachment.method || "", rfc822DepthExceeded: Boolean(attachment.rfc822DepthExceeded),
+      encoding: attachment.encoding || "binary"
+    });
+    if (existing) {
+      attachmentStatements.push(env.DB.prepare(
+        "UPDATE attachments SET message_id=?,content_disposition=?,content_id=?,checksum_sha256=?,is_inline=?," +
+        "processing_status='ready',metadata_json=?,size_bytes=?,content_type=?,file_name=? WHERE id=? AND user_id=?"
+      ).bind(row.id, disposition || null, attachment.contentId || null, checksum, isInline ? 1 : 0,
+        metadataJson, size, contentType, fileName, attachmentId, userId));
+    } else {
+      attachmentStatements.push(env.DB.prepare(
+        "INSERT INTO attachments (id,user_id,object_key,file_name,content_type,size_bytes,created_at,message_id," +
+        "content_disposition,content_id,checksum_sha256,is_inline,processing_status,metadata_json) " +
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?, 'ready',?) ON CONFLICT(object_key) DO UPDATE SET " +
+        "message_id=excluded.message_id,content_disposition=excluded.content_disposition,content_id=excluded.content_id," +
+        "checksum_sha256=excluded.checksum_sha256,is_inline=excluded.is_inline,processing_status='ready',metadata_json=excluded.metadata_json"
+      ).bind(attachmentId, userId, objectKey, fileName, contentType, size, now, row.id,
+        disposition || null, attachment.contentId || null, checksum, isInline ? 1 : 0, metadataJson));
+    }
+    attachmentMetadata.push({
+      id: attachmentId, name: fileName, contentType, size, contentDisposition: disposition || null,
+      contentId: attachment.contentId || null, isInline, related: Boolean(attachment.related), checksumSha256: checksum
+    });
+  }
+
+  const existingRecipientRows = await env.DB.prepare(
+    "SELECT recipient_type,email,display_name FROM message_recipients WHERE message_id=?"
+  ).bind(row.id).all<{recipient_type:string;email:string;display_name:string}>();
+  const recipientKeys = new Set((existingRecipientRows.results || []).map(item =>
+    item.recipient_type + "|" + item.email.toLowerCase() + "|" + item.display_name
+  ));
+  const recipientStatements: D1PreparedStatement[] = [];
+  const addRecipients = (type: "to" | "cc" | "bcc" | "reply_to", entries: Array<{address:string;name:string}>) => {
+    entries.forEach((entry, position) => {
+      const address = entry.address.trim();
+      if (!address || !address.includes("@")) return;
+      const key = type + "|" + address.toLowerCase() + "|" + entry.name;
+      if (recipientKeys.has(key)) return;
+      recipientKeys.add(key);
+      recipientStatements.push(env.DB.prepare(
+        "INSERT INTO message_recipients (id,message_id,recipient_type,email,display_name,position,created_at) VALUES (?,?,?,?,?,?,?)"
+      ).bind(id(), row.id, type, address, entry.name || "", position, now));
+    });
+  };
+  addRecipients("to", toEntries);
+  addRecipients("cc", ccEntries);
+  addRecipients("bcc", bccEntries);
+  addRecipients("reply_to", replyToEntries);
+
+  let parentMessageRowId = row.parent_message_id;
+  if (!parentMessageRowId) {
+    const candidates = [...new Set([inReplyTo, ...references.slice().reverse()].filter(Boolean))];
+    for (const candidate of candidates) {
+      const parent = await env.DB.prepare(
+        "SELECT id FROM messages WHERE user_id=? AND mailbox_id=? AND thread_id=? AND message_id=? AND id<>? LIMIT 1"
+      ).bind(userId, row.mailbox_id, row.thread_id, candidate, row.id).first<{id:string}>();
+      if (parent) { parentMessageRowId = parent.id; break; }
+    }
+  }
+
+  const participantRows = await env.DB.prepare(
+    "SELECT from_email,to_json,cc_json,bcc_json FROM messages WHERE user_id=? AND thread_id=?"
+  ).bind(userId, row.thread_id).all<{from_email:string;to_json:string;cc_json:string;bcc_json:string}>();
+  const participants = new Set<string>();
+  for (const item of participantRows.results || []) {
+    if (item.from_email) participants.add(item.from_email.toLowerCase());
+    for (const address of [...parseJsonStringArray(item.to_json), ...parseJsonStringArray(item.cc_json), ...parseJsonStringArray(item.bcc_json)]) {
+      participants.add(address.toLowerCase());
+    }
+  }
+  const participantJson = JSON.stringify([...participants]);
+  const root = await env.DB.prepare(
+    "SELECT id FROM messages WHERE user_id=? AND thread_id=? ORDER BY COALESCE(received_at,sent_at,created_at),id LIMIT 1"
+  ).bind(userId, row.thread_id).first<{id:string}>();
+  const folder = await env.DB.prepare("SELECT id FROM folders WHERE user_id=? AND system_key=? LIMIT 1")
+    .bind(userId, row.folder_key).first<{id:string}>();
+
+  const messageUpdate = env.DB.prepare(
+    "UPDATE messages SET from_name=?,from_email=?,to_json=?,cc_json=?,bcc_json=?,subject=?,body_text=?,body_html=?," +
+    "received_at=COALESCE(received_at,?),headers_json=?,attachment_json=?,raw_object_key=?," +
+    "message_id=COALESCE(message_id,?),in_reply_to=COALESCE(in_reply_to,?),references_json=?," +
+    "parent_message_id=COALESCE(parent_message_id,?),raw_headers=?,mime_version=?,fingerprint=?,ingestion_status='complete' " +
+    "WHERE id=? AND user_id=?"
+  ).bind(fromName, fromEmail, JSON.stringify(to), JSON.stringify(cc), JSON.stringify(bcc), subject,
+    bodyText, bodyHtml, receivedAt, JSON.stringify(headers), JSON.stringify(attachmentMetadata), row.raw_object_key,
+    messageRfcId || null, inReplyTo || null, JSON.stringify(references), parentMessageRowId,
+    rawHeaders, headerValue("mime-version") || null, fingerprint, row.id, userId);
+
+  const threadUpdate = env.DB.prepare(
+    "UPDATE threads SET root_message_id=COALESCE(root_message_id=?)," +
+    "participant_json=CASE WHEN participant_json IS NULL OR participant_json='' OR participant_json='[]' THEN ? ELSE participant_json END," +
+    "snippet=CASE WHEN snippet IS NULL OR snippet='' THEN ? ELSE snippet END WHERE id=? AND user_id=?"
+  ).bind(root?.id || row.id, participantJson,
+    (bodyText || bodyHtml.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim().slice(0, 180), row.thread_id, userId);
+
+  const membershipInsert = env.DB.prepare(
+    "INSERT OR IGNORE INTO mailbox_messages (id,user_id,mailbox_id,message_id,thread_id,folder_id,folder_key,is_read,is_starred,is_important," +
+    "is_archived,is_trashed,received_at,created_at,updated_at) " +
+    "SELECT ?,m.user_id,m.mailbox_id,m.id,m.thread_id,?,t.folder_key,t.is_read,t.is_starred,t.is_important," +
+    "t.is_archived,t.is_trashed,COALESCE(m.received_at,m.sent_at),?,? FROM messages m JOIN threads t ON t.id=m.thread_id " +
+    "WHERE m.id=? AND m.user_id=? AND NOT EXISTS " +
+    "(SELECT 1 FROM mailbox_messages mm WHERE mm.mailbox_id=m.mailbox_id AND mm.message_id=m.id)"
+  ).bind(id(), folder?.id || null, now, now, row.id, userId);
+
+  const jobUpdate = env.DB.prepare(
+    "INSERT INTO ingestion_jobs (id,user_id,mailbox_id,raw_object_key,rfc_message_id,fingerprint,status,attempt_count,next_attempt_at,last_error,created_at,updated_at) " +
+    "VALUES (?,?,?,?,?,?,'complete',1,NULL,NULL,?,?) ON CONFLICT(id) DO UPDATE SET " +
+    "raw_object_key=excluded.raw_object_key,rfc_message_id=excluded.rfc_message_id,fingerprint=excluded.fingerprint," +
+    "status='complete',attempt_count=ingestion_jobs.attempt_count+1,next_attempt_at=NULL,last_error=NULL,updated_at=excluded.updated_at"
+  ).bind(row.id, userId, row.mailbox_id, row.raw_object_key, messageRfcId || null, fingerprint, now, now);
+
+  await env.DB.batch([messageUpdate, ...attachmentStatements, ...recipientStatements, threadUpdate, membershipInsert, jobUpdate]);
+}
+
+async function archiveRebuildStatus(env: Env, userId: string): Promise<Record<string, number | boolean>> {
+  const queries = [
+    "SELECT COUNT(*) AS value FROM messages WHERE user_id=? AND raw_object_key IS NOT NULL",
+    "SELECT COUNT(*) AS value FROM messages WHERE user_id=? AND raw_object_key IS NOT NULL AND ingestion_status='complete'",
+    "SELECT COUNT(*) AS value FROM messages WHERE user_id=? AND raw_object_key IS NOT NULL AND ingestion_status='failed'",
+    "SELECT COUNT(*) AS value FROM messages WHERE user_id=? AND raw_object_key IS NULL",
+    "SELECT COUNT(*) AS value FROM message_recipients r JOIN messages m ON m.id=r.message_id WHERE m.user_id=?",
+    "SELECT COUNT(*) AS value FROM mailbox_messages WHERE user_id=?",
+    "SELECT COUNT(*) AS value FROM attachments WHERE user_id=? AND message_id IS NOT NULL"
+  ];
+  const results = await Promise.all(queries.map(sql => env.DB.prepare(sql).bind(userId).first<{value:number}>()));
+  const values = results.map(result => Number(result?.value || 0));
+  const total = values[0];
+  const completed = values[1];
+  const failed = values[2];
+  return {
+    total, completed, failed, remaining: Math.max(0, total - completed - failed),
+    withoutRaw: values[3], recipientRows: values[4], mailboxMembershipRows: values[5],
+    linkedAttachmentRows: values[6], done: total === completed && failed === 0
+  };
+}
+
 function b64url(bytes: Uint8Array): string {
   let binary = "";
   bytes.forEach(byte => binary += String.fromCharCode(byte));
@@ -621,6 +938,62 @@ async function api(request: Request, env: Env): Promise<Response> {
   } else {
     userId = await authenticate(request, env) || "";
     if (!userId) return fail("Authentication required", 401);
+  }
+
+
+  if ((method === "GET" || method === "POST") && path === "/api/admin/archive-rebuild") {
+    const owner = await env.DB.prepare("SELECT email FROM users WHERE id=? AND status='active'")
+      .bind(userId).first<{email:string}>();
+    if (owner?.email?.toLowerCase() !== "contact@hyperproduction.co.za") {
+      return fail("Archive rebuild is restricted to the primary account", 403);
+    }
+    if (method === "GET") return json(await archiveRebuildStatus(env, userId));
+
+    const input = await body<{action?:string;limit?:number}>(request);
+    if (input.action === "start" || input.action === "retry_failed") {
+      const condition = input.action === "retry_failed" ? "ingestion_status='failed'" : "ingestion_status<>'complete'";
+      await env.DB.prepare("UPDATE messages SET ingestion_status='pending' WHERE user_id=? AND raw_object_key IS NOT NULL AND " + condition)
+        .bind(userId).run();
+      await env.DB.prepare("UPDATE ingestion_jobs SET status='pending',next_attempt_at=NULL,last_error=NULL,updated_at=? WHERE user_id=? AND status IN ('retry','failed')")
+        .bind(new Date().toISOString(), userId).run();
+      return json({ ...(await archiveRebuildStatus(env, userId)), started: true });
+    }
+    if (input.action !== "run") return fail("Use start, run or retry_failed", 400);
+
+    const limit = Math.min(Math.max(Number(input.limit || 8), 1), 12);
+    const pending = await env.DB.prepare(
+      "SELECT id FROM messages WHERE user_id=? AND raw_object_key IS NOT NULL " +
+      "AND ingestion_status IN ('stored','pending','retry','processing') " +
+      "ORDER BY COALESCE(received_at,sent_at,created_at),id LIMIT ?"
+    ).bind(userId, limit).all<{id:string}>();
+    let processed = 0;
+    let failedThisBatch = 0;
+    for (const item of pending.results || []) {
+      const now = new Date().toISOString();
+      await env.DB.prepare("UPDATE messages SET ingestion_status='processing' WHERE id=? AND user_id=?")
+        .bind(item.id, userId).run();
+      try {
+        await rebuildArchivedMessage(env, userId, item.id);
+        processed++;
+      } catch (error) {
+        failedThisBatch++;
+        const message = (error instanceof Error ? error.message : "Archive rebuild failed").slice(0, 1000);
+        const row = await env.DB.prepare("SELECT mailbox_id,raw_object_key,message_id FROM messages WHERE id=? AND user_id=?")
+          .bind(item.id, userId).first<{mailbox_id:string;raw_object_key:string|null;message_id:string|null}>();
+        await env.DB.prepare("UPDATE messages SET ingestion_status='failed' WHERE id=? AND user_id=?")
+          .bind(item.id, userId).run();
+        if (row?.mailbox_id && row.raw_object_key) {
+          await env.DB.prepare(
+            "INSERT INTO ingestion_jobs (id,user_id,mailbox_id,raw_object_key,rfc_message_id,status,attempt_count,last_error,created_at,updated_at) " +
+            "VALUES (?,?,?,?,?,'failed',1,?,?,?) ON CONFLICT(id) DO UPDATE SET status='failed'," +
+            "attempt_count=ingestion_jobs.attempt_count+1,last_error=excluded.last_error,updated_at=excluded.updated_at"
+          ).bind(item.id,userId,row.mailbox_id,row.raw_object_key,row.message_id,message,now,now).run();
+        }
+        console.error(JSON.stringify({event:"archive_rebuild_message_failed",messageId:item.id,error:message}));
+      }
+    }
+    const status = await archiveRebuildStatus(env, userId);
+    return json({ ...status, processed, failedThisBatch, hasMore: status.remaining > 0 });
   }
 
   if (method === "GET" && path === "/api/me") {
