@@ -593,7 +593,7 @@ private fun stripLeadingEmailNoise(value: String): String {
         val before = html
         html = html.trimStart()
             .replace(Regex("""(?is)^<!--.*?-->\s*"""), "")
-            .replace(preheader, "")
+            .let(::removeLeadingPreheader)
             .replace(emptySpacer, "")
             .replace(heightSpacer, "")
             .replace(Regex("""(?is)^(?:<br\s*/?>\s*)+"""), "")
