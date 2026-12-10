@@ -1257,10 +1257,23 @@
 
   function safeEmailDocument(html) {
     const content = sanitizeEmailHtml(html, true);
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"><style>html,body{min-height:100%;margin:0;background:transparent!important;color:#e3e3e3;color-scheme:dark}body{padding:16px;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;overflow-x:auto}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:min(1em,3vw)!important;padding-left:.8em}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}a{color:#8ab4f8;overflow-wrap:anywhere}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:#8ab4f8;font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}[hidden]{display:none!important}</style></head><body><div id="hpsa-email-root">${content}</div></body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"><style>html,body{min-height:100%;margin:0;background:transparent!important;color:#e3e3e3;color-scheme:dark}body{padding:16px;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;overflow-x:auto}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:min(1em,3vw)!important;padding-left:.8em}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}a{color:#8ab4f8;overflow-wrap:anywhere}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:#8ab4f8;font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}[hidden]{display:none!important}</style></head><body><div id="hpsa-email-root">${content}</div></body></html>`;
   }
 
   function applyGmailDarkMode(rootEl) {
+    const view = rootEl.ownerDocument.defaultView;
+    const isLightSurface = (color) => {
+      const match = color && color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+      if (!match || (match[4] !== undefined && Number(match[4]) < 0.8)) return false;
+      const [r, g, b] = [Number(match[1]), Number(match[2]), Number(match[3])];
+      return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 >= 0.8;
+    };
+    rootEl.querySelectorAll('*').forEach((el) => {
+      const style = view.getComputedStyle(el);
+      const parent = el.parentElement;
+      if (!parent || !isLightSurface(style.backgroundColor) || el.style.getPropertyValue('color')) return;
+      if (style.color === view.getComputedStyle(parent).color) el.classList.add('hpsa-light-bg-default-text');
+    });
     rootEl.querySelectorAll('img').forEach((image) => {
       const source = (image.getAttribute('src') || image.getAttribute('data-src') || '').toLowerCase();
       if (!(source.includes('.png') || source.startsWith('data:image/png'))) return;
@@ -1331,7 +1344,10 @@
       if (dark === darkModeApplied) return;
       rootEl.dataset.theme = dark ? 'dark' : 'light';
       if (dark) applyGmailDarkMode(rootEl);
-      else rootEl.querySelectorAll('img.email-dark-logo').forEach((image) => image.classList.remove('email-dark-logo'));
+      else {
+        rootEl.querySelectorAll('img.email-dark-logo').forEach((image) => image.classList.remove('email-dark-logo'));
+        rootEl.querySelectorAll('.hpsa-light-bg-default-text').forEach((el) => el.classList.remove('hpsa-light-bg-default-text'));
+      }
       darkModeApplied = dark;
     };
     rootEl.ownerDocument.defaultView.hpsaSetEmailDarkMode = setDarkMode;
