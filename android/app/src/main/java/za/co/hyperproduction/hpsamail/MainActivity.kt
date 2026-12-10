@@ -2282,7 +2282,10 @@ private fun ThreadScreen(
     onMarkSpam: () -> Unit,
     onDownloadAttachment: (MailAttachment) -> Unit
 ) {
-    val initiallyExpanded = remember(thread) { setOf(thread.messages.lastIndex) }
+    // Thread messages are returned oldest-to-newest; expand the newest message.
+    val initiallyExpanded = remember(thread) {
+        thread.messages.indices.lastOrNull()?.let { setOf(it) } ?: emptySet()
+    }
     var expanded by remember(thread) { mutableStateOf(initiallyExpanded) }
     val dark = MaterialTheme.colorScheme.background == Color.Black
     val quotedLabelColor = if (dark) Color(0xFFC4C7C5) else Color(0xFF444746)
