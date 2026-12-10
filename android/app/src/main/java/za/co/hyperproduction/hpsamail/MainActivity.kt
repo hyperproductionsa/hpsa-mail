@@ -24,6 +24,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.json.JSONArray
@@ -772,8 +773,8 @@ private fun HpsaMailApp(
                     withContext(Dispatchers.IO) {
                         // These independent account requests should not add two network round-trips in series.
                         val accountData = kotlinx.coroutines.coroutineScope {
-                            val profileRequest = kotlinx.coroutines.async { MailApi.me(context) }
-                            val mailboxRequest = kotlinx.coroutines.async { MailApi.mailboxes(context) }
+                            val profileRequest = async { MailApi.me(context) }
+                            val mailboxRequest = async { MailApi.mailboxes(context) }
                             profileRequest.await() to mailboxRequest.await()
                         }
                         val profile = accountData.first
@@ -1792,7 +1793,6 @@ private fun EmailHtmlBody(html: String, dark: Boolean) {
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
                     settings.forceDark = if (dark) android.webkit.WebSettings.FORCE_DARK_ON
                     else android.webkit.WebSettings.FORCE_DARK_OFF
-                    settings.forceDarkStrategy = android.webkit.WebSettings.FORCE_DARK_STRATEGY_USER_AGENT_DARKENING_ONLY
                 }
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
