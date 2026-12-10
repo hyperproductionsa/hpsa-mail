@@ -1047,7 +1047,44 @@
   }
 
   function safeEmailDocument(html) {
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;color:#1f1f1f;background:#ffffff;overflow-wrap:anywhere;margin:16px}img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}a{color:#0b57d0}</style></head><body>${html}</body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><style>html,body{min-height:100%;margin:0;background:transparent!important;color:#f3f3ef;color-scheme:dark}body{padding:16px;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere}img,video{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#a9c7ff}</style></head><body>${html}</body></html>`;
+  }
+
+  function applyEmailDarkMode(frame) {
+    const doc = frame.contentDocument;
+    if (!doc) return;
+    const parseColor = (value) => {
+      const match = String(value || "").match(/^rgba?\(([^)]+)\)$/i);
+      if (!match) return null;
+      const values = match[1].match(/[\d.]+/g)?.map(Number) || [];
+      if (values.length < 3) return null;
+      return { r: values[0], g: values[1], b: values[2], a: values.length > 3 ? values[3] : 1 };
+    };
+    const neutral = (color) => Math.max(color.r, color.g, color.b) - Math.min(color.r, color.g, color.b) < 34;
+    const luminance = (color) => (0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b) / 255;
+
+    doc.querySelectorAll("*").forEach((element) => {
+      const computed = doc.defaultView.getComputedStyle(element);
+      const background = parseColor(computed.backgroundColor);
+      const foreground = parseColor(computed.color);
+      if (background && background.a > 0 && neutral(background)) {
+        const light = luminance(background);
+        if (light > 0.93) {
+          element.style.setProperty("background-color", "transparent", "important");
+        } else if (light > 0.58) {
+          const shade = (channel) => Math.round(channel * 0.2);
+          element.style.setProperty("background-color", `rgb(${shade(background.r)},${shade(background.g)},${shade(background.b)})`, "important");
+        }
+      }
+      if (foreground && neutral(foreground)) {
+        const light = luminance(foreground);
+        if (light < 0.55) {
+          element.style.setProperty("color", "#f3f3ef", "important");
+        } else if (light < 0.74) {
+          element.style.setProperty("color", "#d1d1cd", "important");
+        }
+      }
+    });
   }
 
   function renderThread(data) {
@@ -1231,11 +1268,26 @@
         if (msg.body_html) {
           const frame = document.createElement("iframe");
           frame.className = "email-html";
-          frame.setAttribute("sandbox", "");
+          // Scripts and navigation remain sandboxed; same-origin access lets us
+          // size the frame to its content without a guessed height.
+          frame.setAttribute("sandbox", "allow-same-origin");
           frame.title = "Email HTML content";
-          const estHeight = Math.min(540, Math.max(220, Math.round(msg.body_html.length / 18)));
-          frame.style.height = estHeight + "px";
-          frame.style.resize = "vertical";
+          frame.style.background = "transparent";
+          frame.style.height = "220px";
+          frame.addEventListener("load", () => {
+            const doc = frame.contentDocument;
+            if (!doc) return;
+            applyEmailDarkMode(frame);
+            const measure = () => {
+              const height = Math.max(doc.documentElement?.scrollHeight || 0, doc.body?.scrollHeight || 0);
+              frame.style.height = Math.min(1600, Math.max(180, height + 4)) + "px";
+            };
+            doc.querySelectorAll("img").forEach((image) => image.addEventListener("load", measure));
+            if (typeof ResizeObserver !== "undefined" && doc.body) {
+              new ResizeObserver(measure).observe(doc.body);
+            }
+            measure();
+          });
           frame.srcdoc = safeEmailDocument(msg.body_html);
           bodyWrap.append(frame);
         } else {

@@ -3,6 +3,8 @@ package za.co.hyperproduction.hpsamail
 import android.os.Bundle
 import android.content.Intent
 import android.app.Activity
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -76,6 +78,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -145,7 +148,8 @@ private data class MailMessage(
     val rfcMessageId: String? = null,
     val attachments: List<MailAttachment> = emptyList(),
     val toRecipients: List<String> = emptyList(),
-    val ccRecipients: List<String> = emptyList()
+    val ccRecipients: List<String> = emptyList(),
+    val bodyHtml: String? = null
 )
 
 private data class QuoteNode(
@@ -399,7 +403,8 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
         messagesById[messageId] = MailMessage(sender, from, to, formatMailDate(rawDate),
             body.lineSequence().firstOrNull().orEmpty(), body, Color(0xFF756D18),
             rfcMessageId = messageId.takeIf { it.isNotBlank() }, attachments = attachments,
-            toRecipients = toRecipients, ccRecipients = ccRecipients)
+            toRecipients = toRecipients, ccRecipients = ccRecipients,
+            bodyHtml = bodyHtml.takeIf { it.isNotBlank() })
     }
     val rowByMessageId = parsedRows.mapIndexed { index, row -> messageKey(row, index) to row }.toMap()
     fun buildQuote(messageId: String, visited: Set<String> = emptySet()): QuoteNode? {
@@ -1746,6 +1751,83 @@ private fun InboxScreen(
         }
     }
 }
+private fun emailHtmlDocument(source: String, dark: Boolean): String {
+    val withoutScripts = source
+        .replace(Regex("(?is)<script\\b[^>]*>.*?</script\\s*>"), "")
+        .replace(Regex("(?is)<iframe\\b[^>]*>.*?</iframe\\s*>"), "")
+        .replace(Regex("(?is)<(object|embed)\\b[^>]*>.*?</\\1\\s*>"), "")
+        .replace(Regex("(?is)\\s+on[a-z]+\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)"), "")
+        .replace(Regex("(?is)(href|src)\\s*=\\s*(['\\\"]?)\\s*javascript:[^'\\\"\\s>]*\\2"), "\$1=\"#\"")
+    val head = Regex("(?is)<head\\b[^>]*>(.*?)</head\\s*>").find(withoutScripts)?.groupValues?.get(1).orEmpty()
+    val body = Regex("(?is)<body\\b[^>]*>(.*?)</body\\s*>").find(withoutScripts)?.groupValues?.get(1)
+        ?: withoutScripts
+            .replace(Regex("(?is)<!doctype[^>]*>"), "")
+            .replace(Regex("(?is)</?(html|head|body)\\b[^>]*>"), "")
+    val foreground = if (dark) "#f3f3ef" else "#202124"
+    val colorScheme = if (dark) "dark" else "light"
+    return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="$colorScheme">$head<style>
+        html,body{min-height:100%;margin:0;background:transparent!important;color:$foreground;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;color-scheme:$colorScheme}
+        body{padding:12px}img,video{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+        a{overflow-wrap:anywhere}
+    </style></head><body>$body</body></html>"""
+}
+
+@Composable
+private fun EmailHtmlBody(html: String, dark: Boolean) {
+    val document = remember(html, dark) { emailHtmlDocument(html, dark) }
+    AndroidView(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 520.dp),
+        factory = { context ->
+            WebView(context).apply {
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                settings.javaScriptEnabled = false
+                settings.domStorageEnabled = false
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                settings.setSupportMultipleWindows(false)
+                settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    settings.safeBrowsingEnabled = true
+                }
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    settings.forceDark = if (dark) android.webkit.WebSettings.FORCE_DARK_ON
+                    else android.webkit.WebSettings.FORCE_DARK_OFF
+                    settings.forceDarkStrategy = android.webkit.WebSettings.FORCE_DARK_STRATEGY_USER_AGENT_DARKENING_ONLY
+                }
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView,
+                        request: android.webkit.WebResourceRequest
+                    ): Boolean {
+                        val uri = request.url
+                        val scheme = uri.scheme?.lowercase()
+                        if (scheme == "https" || scheme == "http" || scheme == "mailto") {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                        }
+                        return true
+                    }
+                }
+                loadDataWithBaseURL(null, document, "text/html", "UTF-8", null)
+            }
+        },
+        update = { view ->
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                view.settings.forceDark = if (dark) android.webkit.WebSettings.FORCE_DARK_ON
+                else android.webkit.WebSettings.FORCE_DARK_OFF
+            }
+            if (view.tag != document) {
+                view.tag = document
+                view.loadDataWithBaseURL(null, document, "text/html", "UTF-8", null)
+            }
+        },
+        onRelease = { view ->
+            view.stopLoading()
+            view.loadUrl("about:blank")
+            view.destroy()
+        }
+    )
+}
+
 @Composable
 private fun ThreadScreen(
     thread: MailThread,
@@ -1766,7 +1848,8 @@ private fun ThreadScreen(
         setOf(if (lastSent >= 0) lastSent else thread.messages.lastIndex)
     }
     var expanded by remember(thread) { mutableStateOf(initiallyExpanded) }
-    val quotedLabelColor = if (MaterialTheme.colorScheme.background == Color.Black) Color(0xFFC4C7C5) else Color(0xFF444746)
+    val dark = MaterialTheme.colorScheme.background == Color.Black
+    val quotedLabelColor = if (dark) Color(0xFFC4C7C5) else Color(0xFF444746)
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().height(72.dp).background(MaterialTheme.colorScheme.surface).padding(horizontal = 12.dp),
@@ -1807,10 +1890,14 @@ private fun ThreadScreen(
                 Column(
                     Modifier.fillMaxWidth().clip(tileShape)
                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
-                        .clickable { expanded = if (isExpanded) expanded - index else expanded + index }
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            expanded = if (isExpanded) expanded - index else expanded + index
+                        },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Avatar(message.sender, message.avatar, 38)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
@@ -1825,8 +1912,13 @@ private fun ThreadScreen(
                         }
                     }
                     if (isExpanded) {
-                        Text(message.body, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
-                            fontSize = 14.sp, lineHeight = 22.sp, color = MaterialTheme.colorScheme.onSurface)
+                        val html = message.bodyHtml
+                        if (!html.isNullOrBlank()) {
+                            EmailHtmlBody(html, dark)
+                        } else {
+                            Text(message.body, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
+                                fontSize = 14.sp, lineHeight = 22.sp, color = MaterialTheme.colorScheme.onSurface)
+                        }
                         message.attachments.forEach { attachment ->
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)

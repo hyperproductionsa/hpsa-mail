@@ -1,6 +1,9 @@
 name: Build HPSA Mail Android
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -62,4 +65,4 @@ jobs:
           name: hpsa-mail-release-apk
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7

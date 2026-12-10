@@ -853,7 +853,8 @@ iframe.email-html {
   min-height: 180px;
   border: 0;
   border-radius: 12px;
-  background: #ffffff;
+  background: transparent;
+  color-scheme: dark;
 }
 
 .msg-attachments {
