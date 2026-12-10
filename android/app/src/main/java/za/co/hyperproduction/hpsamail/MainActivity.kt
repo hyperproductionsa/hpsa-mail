@@ -316,14 +316,16 @@ private fun mailThreadFromDraft(row: JSONObject): MailThread {
         unread = false, starred = false, important = false,
         messages = listOf(preview), id = "draft:" + row.optString("id"))
 }
-private fun quoteAsPlainText(node: QuoteNode): String {
+private fun quoteAsPlainText(node: QuoteNode, mode: ComposeMode = ComposeMode.Reply, subject: String = ""): String {
     val sender = node.message.sender.takeIf { it.isNotBlank() && !it.equals(node.message.email, ignoreCase = true) }.orEmpty()
-    val prefix = "> "
     val address = node.message.email.takeIf { it.isNotBlank() }?.let { "${if (sender.isNotBlank()) ", " else ""}<$it>" }.orEmpty()
     val name = listOf(sender, address).filter { it.isNotBlank() }.joinToString("")
-    val attribution = "On ${node.message.attributionDate} $name wrote:"
-    val body = node.message.body.trim().lineSequence().joinToString("\n") { prefix + it }
-    return attribution + "\n" + body
+    return if (mode == ComposeMode.Forward) {
+        "---------- Forwarded message ---------\nFrom: $sender <${node.message.email}>\nDate: ${node.message.attributionDate}\nSubject: $subject\n\n${node.message.body.trim()}"
+    } else {
+        val body = node.message.body.trim().lineSequence().joinToString("\n") { "> $it" }
+        "On ${node.message.attributionDate} $name wrote:\n$body"
+    }
 }
 
 private fun escapeMailHtml(value: String): String = value
@@ -506,15 +508,19 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
     """.trimIndent()
 }
 
-private fun quoteAsHtml(node: QuoteNode): String {
-    val sender = node.message.sender.takeIf { it.isNotBlank() && !it.equals(node.message.email, ignoreCase = true) }.orEmpty()
-    val attribution = "On ${node.message.attributionDate} ${escapeMailHtml(sender)}"
-    val emailLink = node.message.email.takeIf { it.isNotBlank() }?.let {
+private fun quoteAsHtml(node: QuoteNode, mode: ComposeMode = ComposeMode.Reply, subject: String = ""): String {
+    val message = node.message
+    val body = message.bodyHtml?.let(::sanitizeEmailFragment)
+        ?: plainTextAsLinkedHtml(message.body.trim())
+    if (mode == ComposeMode.Forward) {
+        return """<div><br></div><div data-hpsa-forwarded-message="true"><div style="padding-top:8px;border-top:1px solid #333;color:#a4a49b;font-size:13px">---------- Forwarded message ---------<br>From: ${escapeMailHtml(message.sender)} &lt;${escapeMailHtml(message.email)}&gt;<br>Date: ${escapeMailHtml(message.attributionDate)}<br>Subject: ${escapeMailHtml(subject)}</div><div style="margin-top:10px">$body</div></div>"""
+    }
+    val sender = message.sender.takeIf { it.isNotBlank() && !it.equals(message.email, ignoreCase = true) }.orEmpty()
+    val attribution = "On ${message.attributionDate} ${escapeMailHtml(sender)}"
+    val emailLink = message.email.takeIf { it.isNotBlank() }?.let {
         "${if (sender.isNotBlank()) ", " else ""}&lt;<a href=\"mailto:${escapeMailHtml(it)}\">${escapeMailHtml(it)}</a>&gt;"
     }.orEmpty()
-    val body = node.message.bodyHtml?.let(::sanitizeEmailFragment)
-        ?: plainTextAsLinkedHtml(node.message.body.trim())
-    return """<br><div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">${escapeMailHtml(attribution)}${emailLink} wrote:<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:9px;border-left:1px solid #9aa0a6;color:inherit"><div>${body}</div></blockquote></div>"""
+    return """<br><div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">$attribution$emailLink wrote:<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:9px;border-left:1px solid #9aa0a6;color:#a4a49b">$body</blockquote></div>"""
 }
 
 private fun splitQuotedPlainText(value: String): Pair<String, String> {
@@ -1400,7 +1406,10 @@ private fun HpsaMailApp(
                         composeReplyTarget = target ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
                         composeHeaderScrolled = false; composeMode = ComposeMode.ReplyAll; screen = MailScreen.Compose
                     },
-                    onForward = { composeHeaderScrolled = false; composeMode = ComposeMode.Forward; screen = MailScreen.Compose },
+                    onForward = { target ->
+                        composeReplyTarget = target ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
+                        composeHeaderScrolled = false; composeMode = ComposeMode.Forward; screen = MailScreen.Compose
+                    },
                     onDelete = {
                         val threadId = threads.getOrNull(selectedThread)?.id ?: return@ThreadScreen
                         scope.launch {
@@ -1493,25 +1502,27 @@ private fun HpsaMailApp(
                         val own = mailboxes.map { it.email.lowercase() }.toSet()
                         val target = composeReplyTarget ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
                         target?.let { message ->
-                            (message.replyToRecipients.ifEmpty {
-                                if (message.email.lowercase() in own) message.toRecipients else listOf(message.email)
-                            })
-                                .filterNot { it.lowercase() in own }
-                                .joinToString(", ")
+                            if (composeMode == ComposeMode.Reply) {
+                                message.replyToRecipients.ifEmpty { listOf(message.email) }.filter { it.isNotBlank() }.joinToString(", ")
+                            } else {
+                                val replyTargets = message.replyToRecipients.ifEmpty { listOf(message.email) }
+                                val toMap = linkedMapOf<String, String>()
+                                (replyTargets + message.toRecipients).filter { it.isNotBlank() && it.lowercase() !in own }
+                                    .forEach { toMap.putIfAbsent(it.lowercase(), it) }
+                                if (toMap.isEmpty() && message.email.isNotBlank()) toMap[message.email.lowercase()] = message.email
+                                toMap.values.joinToString(", ")
+                            }
                         }.orEmpty()
                     } else "",
                     initialCc = if (composeMode == ComposeMode.ReplyAll) {
                         val own = mailboxes.map { it.email.lowercase() }.toSet()
                         val target = composeReplyTarget ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
                         target?.let { message ->
-                            val replyTargets = message.replyToRecipients.ifEmpty {
-                                if (message.email.lowercase() in own) message.toRecipients else listOf(message.email)
-                            }
-                            val toAddresses = (replyTargets + message.toRecipients)
+                            val replyTargets = message.replyToRecipients.ifEmpty { listOf(message.email) }
+                            val toKeys = (replyTargets + message.toRecipients).filter { it.isNotBlank() && it.lowercase() !in own }
                                 .map { it.lowercase() }.toSet()
-                            (message.toRecipients + message.ccRecipients).filterNot { address ->
-                                address.lowercase() in own || address.lowercase() in toAddresses
-                            }.distinctBy { it.lowercase() }
+                            message.ccRecipients.filter { it.isNotBlank() && it.lowercase() !in own && it.lowercase() !in toKeys }
+                                .distinctBy { it.lowercase() }
                         }.orEmpty()
                     } else emptyList(),
                     initialSubject = if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.subject.orEmpty() else "",
@@ -1531,7 +1542,7 @@ private fun HpsaMailApp(
                                     val recipients = to.split(",").map { it.trim() }.filter { it.isNotBlank() }
                                     val ccRecipients = cc.split(",").map { it.trim() }.filter { it.isNotBlank() }
                                     val bccRecipients = bcc.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                                    MailApi.send(context, selectedMailboxId, recipients, subject, body + (quote?.let { "\n\n" + quoteAsPlainText(it) } ?: ""),
+                                    MailApi.send(context, selectedMailboxId, recipients, subject, body + (quote?.let { "\n\n" + quoteAsPlainText(it, composeMode, threads.getOrNull(selectedThread)?.subject.orEmpty()) } ?: ""),
                                         if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.id else selectedDraft?.optString("thread_id")?.takeIf { it.isNotBlank() },
                                         ccRecipients, bccRecipients,
                                         bodyHtml,
@@ -2246,7 +2257,7 @@ private fun ThreadScreen(
     onArchive: () -> Unit,
     onReply: (MailMessage?) -> Unit,
     onReplyAll: (MailMessage?) -> Unit,
-    onForward: () -> Unit,
+    onForward: (MailMessage?) -> Unit,
     onDelete: () -> Unit,
     onMarkUnread: () -> Unit,
     onMarkSpam: () -> Unit,
@@ -2375,7 +2386,7 @@ private fun ThreadScreen(
                                     DropdownMenuItem(
                                         text = { Text("Forward") },
                                         leadingIcon = { ReplyActionIcon(all = false, mirrored = true) },
-                                        onClick = { messageMenuExpanded = false; onForward() }
+                                        onClick = { messageMenuExpanded = false; onForward(message) }
                                     )
                                 }
                             }
@@ -2397,7 +2408,7 @@ private fun ThreadScreen(
                 Spacer(Modifier.width(8.dp))
                 Text("Reply")
             }
-            OutlinedButton(onClick = onForward, modifier = Modifier.weight(1f),
+            OutlinedButton(onClick = { onForward(null) }, modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(28.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
                 ReplyActionIcon(all = false, mirrored = true)
                 Spacer(Modifier.width(8.dp))
@@ -2518,8 +2529,9 @@ private fun ComposeScreen(
                         cc = cc.split(",").map { it.trim() }.filter { it.isNotBlank() },
                         bcc = bcc.split(",").map { it.trim() }.filter { it.isNotBlank() },
                         subject = subject,
-                        bodyHtml = composeBodyHtml(body, boldActive, italicActive, underlineActive, strikeActive, listActive) + (quote?.let { quoteAsHtml(it) } ?: ""),
-                        bodyText = body + (quote?.let { "\n\n" + quoteAsPlainText(it) } ?: ""),
+                        bodyHtml = composeBodyHtml(body, boldActive, italicActive, underlineActive, strikeActive, listActive) +
+                            (quote?.let { quoteAsHtml(it, currentMode, initialSubject) } ?: ""),
+                        bodyText = body + (quote?.let { "\n\n" + quoteAsPlainText(it, currentMode, initialSubject) } ?: ""),
                         attachments = uploadedAttachments.map { it.first },
                         threadId = threadId
                     )
@@ -2597,7 +2609,7 @@ private fun ComposeScreen(
                         selectedRecipients.joinToString(", ") { it.first }.trim(), cc, bcc, subject.trim(),
                         body.trim(), quote, uploadedAttachments.map { it.first }, draftId,
                         composeBodyHtml(body.trim(), boldActive, italicActive, underlineActive, strikeActive, listActive) +
-                            (quote?.let { quoteAsHtml(it) } ?: "")
+                            (quote?.let { quoteAsHtml(it, currentMode, initialSubject) } ?: "")
                     )
                 },
                 enabled = !sending && !attachmentBusy && selectedRecipients.isNotEmpty() && (body.isNotBlank() || subject.isNotBlank())
