@@ -11,6 +11,7 @@ Cloudflare Worker source for HPSA Mail's browser webmail and Android client.
 - Draft persistence
 - Outbound email through Brevo SMTP Relay (STARTTLS on port 587)
 - Inbound mail through the Worker Email Routing handler
+- Conservative inbound spam scoring with per-sender owner feedback (Report spam / Not spam)
 - Contacts and recipient autocomplete
 - Attachment storage in private R2 objects
 - Device-token registration and incremental sync
@@ -60,7 +61,7 @@ After D1 and R2 are created and the secrets are configured:
 npx wrangler deploy
 ```
 
-Configure the Worker Email Routing destination for the mail domain after deployment. Inbound mail is parsed by PostalMime in the Worker (20 MB maximum raw message size). Each inbound MIME attachment larger than 5 MiB is rejected at SMTP before the message is stored or forwarded. The original RFC 822 message and accepted MIME attachments are stored privately in R2, with message and attachment metadata recorded in D1 before the Gmail forwarding copy is sent. A durable R2 marker prevents routine Email Routing retries from forwarding the same Message-ID to Gmail repeatedly. Outbound attachments are loaded from R2 and sent through Brevo SMTP. The browser clients support authenticated attachment upload, download, and removal of unsent temporary uploads. Uploads are limited to 5 MiB per file, 20 attachments per message, and 20 MiB combined per outgoing message; inbound extraction is capped at 50 attachments per message. The Worker enforces the 5 MiB per-file limit even if a client bypasses its upload validation.
+Configure the Worker Email Routing destination for the mail domain after deployment. Inbound mail is parsed by PostalMime in the Worker (20 MB maximum raw message size). Each inbound MIME attachment larger than 5 MiB is rejected at SMTP before the message is stored or forwarded. The original RFC 822 message and accepted MIME attachments are stored privately in R2, with message and attachment metadata recorded in D1 before the Gmail forwarding copy is sent. Incoming messages receive a conservative rule-based spam assessment using sender/reply-to consistency, suspicious links, executable attachment names, and common scam language. High-confidence matches are filed in Spam; borderline scores are retained in Inbox and recorded as review metadata. Reporting a message as spam or restoring it with Not spam records sender feedback in the existing message metadata, so later messages from that sender follow the latest owner decision. The filter never deletes mail and does not treat sender-supplied Authentication-Results headers as trusted SPF/DKIM/DMARC verification. A durable R2 marker prevents routine Email Routing retries from forwarding the same Message-ID to Gmail repeatedly. Outbound attachments are loaded from R2 and sent through Brevo SMTP. The browser clients support authenticated attachment upload, download, and removal of unsent temporary uploads. Uploads are limited to 5 MiB per file, 20 attachments per message, and 20 MiB combined per outgoing message; inbound extraction is capped at 50 attachments per message. The Worker enforces the 5 MiB per-file limit even if a client bypasses its upload validation.
 
 ## API
 
