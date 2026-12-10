@@ -19,9 +19,12 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -31,6 +34,7 @@ import org.json.JSONArray
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -382,6 +386,67 @@ private fun sanitizeEmailFragment(source: String): String {
     val body = Regex("(?is)<body\\b[^>]*>(.*?)</body\\s*>").find(html)?.groupValues?.get(1)
         ?: html.replace(Regex("(?is)<!doctype[^>]*>|</?(html|head|body)\\b[^>]*>"), "")
     return headStyles + body
+}
+
+private fun adaptDarkEmailColors(source: String): String {
+    fun rgb(value: String): Triple<Int, Int, Int>? {
+        val token = value.trim().lowercase()
+        if (token == "black") return Triple(0, 0, 0)
+        if (token == "white") return Triple(255, 255, 255)
+        if (token.startsWith("#")) {
+            val hex = token.drop(1)
+            val expanded = when (hex.length) {
+                3, 4 -> hex.take(3).map { "$it$it" }.joinToString("")
+                6, 8 -> hex.take(6)
+                else -> return null
+            }
+            return runCatching { Triple(expanded.substring(0, 2).toInt(16), expanded.substring(2, 4).toInt(16), expanded.substring(4, 6).toInt(16)) }.getOrNull()
+        }
+        val channels = Regex("(?i)^rgba?\\(\\s*([0-9.]+)[,\\s]+([0-9.]+)[,\\s]+([0-9.]+)").find(token) ?: return null
+        return Triple(channels.groupValues[1].toDoubleOrNull()?.toInt()?.coerceIn(0, 255) ?: return null,
+            channels.groupValues[2].toDoubleOrNull()?.toInt()?.coerceIn(0, 255) ?: return null,
+            channels.groupValues[3].toDoubleOrNull()?.toInt()?.coerceIn(0, 255) ?: return null)
+    }
+
+    fun mapped(property: String, value: String): String {
+        val channels = rgb(value) ?: return value
+        val luminance = (0.2126 * channels.first + 0.7152 * channels.second + 0.0722 * channels.third) / 255.0
+        if (property.startsWith("background", true)) {
+            if (luminance > 0.93) return "#202124"
+            if (luminance > 0.58) return "rgb(${(channels.first * 0.2).toInt().coerceAtLeast(24)},${(channels.second * 0.2).toInt().coerceAtLeast(24)},${(channels.third * 0.2).toInt().coerceAtLeast(24)})"
+        } else {
+            if (luminance < 0.55) return "#f3f3ef"
+            if (luminance < 0.74) return "#d1d1cd"
+        }
+        return value
+    }
+
+    val colorDeclaration = Regex("(?i)\\b(background(?:-color)?|color)\\s*:\\s*(#[0-9a-f]{3,8}|rgba?\\([^)]*\\)|black|white)(?=$|[\\s;,!])")
+    fun recolorDeclarations(css: String): String = colorDeclaration.replace(css) { match ->
+        "${match.groupValues[1]}:${mapped(match.groupValues[1], match.groupValues[2])}"
+    }
+    val styleRule = Regex("(?is)([^{}]+)\\{([^{}]*)\\}")
+    val backgroundDeclaration = Regex("(?is)\\s*background(?:-color)?\\s*:\\s*[^;]+;?")
+    var result = Regex("(?is)<style\\b[^>]*>.*?</style\\s*>").replace(source) { style ->
+        val openEnd = style.value.indexOf('>') + 1
+        val closeStart = style.value.lastIndexOf("</style", ignoreCase = true)
+        val css = style.value.substring(openEnd, closeStart)
+        val transformed = styleRule.replace(css) { rule ->
+            val selector = rule.groupValues[1]
+            val canvasRule = selector.split(",").all { it.trim().matches(Regex("(?i)(?:html|body)")) }
+            val declarations = if (canvasRule) {
+                backgroundDeclaration.replace(rule.groupValues[2], "")
+            } else recolorDeclarations(rule.groupValues[2])
+            "${rule.groupValues[1]}{$declarations}"
+        }
+        style.value.substring(0, openEnd) + transformed + style.value.substring(closeStart)
+    }
+    result = Regex("(?is)(\\sstyle\\s*=\\s*)(['\"])(.*?)\\2").replace(result) { match ->
+        match.groupValues[1] + match.groupValues[2] + recolorDeclarations(match.groupValues[3]) + match.groupValues[2]
+    }
+    return Regex("(?is)(\\sbgcolor\\s*=\\s*['\"])([^'\"]+)(['\"])").replace(result) { match ->
+        match.groupValues[1] + mapped("background-color", match.groupValues[2]) + match.groupValues[3]
+    }
 }
 
 private fun quoteAsHtml(node: QuoteNode): String {
@@ -1481,6 +1546,26 @@ private fun InboxScreen(
             thread.sender.contains(searchQuery, true) || thread.subject.contains(searchQuery, true) ||
             thread.snippet.contains(searchQuery, true))
     }
+    val folderListState = rememberLazyListState()
+    var composeFabExpanded by remember { mutableStateOf(true) }
+    var previousScrollPosition by remember { mutableStateOf(0 to 0) }
+    LaunchedEffect(folderListState) {
+        snapshotFlow { folderListState.firstVisibleItemIndex to folderListState.firstVisibleItemScrollOffset }
+            .collect { position ->
+                val previous = previousScrollPosition
+                when {
+                    position.first > previous.first || (position.first == previous.first && position.second > previous.second) -> composeFabExpanded = false
+                    position.first < previous.first || (position.first == previous.first && position.second < previous.second) -> composeFabExpanded = true
+                }
+                if (position.first == 0 && position.second == 0) composeFabExpanded = true
+                previousScrollPosition = position
+            }
+    }
+    LaunchedEffect(selectedFolder, searchQuery, activeMailbox?.id) {
+        folderListState.scrollToItem(0)
+        composeFabExpanded = true
+        previousScrollPosition = 0 to 0
+    }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -1817,12 +1902,22 @@ private fun InboxScreen(
                 }
                 LazyColumn(
                     Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    state = folderListState
                 ) {
                     itemsIndexed(visibleThreads) { itemIndex, indexedThread ->
                         val index = indexedThread.first
                         val thread = indexedThread.second
                         val isSelected = index in selected
+                        val swipeAllowed = thread.id?.startsWith("draft:") != true && selected.isEmpty()
+                        var swipeOffset by remember(thread.id) { mutableFloatStateOf(0f) }
+                        val revealDistance = with(androidx.compose.ui.platform.LocalDensity.current) { 76.dp.toPx() }
+                        val animatedSwipeOffset by animateFloatAsState(swipeOffset, label = "folderTileSwipe")
+                        val archiveIconRotation by animateFloatAsState(
+                            if (swipeOffset == 0f) 0f else 360f,
+                            label = "folderArchiveIcon"
+                        )
+                        val swipeLabel = if (selectedFolder == "Archive") "Restore to inbox" else "Archive"
                         val tileShape = when {
                             visibleThreads.size == 1 -> RoundedCornerShape(16.dp)
                             itemIndex == 0 -> RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
@@ -1834,8 +1929,52 @@ private fun InboxScreen(
                             label = "mailTileSelection"
                         )
                         Column(Modifier.fillMaxWidth()) {
-                            Row(
-                                Modifier.fillMaxWidth().clip(tileShape).background(tileColor)
+                            Box(Modifier.fillMaxWidth()) {
+                                Box(Modifier.matchParentSize().clip(tileShape)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)))
+                                if (swipeAllowed && swipeOffset != 0f) {
+                                    Box(
+                                        Modifier.align(if (swipeOffset > 0f) Alignment.CenterStart else Alignment.CenterEnd)
+                                            .padding(horizontal = 12.dp)
+                                            .width(64.dp).height(48.dp)
+                                            .clip(RoundedCornerShape(24.dp))
+                                            .background(MaterialTheme.colorScheme.primary)
+                                            .clickable {
+                                                val id = thread.id
+                                                if (id != null) onBulkArchive(listOf(id))
+                                                swipeOffset = 0f
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            if (selectedFolder == "Archive") Icons.Default.Unarchive else Icons.Default.Archive,
+                                            contentDescription = swipeLabel,
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = archiveIconRotation }
+                                        )
+                                    }
+                                }
+                                Row(
+                                Modifier.fillMaxWidth()
+                                    .graphicsLayer { translationX = animatedSwipeOffset }
+                                    .pointerInput(thread.id, swipeAllowed, revealDistance) {
+                                        detectHorizontalDragGestures(
+                                            onHorizontalDrag = { change, dragAmount ->
+                                                if (swipeAllowed) {
+                                                    change.consume()
+                                                    swipeOffset = (swipeOffset + dragAmount)
+                                                        .coerceIn(-revealDistance * 1.35f, revealDistance * 1.35f)
+                                                }
+                                            },
+                                            onDragEnd = {
+                                                swipeOffset = if (kotlin.math.abs(swipeOffset) > revealDistance * 0.45f) {
+                                                    kotlin.math.sign(swipeOffset) * revealDistance
+                                                } else 0f
+                                            },
+                                            onDragCancel = { swipeOffset = 0f }
+                                        )
+                                    }
+                                    .clip(tileShape).background(tileColor)
                                     .combinedClickable(
                                         onClick = {
                                             if (selected.isNotEmpty()) {
@@ -1848,7 +1987,7 @@ private fun InboxScreen(
                                     )
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.Top
-                            ) {
+                                ) {
                                 Avatar(thread.sender, thread.avatar, 42, isSelected)
                                 Spacer(Modifier.width(14.dp))
                                 Column(Modifier.weight(1f)) {
@@ -1877,35 +2016,56 @@ private fun InboxScreen(
                                         )
                                     }
                                 }
+                                }
                             }
                             if (itemIndex < visibleThreads.lastIndex) Spacer(Modifier.height(4.dp))
                         }
                     }
                 }
             }
-            ExtendedFloatingActionButton(
-                onClick = onCompose,
+            AnimatedContent(
+                targetState = composeFabExpanded,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 86.dp),
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
-            ) {
-                Icon(Icons.Default.Edit, contentDescription = null)
-                Spacer(Modifier.width(10.dp))
-                Text("Compose")
+                label = "composeFabSize"
+            ) { expanded ->
+                if (expanded) {
+                    ExtendedFloatingActionButton(
+                        onClick = onCompose,
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = null)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Compose")
+                    }
+                } else {
+                    FloatingActionButton(
+                        onClick = onCompose,
+                        modifier = Modifier.size(56.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = "Compose")
+                    }
+                }
             }
         }
     }
 }
-private fun emailHtmlDocument(source: String, dark: Boolean): String {
-    val safeSource = sanitizeEmailFragment(source)
+private fun emailHtmlDocument(source: String, dark: Boolean, compose: Boolean = false): String {
+    val sanitizedSource = sanitizeEmailFragment(source)
+    val safeSource = if (dark) adaptDarkEmailColors(sanitizedSource) else sanitizedSource
     val body = safeSource
     val foreground = if (dark) "#f3f3ef" else "#202124"
     val colorScheme = if (dark) "dark" else "light"
     val quotesCollapsed = collapseDeepEmailQuotes(body)
+    val quoteSummary = if (compose) "content:'…';font-size:16px" else "content:'Show quoted text';font-size:12px"
+    val quoteSummaryOpen = if (compose) "content:'…'" else "content:'Hide quoted text'"
     return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="$colorScheme"><style>
         html,body{min-height:100%;margin:0;background:transparent!important;color:$foreground;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;color-scheme:$colorScheme}
         body{padding:12px;overflow-x:auto}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere;word-break:break-word}pre{white-space:pre-wrap;overflow-wrap:anywhere}
-        a{overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:8px!important;padding-left:8px;overflow-wrap:anywhere}.hpsa-trimmed-quote>summary{cursor:pointer;color:inherit;list-style:none;font-size:0}.hpsa-trimmed-quote>summary::-webkit-details-marker{display:none}.hpsa-trimmed-quote>summary::before{content:'Show quoted text';font-size:12px}.hpsa-trimmed-quote[open]>summary::before{content:'Hide quoted text'}
+        a{overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:8px!important;padding-left:8px;overflow-wrap:anywhere}.hpsa-trimmed-quote>summary{cursor:pointer;color:inherit;list-style:none;font-size:0}.hpsa-trimmed-quote>summary::-webkit-details-marker{display:none}.hpsa-trimmed-quote>summary::before{$quoteSummary}.hpsa-trimmed-quote[open]>summary::before{$quoteSummaryOpen}
     </style></head><body>$quotesCollapsed</body></html>"""
 }
 
@@ -1956,8 +2116,8 @@ private fun openEmailLink(context: android.content.Context, value: String): Bool
 }
 
 @Composable
-private fun EmailHtmlBody(html: String, dark: Boolean) {
-    val document = remember(html, dark) { emailHtmlDocument(html, dark) }
+private fun EmailHtmlBody(html: String, dark: Boolean, compose: Boolean = false) {
+    val document = remember(html, dark, compose) { emailHtmlDocument(html, dark, compose) }
     AndroidView(
         modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 520.dp),
         factory = { context ->
@@ -1973,8 +2133,7 @@ private fun EmailHtmlBody(html: String, dark: Boolean) {
                     settings.safeBrowsingEnabled = true
                 }
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                    settings.forceDark = if (dark) android.webkit.WebSettings.FORCE_DARK_ON
-                    else android.webkit.WebSettings.FORCE_DARK_OFF
+                    settings.forceDark = android.webkit.WebSettings.FORCE_DARK_OFF
                 }
                 webViewClient = object : WebViewClient() {
                     @Suppress("DEPRECATION")
@@ -1993,8 +2152,7 @@ private fun EmailHtmlBody(html: String, dark: Boolean) {
         },
         update = { view ->
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                view.settings.forceDark = if (dark) android.webkit.WebSettings.FORCE_DARK_ON
-                else android.webkit.WebSettings.FORCE_DARK_OFF
+                view.settings.forceDark = android.webkit.WebSettings.FORCE_DARK_OFF
             }
             if (view.tag != document) {
                 view.tag = document
@@ -2730,19 +2888,32 @@ private fun RecipientField(label: String, value: String, onValueChange: (String)
 }
 
 @Composable
-private fun PlainMessageBody(value: String, color: Color = MaterialTheme.colorScheme.onSurface) {
+private fun PlainMessageBody(
+    value: String,
+    color: Color = MaterialTheme.colorScheme.onSurface,
+    compose: Boolean = false
+) {
     val (main, quoted) = remember(value) { splitQuotedPlainText(value) }
     var showQuoted by remember(value) { mutableStateOf(false) }
     MailPlainText(main.ifBlank { if (quoted.isBlank()) value else "" },
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp), 14.sp, color)
     if (quoted.isNotBlank()) {
-        TextButton(
-            onClick = { showQuoted = !showQuoted },
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-            modifier = Modifier.padding(start = 4.dp)
-        ) {
-            Text(if (showQuoted) "Hide quoted text" else "Show quoted text",
-                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        if (compose) {
+            IconButton(onClick = { showQuoted = !showQuoted }, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Default.MoreHoriz,
+                    contentDescription = if (showQuoted) "Hide quoted text" else "Show quoted text",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp))
+            }
+        } else {
+            TextButton(
+                onClick = { showQuoted = !showQuoted },
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                modifier = Modifier.padding(start = 4.dp)
+            ) {
+                Text(if (showQuoted) "Hide quoted text" else "Show quoted text",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            }
         }
         if (showQuoted) MailPlainText(quoted, Modifier.fillMaxWidth().padding(start = 8.dp), 12.sp,
             color.copy(alpha = 0.82f))
@@ -2822,7 +2993,11 @@ private fun NestedQuote(node: QuoteNode, depth: Int = 0, compose: Boolean = fals
                     .background(MaterialTheme.colorScheme.outlineVariant)
             )
             Column(Modifier.weight(1f).padding(start = 8.dp, bottom = 8.dp)) {
-                PlainMessageBody(node.message.body, MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!node.message.bodyHtml.isNullOrBlank()) {
+                    EmailHtmlBody(node.message.bodyHtml, MaterialTheme.colorScheme.background == Color.Black, compose)
+                } else {
+                    PlainMessageBody(node.message.body, MaterialTheme.colorScheme.onSurfaceVariant, compose)
+                }
                 if (!node.message.bodyIncludesQuote) node.previous?.let { NestedQuote(it, depth + 1, compose) }
             }
         }

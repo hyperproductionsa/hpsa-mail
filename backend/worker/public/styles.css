@@ -183,6 +183,12 @@ svg {
   color: var(--text-secondary);
 }
 
+#mailSearch::-webkit-search-cancel-button,
+#mailSearch::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 #mailSearch:focus {
   border-color: var(--accent);
   background: #161614;
@@ -1204,6 +1210,18 @@ iframe.email-html {
   border-bottom: 1px solid var(--border-subtle);
 }
 
+.compose-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.compose-mobile-back,
+.compose-mobile-action,
+.compose-mobile-send {
+  display: none;
+}
+
 .compose-header strong {
   font-size: 14px;
   color: var(--text);
@@ -1322,6 +1340,21 @@ iframe.email-html {
 .compose-editor:empty::before {
   content: attr(data-placeholder);
   color: var(--text-muted);
+}
+
+.compose-editor details[data-hpsa-trimmed-quote] > summary {
+  cursor: pointer;
+  list-style: none;
+  font-size: 0;
+}
+
+.compose-editor details[data-hpsa-trimmed-quote] > summary::-webkit-details-marker {
+  display: none;
+}
+
+.compose-editor details[data-hpsa-trimmed-quote] > summary::before {
+  content: "…";
+  font-size: 16px;
 }
 
 .compose-attachments {
@@ -1445,7 +1478,7 @@ iframe.email-html {
     margin: 0;
     border: 0;
     border-radius: 0;
-    padding-bottom: 62px;
+    padding-bottom: 0;
   }
 
   .toolbar {
@@ -1457,6 +1490,32 @@ iframe.email-html {
   .toolbar-right {
     min-width: 0;
     gap: 2px;
+  }
+
+  .list-view .toolbar-left {
+    flex: 1 1 auto;
+  }
+
+  .list-view .folder-heading {
+    order: -1;
+    margin: 0 auto 0 6px;
+  }
+
+  .list-view .checkbox-wrap {
+    order: 1;
+    margin-left: auto;
+  }
+
+  .list-view #refreshBtn {
+    order: 2;
+  }
+
+  .list-view #bulkActions {
+    order: 3;
+  }
+
+  .list-view .toolbar-right {
+    display: none;
   }
 
   .bulk-actions {
@@ -1478,7 +1537,7 @@ iframe.email-html {
   }
 
   .thread-toolbar .toolbar-left {
-    flex: 1 1 auto;
+    flex: 0 0 auto;
     flex-wrap: nowrap;
     gap: 0;
   }
@@ -1500,7 +1559,23 @@ iframe.email-html {
   }
 
   .thread-toolbar .toolbar-right {
-    flex: 0 0 auto;
+    display: flex;
+    flex: 1 1 auto;
+    justify-content: flex-end;
+    margin-left: auto;
+  }
+
+  body.thread-open .topbar,
+  body.thread-open .mobile-nav,
+  body.thread-open .mobile-fab,
+  body.compose-open .topbar,
+  body.compose-open .mobile-nav,
+  body.compose-open .mobile-fab {
+    display: none !important;
+  }
+
+  body.thread-open .main-pane {
+    padding-bottom: 0;
   }
 
   .thread-content {
@@ -1557,37 +1632,13 @@ iframe.email-html {
   }
 
   .mobile-nav {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 80;
-    display: flex;
-    justify-content: space-around;
-    background: var(--bg);
-    border-top: 1px solid var(--border-subtle);
-    padding: 6px 0;
-  }
-
-  .mobile-nav-link {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 2px;
-    font-size: 11px;
-    color: var(--text-secondary);
-    text-decoration: none;
-    padding: 4px 12px;
-  }
-
-  .mobile-nav-link.active {
-    color: var(--accent);
+    display: none !important;
   }
 
   .mobile-fab {
     position: fixed;
     right: 16px;
-    bottom: 72px;
+    bottom: 20px;
     z-index: 85;
     width: 54px;
     height: 54px;
@@ -1616,10 +1667,116 @@ iframe.email-html {
     right: 0;
     left: 0;
     bottom: 0;
+    top: 0;
     width: 100%;
-    max-height: 100vh;
-    height: 100vh;
+    max-height: 100dvh;
+    height: 100dvh;
     border-radius: 0;
     border: 0;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .compose-dock.expanded {
+    right: 0;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    transform: none;
+    width: 100%;
+    height: 100dvh;
+    border-radius: 0;
+  }
+
+  .compose-header {
+    min-height: 64px;
+    flex: 0 0 auto;
+    justify-content: flex-start;
+    gap: 8px;
+    padding: 8px 10px;
+  }
+
+  .compose-mobile-back,
+  .compose-mobile-action {
+    display: inline-flex;
+    flex: 0 0 auto;
+  }
+
+  .compose-mobile-send {
+    display: inline-flex;
+    flex: 0 0 auto;
+    min-height: 38px;
+    align-items: center;
+    justify-content: center;
+    padding: 0 15px;
+    border-radius: 999px;
+  }
+
+  .compose-header > strong {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  #composeExpandBtn,
+  #composeCloseBtn,
+  #composeForm #composeSendBtn,
+  #composeForm #composeAttachBtn {
+    display: none !important;
+  }
+
+  .compose-form {
+    height: calc(100dvh - 64px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .compose-field {
+    min-height: 48px;
+    flex: 0 0 auto;
+    padding: 0 14px;
+  }
+
+  .compose-editor {
+    order: 6;
+    flex: 1 1 auto;
+    min-height: 72px;
+    max-height: none;
+    padding: 12px 14px;
+    overflow-y: auto;
+  }
+
+  .compose-format-bar {
+    order: 7;
+    flex: 0 0 auto;
+    overflow-x: auto;
+    white-space: nowrap;
+    padding: 5px 8px;
+  }
+
+  .compose-attachments {
+    order: 8;
+    max-height: 76px;
+    overflow-y: auto;
+  }
+
+  #composeError {
+    order: 9;
+  }
+
+  .compose-footer {
+    order: 10;
+    flex: 0 0 auto;
+    padding: 8px 12px;
+  }
+
+  .compose-footer-left {
+    gap: 8px;
+  }
+
+  #composeSaveDraftBtn {
+    min-height: 38px;
   }
 }

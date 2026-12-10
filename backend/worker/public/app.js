@@ -247,8 +247,13 @@
     composeDock.className = "compose-dock";
     composeDock.innerHTML = `
       <div class="compose-header">
+        <button id="composeBackBtn" type="button" class="icon-btn compose-mobile-back" aria-label="Back to mail" title="Back">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+        </button>
         <strong id="composeTitle">New message</strong>
-        <div style="display:flex;align-items:center;gap:4px">
+        <div class="compose-header-actions">
+          <button id="composeMobileAttachBtn" type="button" class="icon-btn compose-mobile-action" aria-label="Attach files" title="Attach files">${svgIcon("paperclip")}</button>
+          <button id="composeMobileSendBtn" type="button" class="btn-primary compose-mobile-send">Send</button>
           <button id="composeExpandBtn" type="button" class="icon-btn" aria-label="Expand compose" title="Expand">${svgIcon("expand")}</button>
           <button id="composeCloseBtn" type="button" class="icon-btn" aria-label="Close compose" title="Close">${svgIcon("close")}</button>
         </div>
@@ -327,6 +332,9 @@
 
     // Wire compose events
     $("#composeCloseBtn").addEventListener("click", closeCompose);
+    $("#composeBackBtn").addEventListener("click", closeCompose);
+    $("#composeMobileAttachBtn").addEventListener("click", () => $("#composeFileInput").click());
+    $("#composeMobileSendBtn").addEventListener("click", () => $("#composeForm").requestSubmit());
     $("#composeExpandBtn").addEventListener("click", () => {
       composeDock.classList.toggle("expanded");
     });
@@ -473,6 +481,8 @@
 
   function signOut() {
     clearInterval(state.syncTimer);
+    document.body.classList.remove("thread-open", "compose-open");
+    $("#hpsaCompose")?.classList.remove("open", "expanded");
     localStorage.removeItem(TOKEN_KEY);
     state.token = "";
     state.user = null;
@@ -1014,6 +1024,7 @@
   function closeThreadView(reload = false) {
     $("#threadView").classList.add("hidden");
     $("#listView").classList.remove("hidden");
+    document.body.classList.remove("thread-open");
     state.activeThreadId = "";
     state.currentThread = null;
     if (reload) loadMessages(false, { preserveSelection: true });
@@ -1034,6 +1045,7 @@
       renderThread(data);
       $("#listView").classList.add("hidden");
       $("#threadView").classList.remove("hidden");
+      document.body.classList.add("thread-open");
 
       if (!options.silent && !Number(data.thread.is_read)) {
         await request("/threads/" + encodeURIComponent(id), {
@@ -1173,9 +1185,64 @@
   }
 
   function plainTextAsEmailHtml(value) {
+    const lines = String(value || "").split(/\r?\n/);
     const linked = document.createElement("div");
-    appendLinkedPlainText(linked, value);
+    const quoteStack = [linked];
+    let depth = 0;
+    let pendingDepth = 0;
+    const setDepth = (target) => {
+      while (depth > target) { quoteStack.pop(); depth--; }
+      while (depth < target) {
+        const quote = document.createElement("blockquote");
+        quote.className = "gmail_quote";
+        quote.style.cssText = "margin:8px 0;padding-left:12px;border-left:1px solid #a4a49b";
+        quoteStack[depth].append(quote);
+        quoteStack.push(quote);
+        depth++;
+      }
+    };
+    const appendLine = (line) => {
+      const wrapper = document.createElement("div");
+      if (!line) wrapper.append(document.createElement("br"));
+      else appendLinkedPlainText(wrapper, line);
+      quoteStack[depth].append(wrapper);
+    };
+    lines.forEach((sourceLine) => {
+      const prefix = sourceLine.match(/^\s*((?:>\s*)+)/);
+      const markerDepth = prefix ? (prefix[1].match(/>/g) || []).length : 0;
+      const line = prefix ? sourceLine.slice(prefix[0].length) : sourceLine;
+      if (/^On .{1,240} wrote:\s*$/i.test(line.trim())) {
+        const attributionDepth = markerDepth || pendingDepth || depth;
+        setDepth(attributionDepth);
+        const attribution = document.createElement("div");
+        attribution.className = "gmail_attr";
+        appendLinkedPlainText(attribution, line);
+        quoteStack[depth].append(attribution);
+        pendingDepth = attributionDepth + 1;
+        return;
+      }
+      const targetDepth = markerDepth || pendingDepth || (!sourceLine.trim() ? depth : 0);
+      setDepth(targetDepth);
+      if (markerDepth) pendingDepth = 0;
+      appendLine(line);
+    });
+    setDepth(0);
     return `<div style="white-space:pre-wrap">${linked.innerHTML}</div>`;
+  }
+
+  function composePlainText(root) {
+    const blockTags = new Set(["DIV", "P", "LI", "TR"]);
+    const read = (node) => {
+      if (node.nodeType === Node.TEXT_NODE) return node.nodeValue || "";
+      if (node.nodeType !== Node.ELEMENT_NODE) return "";
+      if (node.tagName === "BR") return "\n";
+      const value = Array.from(node.childNodes).map(read).join("");
+      if (node.tagName === "BLOCKQUOTE") {
+        return value.split("\n").map((line) => `> ${line}`).join("\n");
+      }
+      return blockTags.has(node.tagName) && value && !value.endsWith("\n") ? value + "\n" : value;
+    };
+    return read(root).replace(/\n{3,}/g, "\n\n").trimEnd();
   }
 
   function expandTrimmedQuotes(root) {
@@ -1213,9 +1280,10 @@
       if (background && background.a > 0 && neutral(background)) {
         const light = luminance(background);
         if (light > 0.93) {
-          element.style.setProperty("background-color", "transparent", "important");
+          const isDocumentCanvas = element === doc.body || element === doc.documentElement;
+          element.style.setProperty("background-color", isDocumentCanvas ? "transparent" : "#202124", "important");
         } else if (light > 0.58) {
-          const shade = (channel) => Math.round(channel * 0.2);
+          const shade = (channel) => Math.max(24, Math.round(channel * 0.2));
           element.style.setProperty("background-color", `rgb(${shade(background.r)},${shade(background.g)},${shade(background.b)})`, "important");
         }
       }
@@ -1632,13 +1700,13 @@
 
       const rawSubj = thread.subject || "";
       $("#composeSubject").value = /^re:/i.test(rawSubj) ? rawSubj : "Re: " + rawSubj;
-      const quoted = `<div><br></div><div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">On ${esc(formatFullDate(message.sent_at || message.received_at))}, ${esc(message.from_name || message.from_email || "")} wrote:<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:12px;border-left:2px solid #756d18;color:#a4a49b">${sanitizeEmailHtml(message.body_html || plainTextAsEmailHtml(message.body_text || ""))}</blockquote></div>`;
+      const quoted = `<div><br></div><details data-hpsa-trimmed-quote="true"><summary aria-label="Show quoted text">…</summary><div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">On ${esc(formatFullDate(message.sent_at || message.received_at))}, ${esc(message.from_name || message.from_email || "")} wrote:<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:12px;border-left:2px solid #756d18;color:#a4a49b">${sanitizeEmailHtml(message.body_html || plainTextAsEmailHtml(message.body_text || ""))}</blockquote></div></details>`;
       $("#composeEditor").innerHTML = quoted;
     } else if (mode === "forward" && message && thread) {
       $("#composeTitle").textContent = "Forward";
       const rawSubj = thread.subject || "";
       $("#composeSubject").value = /^fwd:/i.test(rawSubj) ? rawSubj : "Fwd: " + rawSubj;
-      const fwdHeader = `<div><br></div><div style="padding-top:8px;border-top:1px solid #333;color:#a4a49b;font-size:13px">---------- Forwarded message ---------<br>From: ${esc(message.from_name || "")} &lt;${esc(message.from_email || "")}&gt;<br>Date: ${esc(formatFullDate(message.sent_at || message.received_at))}<br>Subject: ${esc(rawSubj)}</div><div style="margin-top:10px">${sanitizeEmailHtml(message.body_html || plainTextAsEmailHtml(message.body_text || ""))}</div>`;
+      const fwdHeader = `<div><br></div><details data-hpsa-trimmed-quote="true"><summary aria-label="Show forwarded message">…</summary><div style="padding-top:8px;border-top:1px solid #333;color:#a4a49b;font-size:13px">---------- Forwarded message ---------<br>From: ${esc(message.from_name || "")} &lt;${esc(message.from_email || "")}&gt;<br>Date: ${esc(formatFullDate(message.sent_at || message.received_at))}<br>Subject: ${esc(rawSubj)}</div><div style="margin-top:10px">${sanitizeEmailHtml(message.body_html || plainTextAsEmailHtml(message.body_text || ""))}</div></details>`;
       $("#composeEditor").innerHTML = fwdHeader;
     } else {
       $("#composeTitle").textContent = "New message";
@@ -1646,6 +1714,7 @@
 
     renderComposeAttachments();
     dock.classList.add("open");
+    document.body.classList.add("compose-open");
     if (mode === "new" || mode === "forward") $("#composeTo").focus();
     else $("#composeEditor").focus();
   }
@@ -1653,6 +1722,7 @@
   function closeCompose() {
     const dock = $("#hpsaCompose");
     dock.classList.remove("open", "expanded");
+    document.body.classList.remove("compose-open");
   }
 
   function renderComposeAttachments() {
@@ -1724,7 +1794,7 @@
     const editor = $("#composeEditor");
     const fullBody = editor.cloneNode(true);
     expandTrimmedQuotes(fullBody);
-    const bodyText = (fullBody.innerText || fullBody.textContent || "").trimEnd();
+    const bodyText = composePlainText(fullBody);
     const bodyHtml = fullBody.innerHTML.trim();
     return {
       mailboxId: $("#composeFrom").value || state.preferredSendMailboxId || state.mailboxes[0]?.id,
@@ -1791,6 +1861,11 @@
 
     btn.disabled = true;
     btn.textContent = "Sending…";
+    const mobileSend = $("#composeMobileSendBtn");
+    if (mobileSend) {
+      mobileSend.disabled = true;
+      mobileSend.textContent = "Sending…";
+    }
     $("#composeError").textContent = "";
     try {
       const sendBody = {
@@ -1819,6 +1894,10 @@
     } finally {
       btn.disabled = false;
       btn.textContent = "Send";
+      if (mobileSend) {
+        mobileSend.disabled = false;
+        mobileSend.textContent = "Send";
+      }
     }
   }
 
