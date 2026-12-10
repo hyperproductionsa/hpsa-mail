@@ -590,10 +590,11 @@ private fun HpsaMailApp() {
     val scheme = if (dark) {
         darkColorScheme(
             primary = accent,
-            onPrimary = Color(0xFF292600),
+            onPrimary = Color.Black,
             secondary = accent,
-            onSecondary = Color(0xFF292600),
+            onSecondary = Color.Black,
             tertiary = HpsaYellow,
+            onTertiary = Color.Black,
             surface = Color(0xFF000000),
             surfaceVariant = Color(0xFF1C1C1C),
             background = Color(0xFF000000)
@@ -605,6 +606,7 @@ private fun HpsaMailApp() {
             secondary = accent,
             onSecondary = Color.White,
             tertiary = HpsaYellowLightMode,
+            onTertiary = Color.Black,
             surface = Color.White,
             surfaceVariant = Color(0xFFF1F3F4),
             background = Color.White
@@ -2374,7 +2376,9 @@ private fun Avatar(name: String, color: Color, size: Int, selected: Boolean = fa
             Icon(Icons.Default.Check, contentDescription = "Selected",
                 tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size((size * 0.55f).dp))
         } else {
-            Text(name.take(1).uppercase(), color = Color.White,
+            val avatarLuminance = color.red * 0.299f + color.green * 0.587f + color.blue * 0.114f
+            val avatarTextColor = if (avatarLuminance > 0.5f) Color.Black else Color.White
+            Text(name.take(1).uppercase(), color = avatarTextColor,
                 fontSize = (size * 0.4f).sp, fontWeight = FontWeight.Medium)
         }
     }
