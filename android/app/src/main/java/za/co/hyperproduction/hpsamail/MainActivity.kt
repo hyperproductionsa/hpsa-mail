@@ -1106,6 +1106,7 @@ private fun InboxScreen(
     onChangePassword: (String, String) -> Unit
 ) {
     var selected by remember { mutableStateOf(setOf<Int>()) }
+    var selectionMoreOpen by remember { mutableStateOf(false) }
     var accountOpen by remember { mutableStateOf(false) }
     var changePasswordOpen by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -1219,6 +1220,30 @@ private fun InboxScreen(
                             enabled = selectedIds.isNotEmpty()
                         ) {
                             Icon(Icons.Default.DeleteOutline, contentDescription = "Delete")
+                        }
+                        Box {
+                            IconButton(onClick = { selectionMoreOpen = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "More selection options")
+                            }
+                            DropdownMenu(
+                                expanded = selectionMoreOpen,
+                                onDismissRequest = { selectionMoreOpen = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Select all") },
+                                    onClick = {
+                                        selected = visibleThreads.map { it.first }.toSet()
+                                        selectionMoreOpen = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Clear selection") },
+                                    onClick = {
+                                        selected = emptySet()
+                                        selectionMoreOpen = false
+                                    }
+                                )
+                            }
                         }
                     } else {
                         IconButton(onClick = { scope.launch { drawerState.open() } }) {
