@@ -846,19 +846,39 @@ private fun HpsaMailApp() {
                                 }.onFailure { authError = it.message ?: "Unable to open draft" }
                             }
                         } else if (threadId != null) {
+                            // Open from the local snapshot immediately; refresh the full thread in the background.
                             scope.launch {
-                                runCatching { withContext(Dispatchers.IO) { MailApi.thread(context, threadId, selectedMailboxId) } }
-                                    .onSuccess { data ->
-                                        threads = threads.toMutableList().also { list ->
-                                            if (index in list.indices) list[index] = mailThreadFromDetail(data).copy(unread = false)
-                                        }
-                                        screen = MailScreen.Thread
-                                        scope.launch {
-                                            runCatching { withContext(Dispatchers.IO) { MailApi.updateThread(context, threadId, isRead = true) } }
-                                                .onFailure { authError = it.message ?: "Unable to mark as read" }
-                                        }
+                                val cachedData = withContext(Dispatchers.IO) {
+                                    MailApi.cachedThread(context, threadId, selectedMailboxId)
+                                }
+                                if (cachedData != null) {
+                                    threads = threads.toMutableList().also { list ->
+                                        if (index in list.indices) list[index] = mailThreadFromDetail(cachedData).copy(unread = false)
                                     }
-                                    .onFailure { authError = it.message ?: "Unable to open message" }
+                                }
+                                screen = MailScreen.Thread
+
+                                runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        MailApi.thread(context, threadId, selectedMailboxId)
+                                    }
+                                }.onSuccess { data ->
+                                    threads = threads.toMutableList().also { list ->
+                                        val currentIndex = list.indexOfFirst { it.id == threadId }
+                                        if (currentIndex >= 0) list[currentIndex] = mailThreadFromDetail(data).copy(unread = false)
+                                    }
+                                    scope.launch {
+                                        runCatching {
+                                            withContext(Dispatchers.IO) {
+                                                MailApi.updateThread(context, threadId, isRead = true)
+                                            }
+                                        }.onFailure { authError = it.message ?: "Unable to mark as read" }
+                                    }
+                                }.onFailure { error ->
+                                    if (cachedData == null) {
+                                        authError = error.message ?: "Unable to load message"
+                                    }
+                                }
                             }
                         } else screen = MailScreen.Thread
                     },
