@@ -617,7 +617,7 @@
             archiveStatus.textContent = `${result.completed}/${result.total} messages rebuilt · ${result.remaining} remaining`;
             result = await request("/admin/archive-rebuild", {
               method: "POST",
-              body: JSON.stringify({ action: "run", limit: 8 })
+              body: JSON.stringify({ action: "run", limit: 4 })
             });
             rounds++;
           }
