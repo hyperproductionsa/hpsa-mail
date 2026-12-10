@@ -946,6 +946,18 @@ private fun HpsaMailApp() {
                                 .onFailure { authError = it.message ?: "Unable to report spam" }
                         }
                     },
+                    onBulkNotSpam = { ids ->
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    ids.forEach { MailApi.updateThread(context, it, isArchived = false, folderKey = "inbox") }
+                                }
+                            }.onSuccess {
+                                threads = threads.filterNot { it.id in ids }
+                                selectedFolder = "Inbox"
+                            }.onFailure { authError = it.message ?: "Unable to restore selected messages" }
+                        }
+                    },
                     onSignOut = {
                         MailApi.clearSession(context)
                         authenticated = false
@@ -1197,6 +1209,7 @@ private fun InboxScreen(
     onBulkNotImportant: (List<String>) -> Unit,
     onBulkMove: (List<String>, String) -> Unit,
     onBulkReportSpam: (List<String>) -> Unit,
+    onBulkNotSpam: (List<String>) -> Unit,
     onSignOut: () -> Unit,
     onChangePassword: (String, String) -> Unit
 ) {
@@ -1349,15 +1362,27 @@ private fun InboxScreen(
                                         selectionMoreOpen = false
                                     }
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("Report spam") },
-                                    leadingIcon = { Icon(Icons.Default.Report, contentDescription = null) },
-                                    onClick = {
-                                        onBulkReportSpam(selectedIds)
-                                        selected = emptySet()
-                                        selectionMoreOpen = false
-                                    }
-                                )
+                                if (selectedFolder == "Spam") {
+                                    DropdownMenuItem(
+                                        text = { Text("Not spam") },
+                                        leadingIcon = { Icon(Icons.Default.Inbox, contentDescription = null) },
+                                        onClick = {
+                                            onBulkNotSpam(selectedIds)
+                                            selected = emptySet()
+                                            selectionMoreOpen = false
+                                        }
+                                    )
+                                } else {
+                                    DropdownMenuItem(
+                                        text = { Text("Report spam") },
+                                        leadingIcon = { Icon(Icons.Default.Report, contentDescription = null) },
+                                        onClick = {
+                                            onBulkReportSpam(selectedIds)
+                                            selected = emptySet()
+                                            selectionMoreOpen = false
+                                        }
+                                    )
+                                }
                                 DropdownMenu(
                                     expanded = moveMenuOpen,
                                     onDismissRequest = { moveMenuOpen = false }
