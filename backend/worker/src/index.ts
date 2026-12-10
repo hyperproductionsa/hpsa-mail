@@ -236,7 +236,7 @@ function b64url(bytes: Uint8Array): string {
   bytes.forEach(byte => binary += String.fromCharCode(byte));
   return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
-function fromB64url(value: string): Uint8Array {
+function fromB64url(value: string): Uint8Array<ArrayBuffer> {
   const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((value.length + 3) % 4);
   return Uint8Array.from(atob(padded), c => c.charCodeAt(0));
 }
@@ -945,6 +945,24 @@ async function api(request: Request, env: Env): Promise<Response> {
   return fail("Route not found",404);
 }
 
+function isPermanentForwardError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error || "");
+  return /permanent|\b5\d\d\b/i.test(message);
+}
+
+function attachmentByteLength(content: string | ArrayBuffer | Uint8Array): number {
+  if (typeof content === "string") return encoder.encode(content).byteLength;
+  return content.byteLength;
+}
+
+function extractEmailAddresses(value: unknown): string[] {
+  if (!value) return [];
+  const list = Array.isArray(value) ? value : [value];
+  return list
+    .map((item: any) => typeof item === "string" ? item : item?.address)
+    .filter((address: unknown): address is string => typeof address === "string" && address.length > 0);
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === "OPTIONS") return cors(request,new Response(null,{status:204}),env);
@@ -965,15 +983,8 @@ export default {
       message.setReject("Message exceeds the 20 MB HPSA Mail inbound limit");
       return;
     }
-    const mailbox = await env.DB.prepare("SELECT id,user_id FROM mailboxes WHERE lower(email)=? AND is_enabled=1")
-      .bind(recipient).first<{id:string;user_id:string}>();
 
-    if (!mailbox) {
-      await message.forward("hyperproductionsa@gmail.com");
-      return;
-    }
-
-    // Read the one-shot stream once; parse before checking the RFC Message-ID.
+    // Read the one-shot stream once; parse before mailbox/duplicate/spam checks.
     const raw = await new Response(message.raw).arrayBuffer();
     const email = await PostalMime.parse(raw, {
       maxNestingDepth: 50,
@@ -981,35 +992,93 @@ export default {
       maxRfc822NestingDepth: 3
     });
     const oversizedAttachment = (email.attachments || []).find(
-      attachment => attachment.content.byteLength > MAX_ATTACHMENT_SIZE
+      attachment => attachmentByteLength(attachment.content) > MAX_ATTACHMENT_SIZE
     );
     if (oversizedAttachment) {
       message.setReject("An attachment exceeds the 5 MB HPSA Mail limit");
       return;
     }
+
     const inboundMessageId = email.messageId || message.headers.get("message-id") || "";
     const inboundFromEmail = email.from?.address || message.from;
+    const subject = email.subject || message.headers.get("subject") || "(no subject)";
+    const bodyText = email.text || "";
+    const bodyHtml = email.html || "";
+    const authentication = cloudflareMailAuthResults(raw);
 
-    // Persist locally before forwarding. If Gmail forwarding fails, Email Routing
-    // can retry; the duplicate path below then retries only the missing forward.
+    const safeForwardToGmail = async (markerKey = ""): Promise<void> => {
+      if (markerKey && await env.ATTACHMENTS.head(markerKey)) return;
+      try {
+        await message.forward("hyperproductionsa@gmail.com");
+        if (markerKey) {
+          await env.ATTACHMENTS.put(markerKey, "forwarded", {
+            httpMetadata: { contentType: "text/plain" },
+            customMetadata: { recipient, purpose: "inbound-forward-marker" }
+          });
+        }
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : "unknown";
+        console.warn(JSON.stringify({
+          event: "gmail_forward_failed",
+          recipient,
+          from: inboundFromEmail,
+          messageId: inboundMessageId,
+          permanent: isPermanentForwardError(error),
+          message: errorMessage
+        }));
+        if (isPermanentForwardError(error)) {
+          if (markerKey) {
+            await env.ATTACHMENTS.put(markerKey, "permanent-error", {
+              httpMetadata: { contentType: "text/plain" },
+              customMetadata: { recipient, purpose: "inbound-forward-marker" }
+            }).catch(() => {});
+          }
+          return;
+        }
+        throw error;
+      }
+    };
+
+    const mailbox = await env.DB.prepare("SELECT id,user_id FROM mailboxes WHERE lower(email)=? AND is_enabled=1")
+      .bind(recipient).first<{id:string;user_id:string}>();
+
+    if (!mailbox) {
+      const aiAssessment = await assessWithWorkersAI(env, subject, inboundFromEmail, bodyText, bodyHtml);
+      const spamAssessment = assessInboundSpam(
+        email, inboundFromEmail, subject, bodyText, bodyHtml,
+        null, authentication, aiAssessment
+      );
+      if (spamAssessment.decision === "spam") {
+        console.log(JSON.stringify({
+          event: "inbound_catchall_spam_rejected",
+          recipient,
+          from: inboundFromEmail,
+          score: spamAssessment.score,
+          reasons: spamAssessment.reasons
+        }));
+        message.setReject("Message rejected as unsolicited mail");
+        return;
+      }
+      await safeForwardToGmail();
+      return;
+    }
+
+    // Persist locally before forwarding. If Gmail forwarding fails transiently,
+    // Email Routing can retry; permanent 5xx rejections and spam are not retried.
     const forwardMarkerKey = inboundMessageId
       ? mailbox.user_id + "/inbound-forwarded/" + await sha256Hex(mailbox.id + "|" + inboundFromEmail.toLowerCase() + "|" + inboundMessageId)
       : "";
-    const forwardGmailCopy = async (): Promise<void> => {
-      if (forwardMarkerKey && await env.ATTACHMENTS.head(forwardMarkerKey)) return;
-      await message.forward("hyperproductionsa@gmail.com");
-      if (forwardMarkerKey) {
-        await env.ATTACHMENTS.put(forwardMarkerKey, "forwarded", {
-          httpMetadata: { contentType: "text/plain" },
-          customMetadata: { userId: mailbox.user_id, purpose: "inbound-forward-marker" }
-        });
-      }
-    };
     if (inboundMessageId) {
-      const duplicate = await env.DB.prepare("SELECT id FROM messages WHERE mailbox_id=? AND lower(from_email)=lower(?) AND json_extract(headers_json,'$.messageId')=? LIMIT 1")
-        .bind(mailbox.id,inboundFromEmail,inboundMessageId).first();
+      const duplicate = await env.DB.prepare(`SELECT m.id, t.folder_key,
+          CASE WHEN json_valid(m.headers_json) THEN json_extract(m.headers_json,'$.spamFilter.decision') ELSE NULL END AS spam_decision
+        FROM messages m
+        LEFT JOIN threads t ON t.id=m.thread_id
+        WHERE m.mailbox_id=? AND lower(m.from_email)=lower(?) AND json_extract(m.headers_json,'$.messageId')=? LIMIT 1`)
+        .bind(mailbox.id,inboundFromEmail,inboundMessageId).first<{id:string;folder_key:string|null;spam_decision:string|null}>();
       if (duplicate) {
-        await forwardGmailCopy();
+        if (duplicate.folder_key !== "spam" && duplicate.spam_decision !== "spam") {
+          await safeForwardToGmail(forwardMarkerKey);
+        }
         return;
       }
     }
@@ -1025,18 +1094,11 @@ export default {
       httpMetadata: { contentType: "message/rfc822" }
     });
 
-    const subject = email.subject || message.headers.get("subject") || "(no subject)";
     const fromEmail = inboundFromEmail;
     const fromName = email.from?.name || fromEmail;
-    const addresses = (value: unknown): string[] => {
-      if (!value) return [];
-      const list = Array.isArray(value) ? value : [value];
-      return list.map((item: any) => typeof item === "string" ? item : item?.address)
-        .filter((address: unknown): address is string => typeof address === "string" && address.length > 0);
-    };
-    const to = addresses(email.to);
-    const cc = addresses(email.cc);
-    const bcc = addresses(email.bcc);
+    const to = extractEmailAddresses(email.to);
+    const cc = extractEmailAddresses(email.cc);
+    const bcc = extractEmailAddresses(email.bcc);
     if (!to.includes(recipient)) to.push(recipient);
 
     const references = Array.isArray(email.references)
@@ -1063,7 +1125,7 @@ export default {
       const contentType = attachment.mimeType || "application/octet-stream";
       const objectKey = mailbox.user_id + "/inbound/" + messageId + "/" + attachmentId;
       const content = attachment.content;
-      const size = content.byteLength;
+      const size = attachmentByteLength(content);
       try {
         await env.ATTACHMENTS.put(objectKey, content, {
           httpMetadata: { contentType },
@@ -1084,15 +1146,13 @@ export default {
         ));
     }
 
-    const headers = {
+    const headers: Record<string, unknown> = {
       messageId: inboundMessageId,
       inReplyTo: email.inReplyTo || "",
       references,
       date: email.date || "",
       replyTo: ""
     };
-    const bodyText = email.text || "";
-    const bodyHtml = email.html || "";
     const snippet = (bodyText || bodyHtml.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim().slice(0, 180);
     const senderFeedbackRow = await env.DB.prepare(`SELECT CASE WHEN json_valid(headers_json)
         THEN json_extract(headers_json,'$.spamFeedback') ELSE NULL END AS feedback
@@ -1102,7 +1162,6 @@ export default {
       ORDER BY COALESCE(received_at,sent_at) DESC LIMIT 1`)
       .bind(mailbox.user_id, mailbox.id, fromEmail)
       .first<{feedback:string}>();
-    const authentication = cloudflareMailAuthResults(raw);
     const aiAssessment = senderFeedbackRow?.feedback
       ? null
       : await assessWithWorkersAI(env, subject, fromEmail, bodyText, bodyHtml);
@@ -1161,6 +1220,8 @@ export default {
       })));
       throw error;
     }
-    await forwardGmailCopy();
+    if (destinationFolder !== "spam") {
+      await safeForwardToGmail(forwardMarkerKey);
+    }
   }
 };
