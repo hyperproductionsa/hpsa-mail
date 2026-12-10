@@ -23,6 +23,24 @@ const encoder = new TextEncoder();
 const MAX_ATTACHMENT_SIZE = 5 * 1024 * 1024;
 let fcmAccessToken: { value: string; expiresAt: number } | null = null;
 
+function emailAddresses(value: unknown): string[] {
+  const values = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+  const found = values.flatMap(item => {
+    if (typeof item === "string") return item.match(/[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?)+/gi) || [];
+    if (item && typeof item === "object" && "address" in item && typeof item.address === "string") return [item.address];
+    return [];
+  });
+  return [...new Map(found.map(address => [address.toLowerCase(), address])).values()];
+}
+
+function storedReplyTo(headersJson: string | null | undefined): string[] {
+  try {
+    const headers = JSON.parse(headersJson || "{}") as Record<string, unknown>;
+    const key = Object.keys(headers).find(name => name.toLowerCase() === "replyto" || name.toLowerCase() === "reply-to");
+    return emailAddresses(key ? headers[key] : undefined);
+  } catch { return []; }
+}
+
 async function getFcmAccessToken(env: Env): Promise<string> {
   if (!env.FIREBASE_CLIENT_EMAIL || !env.FIREBASE_PRIVATE_KEY || !env.FIREBASE_PROJECT_ID) {
     throw new Error("FCM is not configured");
@@ -658,8 +676,11 @@ async function api(request: Request, env: Env): Promise<Response> {
     const thread = await env.DB.prepare("SELECT * FROM threads WHERE id=? AND user_id=? AND (?='' OR mailbox_id=?)").bind(threadId, userId, mailboxId, mailboxId).first();
     if (!thread) return fail("Thread not found", 404);
     const messages = await env.DB.prepare("SELECT id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,received_at,sent_at,is_read,headers_json,attachment_json,provider_message_id FROM messages WHERE thread_id=? AND user_id=? ORDER BY COALESCE(sent_at,received_at)")
-      .bind(threadId, userId).all();
-    return json({ thread, messages: messages.results });
+      .bind(threadId, userId).all<Record<string, unknown> & {headers_json: string | null}>();
+    return json({ thread, messages: messages.results.map(message => ({
+      ...message,
+      reply_to_json: JSON.stringify(storedReplyTo(message.headers_json))
+    })) });
   }
 
   if (method === "GET" && path === "/api/contacts") {
@@ -1234,7 +1255,10 @@ export default {
       inReplyTo: email.inReplyTo || "",
       references,
       date: email.date || "",
-      replyTo: (email.replyTo || []).map(address => address.address.toLowerCase()).filter(Boolean)
+      replyTo: emailAddresses([
+        ...(email.replyTo || []).map(address => address.address),
+        ...email.headers.filter(header => header.key.toLowerCase() === "reply-to").map(header => header.value)
+      ])
     };
     const snippet = (bodyText || bodyHtml.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim().slice(0, 180);
     const senderFeedbackRow = await env.DB.prepare(`SELECT CASE WHEN json_valid(headers_json)

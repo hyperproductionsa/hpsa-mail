@@ -469,6 +469,14 @@ svg {
   color: var(--accent);
 }
 
+.icon-btn.is-loading svg {
+  animation: mail-icon-spin 0.9s linear infinite;
+}
+
+@keyframes mail-icon-spin {
+  to { transform: rotate(360deg); }
+}
+
 .checkbox-wrap {
   display: inline-flex;
   align-items: center;

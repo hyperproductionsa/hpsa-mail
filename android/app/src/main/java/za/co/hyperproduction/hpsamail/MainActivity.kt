@@ -256,6 +256,27 @@ private fun jsonArrayStrings(value: String): List<String> {
     val array = runCatching { JSONArray(value) }.getOrDefault(JSONArray())
     return buildList { for (i in 0 until array.length()) array.optString(i).takeIf { it.isNotBlank() }?.let { add(it) } }
 }
+
+private fun replyToAddresses(headers: JSONObject, normalizedJson: String): List<String> {
+    val emailPattern = Regex("[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?(?:\\.[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?)+", RegexOption.IGNORE_CASE)
+    val candidates = mutableListOf<String>()
+    candidates += jsonArrayStrings(normalizedJson)
+    val key = headers.keys().asSequence().firstOrNull { it.equals("replyTo", true) || it.equals("reply-to", true) }
+    if (key != null) {
+        when (val value = headers.opt(key)) {
+            is JSONArray -> for (index in 0 until value.length()) {
+                val entry = value.opt(index)
+                when (entry) {
+                    is JSONObject -> candidates += entry.optString("address")
+                    is String -> candidates += emailPattern.findAll(entry).map { it.value }.toList()
+                }
+            }
+            is String -> candidates += emailPattern.findAll(value).map { it.value }.toList()
+        }
+    }
+    return candidates.flatMap { value -> emailPattern.findAll(value).map { it.value }.toList() }
+        .distinctBy { it.lowercase() }
+}
 private fun draftAttachmentPairs(draft: JSONObject?): List<Pair<String, String>> {
     if (draft == null) return emptyList()
     val ids = jsonArrayStrings(draft.optString("attachment_ids_json", "[]"))
@@ -368,7 +389,7 @@ private fun quoteAsHtml(node: QuoteNode): String {
     val attribution = "On ${node.message.time}, ${sender} wrote:"
     val body = node.message.bodyHtml?.let(::sanitizeEmailFragment)
         ?: plainTextAsLinkedHtml(node.message.body.trim())
-    return """<div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">${escapeMailHtml(attribution)}<br></div><blockquote class="gmail_quote hpsa-quote" style="margin:12px 0 0 0;padding-left:12px;border-left:1px solid #b7b7b7;color:inherit"><div>${body}</div></blockquote></div>"""
+    return """<div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">${escapeMailHtml(attribution)}<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:12px;border-left:1px solid #b7b7b7;color:inherit"><div>${body}</div></blockquote></div>"""
 }
 
 private fun splitQuotedPlainText(value: String): Pair<String, String> {
@@ -470,7 +491,7 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
         val to = toRecipients.firstOrNull() ?: "you"
         val rawDate = row.optString("received_at").ifBlank { row.optString("sent_at") }
         val headers = runCatching { JSONObject(row.optString("headers_json", "{}")) }.getOrDefault(JSONObject())
-        val replyToRecipients = jsonArrayStrings(headers.optJSONArray("replyTo")?.toString().orEmpty())
+        val replyToRecipients = replyToAddresses(headers, row.optString("reply_to_json", "[]"))
         val messageId = messageKey(row, index)
         val attachmentRows = runCatching { JSONArray(row.optString("attachment_json", "[]")) }.getOrDefault(JSONArray())
         val attachments = buildList {
@@ -795,6 +816,8 @@ private fun HpsaMailApp(
         }
         var authBusy by remember { mutableStateOf(false) }
         var sendBusy by remember { mutableStateOf(false) }
+        var mailboxLoading by remember { mutableStateOf(false) }
+        var mailboxLoadGeneration by remember { mutableIntStateOf(0) }
         var authError by remember { mutableStateOf("") }
         var workerConnected by remember { mutableStateOf(false) }
         val snackbarHostState = remember { SnackbarHostState() }
@@ -812,12 +835,15 @@ private fun HpsaMailApp(
         var selectedMailboxId by remember { mutableStateOf("") }
         var selectedDraft by remember { mutableStateOf<JSONObject?>(null) }
         var selectedThread by remember { mutableIntStateOf(0) }
+        var composeReplyTarget by remember { mutableStateOf<MailMessage?>(null) }
         LaunchedEffect(authenticated, selectedFolder, selectedMailboxId, searchQuery) {
             if (authenticated) {
                 val query = searchQuery.trim()
                 val requestedFolder = selectedFolder
                 val requestedMailboxId = selectedMailboxId
                 if (query.isNotBlank()) kotlinx.coroutines.delay(350)
+                val loadGeneration = ++mailboxLoadGeneration
+                mailboxLoading = true
                 val folderKey = when (selectedFolder) {
                     "Starred" -> "starred"
                     "Important" -> "important"
@@ -906,6 +932,7 @@ private fun HpsaMailApp(
                         }
                     }
                 }
+                if (loadGeneration == mailboxLoadGeneration) mailboxLoading = false
             }
         }
         if (!authenticated) {
@@ -1006,6 +1033,7 @@ private fun HpsaMailApp(
             when (screen) {
                 MailScreen.Inbox -> InboxScreen(
                     threads = threads,
+                    loading = mailboxLoading,
                     selectedFolder = selectedFolder,
                     onFolderChange = { selectedFolder = it },
                     onOpen = { index ->
@@ -1233,8 +1261,14 @@ private fun HpsaMailApp(
                                 .onFailure { authError = it.message ?: "Unable to update archive status" }
                         }
                     },
-                    onReply = { composeHeaderScrolled = false; composeMode = ComposeMode.Reply; screen = MailScreen.Compose },
-                    onReplyAll = { composeHeaderScrolled = false; composeMode = ComposeMode.ReplyAll; screen = MailScreen.Compose },
+                    onReply = { target ->
+                        composeReplyTarget = target ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull { it.email.isNotBlank() && it.email.lowercase() !in mailboxes.map { box -> box.email.lowercase() }.toSet() }
+                        composeHeaderScrolled = false; composeMode = ComposeMode.Reply; screen = MailScreen.Compose
+                    },
+                    onReplyAll = { target ->
+                        composeReplyTarget = target ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull { it.email.isNotBlank() && it.email.lowercase() !in mailboxes.map { box -> box.email.lowercase() }.toSet() }
+                        composeHeaderScrolled = false; composeMode = ComposeMode.ReplyAll; screen = MailScreen.Compose
+                    },
                     onForward = { composeHeaderScrolled = false; composeMode = ComposeMode.Forward; screen = MailScreen.Compose },
                     onDelete = {
                         val threadId = threads.getOrNull(selectedThread)?.id ?: return@ThreadScreen
@@ -1326,7 +1360,7 @@ private fun HpsaMailApp(
                     onMailboxChange = { selectedMailboxId = it },
                     initialTo = if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll) {
                         val own = mailboxes.map { it.email.lowercase() }.toSet()
-                        val target = threads.getOrNull(selectedThread)?.messages?.lastOrNull { it.email.isNotBlank() && it.email.lowercase() !in own }
+                        val target = composeReplyTarget ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull { it.email.isNotBlank() && it.email.lowercase() !in own }
                             ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
                         target?.let { message ->
                             (message.replyToRecipients.ifEmpty { listOf(message.email) })
@@ -1336,7 +1370,7 @@ private fun HpsaMailApp(
                     } else "",
                     initialCc = if (composeMode == ComposeMode.ReplyAll) {
                         val own = mailboxes.map { it.email.lowercase() }.toSet()
-                        val target = threads.getOrNull(selectedThread)?.messages?.lastOrNull { it.email.isNotBlank() && it.email.lowercase() !in own }
+                        val target = composeReplyTarget ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull { it.email.isNotBlank() && it.email.lowercase() !in own }
                             ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
                         target?.let { message ->
                             val toAddresses = (message.replyToRecipients.ifEmpty { listOf(message.email) } + message.toRecipients)
@@ -1349,7 +1383,7 @@ private fun HpsaMailApp(
                     initialSubject = if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.subject.orEmpty() else "",
                     quote = if (composeMode != ComposeMode.New) {
                         val own = mailboxes.map { it.email.lowercase() }.toSet()
-                        val target = threads.getOrNull(selectedThread)?.messages?.lastOrNull { it.email.isNotBlank() && it.email.lowercase() !in own }
+                        val target = composeReplyTarget ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull { it.email.isNotBlank() && it.email.lowercase() !in own }
                             ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
                         target?.let { QuoteNode(it) }
                     } else null,
@@ -1401,6 +1435,7 @@ private fun HpsaMailApp(
 @Composable
 private fun InboxScreen(
     threads: List<MailThread>,
+    loading: Boolean,
     selectedFolder: String,
     onFolderChange: (String) -> Unit,
     onOpen: (Int) -> Unit,
@@ -1771,6 +1806,14 @@ private fun InboxScreen(
                 ) {
                     Text(selectedFolder.uppercase(), style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 1.sp)
+                    if (loading) {
+                        Spacer(Modifier.width(10.dp))
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
                 LazyColumn(
                     Modifier.weight(1f),
@@ -1862,11 +1905,11 @@ private fun emailHtmlDocument(source: String, dark: Boolean): String {
     return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="$colorScheme"><style>
         html,body{min-height:100%;margin:0;background:transparent!important;color:$foreground;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;color-scheme:$colorScheme}
         body{padding:12px;overflow-x:auto}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere;word-break:break-word}pre{white-space:pre-wrap;overflow-wrap:anywhere}
-        a{overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:8px!important;padding-left:8px;overflow-wrap:anywhere}.hpsa-trimmed-quote>summary{cursor:pointer;color:inherit;font-size:12px}
+        a{overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:8px!important;padding-left:8px;overflow-wrap:anywhere}.hpsa-trimmed-quote>summary{cursor:pointer;color:inherit;list-style:none;font-size:0}.hpsa-trimmed-quote>summary::-webkit-details-marker{display:none}.hpsa-trimmed-quote>summary::before{content:'Show quoted text';font-size:12px}.hpsa-trimmed-quote[open]>summary::before{content:'Hide quoted text'}
     </style></head><body>$quotesCollapsed</body></html>"""
 }
 
-private fun collapseDeepEmailQuotes(source: String, maxDepth: Int = 3): String {
+private fun collapseDeepEmailQuotes(source: String): String {
     val styles = mutableListOf<String>()
     val withPlaceholders = Regex("(?is)<style\\b[^>]*>.*?</style\\s*>").replace(source) { match ->
         val index = styles.size
@@ -1876,31 +1919,19 @@ private fun collapseDeepEmailQuotes(source: String, maxDepth: Int = 3): String {
     val quoteTag = Regex("(?is)<\\s*(/?)blockquote\\b[^>]*>")
     val result = StringBuilder()
     val wrappedLevels = ArrayDeque<Boolean>()
-    var depth = 0
     var cursor = 0
     quoteTag.findAll(withPlaceholders).forEach { match ->
         result.append(withPlaceholders, cursor, match.range.first)
         val closing = match.groupValues[1].isNotEmpty()
         if (!closing) {
-            val preceding = withPlaceholders.substring((match.range.first - 500).coerceAtLeast(0), match.range.first)
-            val precedingText = preceding.replace(Regex("(?is)<[^>]*>"), " ").replace(Regex("\\s+"), " ").trim()
-            val wrap = depth >= maxDepth || match.value.contains("gmail_quote", ignoreCase = true) ||
-                preceding.contains("gmail_quote", ignoreCase = true) ||
-                Regex("(?is)On .{1,240} wrote:$").containsMatchIn(precedingText)
-            val attribution = if (wrap) Regex("(?is)<div\\b(?=[^>]*class\\s*=\\s*['\"][^'\"]*gmail_attr[^'\"]*['\"])[^>]*>.*?wrote:.*?</div>\\s*$")
-                .find(result.toString()) else null
+            val attribution = Regex("(?is)<div\\b(?=[^>]*class\\s*=\\s*['\"][^'\"]*(?:gmail_attr|hpsa-quote-attribution)[^'\"]*['\"])[^>]*>.*?wrote:.*?</div>\\s*$")
+                .find(result.toString())
             if (attribution != null) result.delete(attribution.range.first, result.length)
-            if (wrap) {
-                result.append("<details class=\"hpsa-trimmed-quote\"><summary>")
-                    .append(if (match.value.contains("gmail_quote", true)) "Show trimmed content" else "Show older quoted message")
-                    .append("</summary>")
-                if (attribution != null) result.append(attribution.value.trim())
-            }
-            wrappedLevels.addLast(wrap)
-            depth++
+            result.append("<details class=\"hpsa-trimmed-quote\"><summary>Show quoted text</summary>")
+            if (attribution != null) result.append(attribution.value.trim())
+            wrappedLevels.addLast(true)
             result.append(match.value)
         } else {
-            depth = (depth - 1).coerceAtLeast(0)
             val wrap = if (wrappedLevels.isEmpty()) false else wrappedLevels.removeLast()
             result.append(match.value)
             if (wrap) result.append("</details>")
@@ -1908,6 +1939,7 @@ private fun collapseDeepEmailQuotes(source: String, maxDepth: Int = 3): String {
         cursor = match.range.last + 1
     }
     result.append(withPlaceholders.substring(cursor))
+    repeat(wrappedLevels.size) { result.append("</details>") }
     return Regex("<!--HPSA_EMAIL_STYLE_(\\d+)-->").replace(result.toString()) { match ->
         styles.getOrNull(match.groupValues[1].toInt()) ?: ""
     }
@@ -1984,18 +2016,15 @@ private fun ThreadScreen(
     onToggleStar: () -> Unit,
     onToggleImportant: () -> Unit,
     onArchive: () -> Unit,
-    onReply: () -> Unit,
-    onReplyAll: () -> Unit,
+    onReply: (MailMessage?) -> Unit,
+    onReplyAll: (MailMessage?) -> Unit,
     onForward: () -> Unit,
     onDelete: () -> Unit,
     onMarkUnread: () -> Unit,
     onMarkSpam: () -> Unit,
     onDownloadAttachment: (MailAttachment) -> Unit
 ) {
-    val initiallyExpanded = remember(thread) {
-        val lastSent = thread.messages.indexOfLast { it.sender == "Me" }
-        setOf(if (lastSent >= 0) lastSent else thread.messages.lastIndex)
-    }
+    val initiallyExpanded = remember(thread) { setOf(thread.messages.lastIndex) }
     var expanded by remember(thread) { mutableStateOf(initiallyExpanded) }
     val dark = MaterialTheme.colorScheme.background == Color.Black
     val quotedLabelColor = if (dark) Color(0xFFC4C7C5) else Color(0xFF444746)
@@ -2098,7 +2127,7 @@ private fun ThreadScreen(
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
                             verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onReply) {
+                            IconButton(onClick = { onReply(message) }) {
                                 ReplyActionIcon(all = false)
                             }
                             var messageMenuExpanded by remember(message) { mutableStateOf(false) }
@@ -2113,7 +2142,7 @@ private fun ThreadScreen(
                                     DropdownMenuItem(
                                         text = { Text("Reply all") },
                                         leadingIcon = { ReplyActionIcon(all = true) },
-                                        onClick = { messageMenuExpanded = false; onReplyAll() }
+                                        onClick = { messageMenuExpanded = false; onReplyAll(message) }
                                     )
                                     DropdownMenuItem(
                                         text = { Text("Forward") },
@@ -2134,7 +2163,7 @@ private fun ThreadScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedButton(onClick = onReply, modifier = Modifier.weight(1f),
+            OutlinedButton(onClick = { onReply(null) }, modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(28.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
                 ReplyActionIcon(all = false)
                 Spacer(Modifier.width(8.dp))
@@ -2345,7 +2374,10 @@ private fun ComposeScreen(
                 },
                 enabled = !sending && !attachmentBusy && selectedRecipients.isNotEmpty() && (body.isNotBlank() || subject.isNotBlank())
             ) {
-                Icon(Icons.Default.Send, contentDescription = "Send", tint = MaterialTheme.colorScheme.onSurface)
+                if (sending) CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp), strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onSurface
+                ) else Icon(Icons.Default.Send, contentDescription = "Send", tint = MaterialTheme.colorScheme.onSurface)
             }
             Box {
                 IconButton(onClick = { composeMenu = true }) {
@@ -2628,7 +2660,7 @@ private fun ComposeScreen(
                 }
                 if (showQuote) {
                     Box(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-                        NestedQuote(quote)
+                        NestedQuote(quote, compose = true)
                     }
                 }
             }
@@ -2709,7 +2741,7 @@ private fun PlainMessageBody(value: String, color: Color = MaterialTheme.colorSc
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
             modifier = Modifier.padding(start = 4.dp)
         ) {
-            Text(if (showQuoted) "Hide quoted text" else "Show trimmed content",
+            Text(if (showQuoted) "Hide quoted text" else "Show quoted text",
                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
         }
         if (showQuoted) MailPlainText(quoted, Modifier.fillMaxWidth().padding(start = 8.dp), 12.sp,
@@ -2751,11 +2783,28 @@ private fun MailPlainText(
 }
 
 @Composable
-private fun NestedQuote(node: QuoteNode, depth: Int = 0) {
+private fun NestedQuote(node: QuoteNode, depth: Int = 0, compose: Boolean = false) {
     if (depth >= 8) return
+    var expanded by remember(node, depth) { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth().padding(start = if (depth == 0) 0.dp else 8.dp)
     ) {
+        if (depth > 0) {
+            if (compose) {
+                IconButton(onClick = { expanded = !expanded }, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.MoreHoriz,
+                        contentDescription = if (expanded) "Hide quoted text" else "Show quoted text",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp))
+                }
+            } else {
+                TextButton(onClick = { expanded = !expanded }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)) {
+                    Text(if (expanded) "Hide quoted text" else "Show quoted text",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                }
+            }
+        }
+        if (depth > 0 && !expanded) return@Column
         val senderLabel = node.message.sender.takeIf { it.isNotBlank() }
             ?: node.message.email
         Text(
@@ -2774,7 +2823,7 @@ private fun NestedQuote(node: QuoteNode, depth: Int = 0) {
             )
             Column(Modifier.weight(1f).padding(start = 8.dp, bottom = 8.dp)) {
                 PlainMessageBody(node.message.body, MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!node.message.bodyIncludesQuote) node.previous?.let { NestedQuote(it, depth + 1) }
+                if (!node.message.bodyIncludesQuote) node.previous?.let { NestedQuote(it, depth + 1, compose) }
             }
         }
     }

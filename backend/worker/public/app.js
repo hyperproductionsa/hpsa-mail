@@ -20,6 +20,7 @@
     activeThreadId: "",
     currentThread: null,
     expandedMessageIndexes: new Set(),
+    listLoadingCount: 0,
     compose: {
       draftId: "",
       threadId: "",
@@ -45,6 +46,20 @@
     } catch {
       return fallback;
     }
+  };
+
+  const extractReplyTo = (headers, normalized = []) => {
+    const all = [...(Array.isArray(normalized) ? normalized : [])];
+    for (const [key, value] of Object.entries(headers || {})) {
+      if (!/^(?:replyto|reply-to)$/i.test(key)) continue;
+      const entries = Array.isArray(value) ? value : [value];
+      entries.forEach((entry) => {
+        if (typeof entry === "string") all.push(...(entry.match(/[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?)+/gi) || []));
+        else if (entry && typeof entry.address === "string") all.push(entry.address);
+      });
+    }
+    return [...new Map(all.filter((address) => typeof address === "string" && address.includes("@"))
+      .map((address) => [address.toLowerCase(), address])).values()];
   };
 
   const initials = (nameOrEmail) => {
@@ -725,6 +740,11 @@
   }
 
   async function loadMessages(append = false, options = {}) {
+    state.listLoadingCount++;
+    const refreshButton = $("#refreshBtn");
+    refreshButton?.classList.add("is-loading");
+    refreshButton?.setAttribute("aria-busy", "true");
+    if (refreshButton) refreshButton.title = "Refreshing mail";
     try {
       if (!options.preserveSelection) state.selectedIds.clear();
       if (state.folder === "drafts") {
@@ -764,6 +784,15 @@
       notify(error.message, true);
       if (/Authentication required|token/i.test(error.message)) {
         signOut();
+      }
+    } finally {
+      state.listLoadingCount = Math.max(0, state.listLoadingCount - 1);
+      const stillLoading = state.listLoadingCount > 0;
+      refreshButton?.classList.toggle("is-loading", stillLoading);
+      if (stillLoading) refreshButton?.setAttribute("aria-busy", "true");
+      else {
+        refreshButton?.removeAttribute("aria-busy");
+        if (refreshButton) refreshButton.title = "Refresh";
       }
     }
   }
@@ -1105,23 +1134,21 @@
         .replace(/@import[^;]+;?/gi, "")
         .replace(/expression\s*\([^)]*\)|-moz-binding\s*:[^;}]+|behavior\s*:[^;}]+/gi, "");
     });
-    const quotes = Array.from(parsed.body.querySelectorAll("blockquote")).map((quote) => ({
-      quote,
-      depth: (() => { let depth = 0; let parent = quote.parentElement; while (parent && parent !== parsed.body) { if (parent.tagName === "BLOCKQUOTE") depth++; parent = parent.parentElement; } return depth; })()
-    })).sort((a, b) => b.depth - a.depth);
-    quotes.filter(({ quote, depth }) => depth >= 3 || quote.classList.contains("gmail_quote") ||
-      Boolean(quote.closest(".gmail_quote,.gmail_quote_container")) ||
-      /On .{1,240} wrote:/i.test(quote.previousElementSibling?.textContent || ""))
-      .forEach(({ quote, depth }) => {
+    const quotes = Array.from(parsed.body.querySelectorAll("blockquote"))
+      .map((quote) => ({ quote, depth: (() => { let depth = 0; let parent = quote.parentElement; while (parent && parent !== parsed.body) { if (parent.tagName === "BLOCKQUOTE") depth++; parent = parent.parentElement; } return depth; })() }))
+      .sort((a, b) => b.depth - a.depth);
+    quotes.forEach(({ quote }) => {
       if (!quote.isConnected || quote.parentElement?.tagName === "DETAILS") return;
       const attribution = quote.previousElementSibling;
       const hideAttribution = attribution && (
-        attribution.classList.contains("gmail_attr") || /On .{1,240} wrote:/i.test(attribution.textContent || "")
+        attribution.classList.contains("gmail_attr") || attribution.classList.contains("hpsa-quote-attribution") ||
+        /On .{1,240} wrote:/i.test(attribution.textContent || "")
       );
       const details = parsed.createElement("details");
       details.setAttribute("data-hpsa-trimmed-quote", "true");
       const summary = parsed.createElement("summary");
-      summary.textContent = depth < 3 ? "Show trimmed content" : "Show older quoted message";
+      summary.textContent = "…";
+      summary.setAttribute("aria-label", "Show quoted text");
       (hideAttribution ? attribution : quote).replaceWith(details);
       details.append(summary);
       if (hideAttribution) details.append(attribution);
@@ -1163,7 +1190,7 @@
 
   function safeEmailDocument(html) {
     const content = sanitizeEmailHtml(html, true);
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"><style>html,body{min-height:100%;margin:0;background:transparent!important;color:#f3f3ef;color-scheme:dark}body{padding:16px;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;overflow-x:auto}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:min(1em,3vw)!important;padding-left:.8em}a{color:#a9c7ff;overflow-wrap:anywhere}details>summary{cursor:pointer}</style></head><body>${content}</body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"><style>html,body{min-height:100%;margin:0;background:transparent!important;color:#f3f3ef;color-scheme:dark}body{padding:16px;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;overflow-x:auto}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:min(1em,3vw)!important;padding-left:.8em}a{color:#a9c7ff;overflow-wrap:anywhere}details>summary{cursor:pointer;list-style:none;font-size:0}details>summary::-webkit-details-marker{display:none}details>summary::before{content:'…';font-size:16px;line-height:1.4}</style></head><body>${content}</body></html>`;
   }
 
   function applyEmailDarkMode(frame) {
@@ -1452,13 +1479,17 @@
             const qToggle = document.createElement("button");
             qToggle.type = "button";
             qToggle.className = "quote-toggle";
-            qToggle.textContent = "Show quoted text";
+            qToggle.textContent = "…";
+            qToggle.setAttribute("aria-label", "Show quoted text");
+            qToggle.title = "Show quoted text";
             const qBlock = document.createElement("div");
             qBlock.className = "quoted-block hidden";
             appendLinkedPlainText(qBlock, plainParts.quoted);
             qToggle.addEventListener("click", () => {
               const hidden = qBlock.classList.toggle("hidden");
-              qToggle.textContent = hidden ? "Show quoted text" : "Hide quoted text";
+              qToggle.textContent = "…";
+              qToggle.setAttribute("aria-label", hidden ? "Show quoted text" : "Hide quoted text");
+              qToggle.title = hidden ? "Show quoted text" : "Hide quoted text";
             });
             bodyWrap.append(qToggle, qBlock);
           }
@@ -1580,7 +1611,7 @@
       const origTo = parseJson(message.to_json, []);
       const origCc = parseJson(message.cc_json, []);
       const headers = parseJson(message.headers_json, {});
-      const replyTo = Array.isArray(headers.replyTo) ? headers.replyTo.filter((address) => typeof address === "string" && address.includes("@")) : [];
+      const replyTo = extractReplyTo(headers, parseJson(message.reply_to_json, []));
       if (mode === "replyAll") {
         const replyTargets = replyTo.length ? replyTo : [message.from_email];
         const toAddresses = new Map();
@@ -1601,7 +1632,7 @@
 
       const rawSubj = thread.subject || "";
       $("#composeSubject").value = /^re:/i.test(rawSubj) ? rawSubj : "Re: " + rawSubj;
-      const quoted = `<div><br></div><blockquote style="margin:8px 0 0 0;padding-left:12px;border-left:2px solid #756d18;color:#a4a49b"><div>On ${esc(formatFullDate(message.sent_at || message.received_at))}, ${esc(message.from_name || message.from_email || "")} wrote:</div><div style="margin-top:6px">${sanitizeEmailHtml(message.body_html || plainTextAsEmailHtml(message.body_text || ""))}</div></blockquote>`;
+      const quoted = `<div><br></div><div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">On ${esc(formatFullDate(message.sent_at || message.received_at))}, ${esc(message.from_name || message.from_email || "")} wrote:<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:12px;border-left:2px solid #756d18;color:#a4a49b">${sanitizeEmailHtml(message.body_html || plainTextAsEmailHtml(message.body_text || ""))}</blockquote></div>`;
       $("#composeEditor").innerHTML = quoted;
     } else if (mode === "forward" && message && thread) {
       $("#composeTitle").textContent = "Forward";
