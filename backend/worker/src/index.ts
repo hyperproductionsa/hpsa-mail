@@ -243,7 +243,7 @@ function assessInboundSpam(
   const sender = fromEmail.trim().toLowerCase();
   const senderDomain = sender.split("@")[1] || "";
   const content = (subject + "\n" + bodyText + "\n" + bodyHtml.replace(/<[^>]*>/g, " ")).toLowerCase();
-  const headerValues = (name: string) => email.headers.filter(header => header.key === name).map(header => header.value);
+  const headerValues = (name: string) => email.headers.filter(header => header.key.trim().toLowerCase() === name.toLowerCase()).map(header => header.value);
   const replyTo = email.replyTo?.map(address => address.address.toLowerCase()).filter(Boolean) || [];
   const replyDomains = [...new Set(replyTo.map(address => address.split("@")[1] || ""))];
   const links = [
