@@ -461,14 +461,17 @@ async function rebuildArchivedMessage(env: Env, userId: string, messageId: strin
     id: string; object_key: string; file_name: string; content_type: string; size_bytes: number;
   }>();
   const existingAttachmentRows = existingAttachments.results || [];
-  const storedAttachmentObjects = await env.ATTACHMENTS.list({ prefix: attachmentPrefix, limit: 100 });
-  const existingR2Objects = storedAttachmentObjects.objects || [];
+  const parsedAttachments = parsed.attachments || [];
+  const storedAttachmentObjects = parsedAttachments.length
+    ? await env.ATTACHMENTS.list({ prefix: attachmentPrefix, limit: 100 })
+    : null;
+  const existingR2Objects = storedAttachmentObjects?.objects || [];
   const usedAttachmentIds = new Set<string>();
   const usedObjectKeys = new Set<string>();
   const attachmentStatements: D1PreparedStatement[] = [];
   const attachmentMetadata: Array<Record<string, unknown>> = [];
 
-  for (const [index, attachment] of (parsed.attachments || []).entries()) {
+  for (const [index, attachment] of parsedAttachments.entries()) {
     const rawName = attachment.filename || "attachment-" + (index + 1);
     const fileName = rawName.replace(/[\\/\u0000-\u001f]/g, "_").slice(0, 255) || "attachment-" + (index + 1);
     const contentType = /^[A-Za-z0-9.+-]+\/[A-Za-z0-9.+-]+$/.test(attachment.mimeType || "")
@@ -960,7 +963,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     }
     if (input.action !== "run") return fail("Use start, run or retry_failed", 400);
 
-    const limit = Math.min(Math.max(Number(input.limit || 8), 1), 12);
+    const limit = Math.min(Math.max(Number(input.limit || 4), 1), 6);
     const pending = await env.DB.prepare(
       "SELECT id FROM messages WHERE user_id=? AND raw_object_key IS NOT NULL " +
       "AND ingestion_status IN ('stored','pending','retry','processing') " +
