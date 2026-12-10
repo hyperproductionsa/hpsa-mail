@@ -573,15 +573,52 @@ private fun LoginScreen(
 }
 
 class MainActivity : ComponentActivity() {
+    var notificationThreadId by androidx.compose.runtime.mutableStateOf<String?>(null)
+        private set
+    var notificationMailboxId by androidx.compose.runtime.mutableStateOf<String?>(null)
+        private set
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { HpsaMailApp() }
+        captureNotificationIntent(intent)
+        setContent {
+            HpsaMailApp(
+                notificationThreadId = notificationThreadId,
+                notificationMailboxId = notificationMailboxId,
+                onNotificationHandled = {
+                    notificationThreadId = null
+                    notificationMailboxId = null
+                }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureNotificationIntent(intent)
+    }
+
+    private fun captureNotificationIntent(intent: Intent?) {
+        notificationThreadId = intent?.getStringExtra(EXTRA_NOTIFICATION_THREAD_ID)
+            ?.takeIf { it.isNotBlank() }
+        notificationMailboxId = intent?.getStringExtra(EXTRA_NOTIFICATION_MAILBOX_ID)
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    companion object {
+        const val EXTRA_NOTIFICATION_THREAD_ID = "za.co.hyperproduction.hpsamail.NOTIFICATION_THREAD_ID"
+        const val EXTRA_NOTIFICATION_MAILBOX_ID = "za.co.hyperproduction.hpsamail.NOTIFICATION_MAILBOX_ID"
     }
 }
 
 @Composable
-private fun HpsaMailApp() {
+private fun HpsaMailApp(
+    notificationThreadId: String?,
+    notificationMailboxId: String?,
+    onNotificationHandled: () -> Unit
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val systemDark = isSystemInDarkTheme()
     var themeOverride by remember { mutableStateOf(context.getSharedPreferences("hpsa_mail_settings", android.content.Context.MODE_PRIVATE).getString("theme_override", "system") ?: "system") }
@@ -805,6 +842,49 @@ private fun HpsaMailApp() {
         var screen by remember { mutableStateOf(MailScreen.Inbox) }
         var composeMode by remember { mutableStateOf(ComposeMode.New) }
         var composeHeaderScrolled by remember { mutableStateOf(false) }
+
+        LaunchedEffect(notificationThreadId, notificationMailboxId, authenticated) {
+            val targetId = notificationThreadId
+            if (!targetId.isNullOrBlank() && authenticated) {
+                val targetMailbox = notificationMailboxId?.takeIf { it.isNotBlank() } ?: selectedMailboxId
+                selectedFolder = "Inbox"
+                searchQuery = ""
+                if (targetMailbox.isNotBlank()) selectedMailboxId = targetMailbox
+
+                val cached = withContext(Dispatchers.IO) {
+                    MailApi.cachedThread(context, targetId, targetMailbox)
+                }
+                if (cached != null) {
+                    val cachedThread = mailThreadFromDetail(cached).copy(unread = false)
+                    val existing = threads.indexOfFirst { it.id == targetId }
+                    threads = if (existing >= 0) threads.toMutableList().also { it[existing] = cachedThread }
+                        else listOf(cachedThread) + threads
+                    selectedThread = threads.indexOfFirst { it.id == targetId }
+                    screen = MailScreen.Thread
+                }
+
+                runCatching {
+                    withContext(Dispatchers.IO) { MailApi.thread(context, targetId, targetMailbox) }
+                }.onSuccess { data ->
+                    val detail = mailThreadFromDetail(data).copy(unread = false)
+                    val existing = threads.indexOfFirst { it.id == targetId }
+                    threads = if (existing >= 0) threads.toMutableList().also { it[existing] = detail }
+                        else listOf(detail) + threads
+                    selectedThread = threads.indexOfFirst { it.id == targetId }
+                    screen = MailScreen.Thread
+                    scope.launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                MailApi.updateThread(context, targetId, isRead = true)
+                            }
+                        }
+                    }
+                }.onFailure { error ->
+                    if (cached == null) authError = error.message ?: "Unable to open notification message"
+                }
+                onNotificationHandled()
+            }
+        }
 
         fun back() {
             screen = when (screen) {
