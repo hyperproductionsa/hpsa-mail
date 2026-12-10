@@ -2918,7 +2918,28 @@ private fun ComposeScreen(
                 }
                 if (showQuote) {
                     Box(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-                        NestedQuote(quote, compose = true)
+                        if (currentMode == ComposeMode.Forward) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text("---------- Forwarded message ---------",
+                                    fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("From: ${quote.message.sender} <${quote.message.email}>",
+                                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Date: ${quote.message.attributionDate}",
+                                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Subject: $initialSubject",
+                                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(10.dp))
+                                if (!quote.message.bodyHtml.isNullOrBlank()) {
+                                    EmailHtmlBody(quote.message.bodyHtml, MaterialTheme.colorScheme.background == Color.Black,
+                                        compose = true, quoteControls = false)
+                                } else {
+                                    PlainMessageBody(quote.message.body, compose = true, quoteControls = false)
+                                }
+                            }
+                        } else {
+                            NestedQuote(quote, compose = true)
+                        }
                     }
                 }
             }
@@ -3056,7 +3077,7 @@ private fun NestedQuote(node: QuoteNode, depth: Int = 0, compose: Boolean = fals
         val senderLabel = node.message.sender.takeIf { it.isNotBlank() }
             ?: node.message.email
         Text(
-            "On ${node.message.time}, ${senderLabel} wrote:",
+            "On ${node.message.attributionDate} ${senderLabel} wrote:",
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
