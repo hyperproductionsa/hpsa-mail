@@ -468,27 +468,6 @@
   }
 
   function renderAccountUI() {
-    const host = $("#mailboxPickerHost");
-    if (host) {
-      let select = $("#hpsaMailboxSelect");
-      if (!select) {
-        select = document.createElement("select");
-        select.id = "hpsaMailboxSelect";
-        select.setAttribute("aria-label", "Filter by mailbox");
-        select.addEventListener("change", () => {
-          state.mailboxId = select.value;
-          if (state.mailboxId) state.preferredSendMailboxId = state.mailboxId;
-          closeThreadView(false);
-          loadMessages();
-        });
-        host.replaceChildren(select);
-      }
-      select.innerHTML =
-        '<option value="">All mailboxes</option>' +
-        state.mailboxes.map((b) => `<option value="${esc(b.id)}">${esc(b.email)}</option>`).join("");
-      select.value = state.mailboxId;
-    }
-
     const activeSendBox =
       state.mailboxes.find((b) => b.id === (state.preferredSendMailboxId || state.mailboxId)) ||
       state.mailboxes.find((b) => Number(b.is_primary)) ||

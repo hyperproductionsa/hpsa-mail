@@ -200,27 +200,6 @@ svg {
   flex-shrink: 0;
 }
 
-.mailbox-host {
-  display: flex;
-  align-items: center;
-}
-
-#hpsaMailboxSelect {
-  max-width: 220px;
-  height: 36px;
-  padding: 0 12px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface-variant);
-  color: var(--text);
-  font-size: 13px;
-  outline: none;
-}
-
-#hpsaMailboxSelect:focus {
-  border-color: var(--accent);
-}
-
 .avatar-btn {
   width: 36px;
   height: 36px;
@@ -1370,12 +1349,6 @@ iframe.email-html {
 
   #mailSearch {
     height: 40px;
-  }
-
-  #hpsaMailboxSelect {
-    max-width: 128px;
-    font-size: 12px;
-    padding: 0 8px;
   }
 
   .sidebar {
