@@ -558,20 +558,49 @@ private fun splitQuotedPlainText(value: String): Pair<String, String> {
     return value.substring(0, marker.range.first).trimEnd() to value.substring(marker.range.first).trimStart()
 }
 
+private fun parseMailInstant(raw: String): Instant? {
+    val value = raw.trim()
+    if (value.isEmpty()) return null
+
+    runCatching { Instant.parse(value) }.getOrNull()?.let { return it }
+    runCatching { java.time.OffsetDateTime.parse(value).toInstant() }.getOrNull()?.let { return it }
+    runCatching { java.time.ZonedDateTime.parse(value).toInstant() }.getOrNull()?.let { return it }
+    runCatching {
+        java.time.LocalDateTime.parse(value.replace(' ', 'T'))
+            .toInstant(java.time.ZoneOffset.UTC)
+    }.getOrNull()?.let { return it }
+    runCatching { java.time.LocalDate.parse(value).atStartOfDay(java.time.ZoneOffset.UTC).toInstant() }
+        .getOrNull()?.let { return it }
+    runCatching { java.time.ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant() }
+        .getOrNull()?.let { return it }
+
+    value.toLongOrNull()?.let { timestamp ->
+        return if (kotlin.math.abs(timestamp) >= 100_000_000_000L) {
+            Instant.ofEpochMilli(timestamp)
+        } else {
+            Instant.ofEpochSecond(timestamp)
+        }
+    }
+    return null
+}
+
 private fun formatMailDate(raw: String): String {
-    val instant = runCatching { Instant.parse(raw) }.getOrNull() ?: return raw
+    val instant = parseMailInstant(raw) ?: return raw
     val zone = ZoneId.systemDefault()
     val date = instant.atZone(zone)
     val today = java.time.LocalDate.now(zone)
     return when {
-        date.toLocalDate() == today -> date.format(DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault()))
-        date.year == today.year -> date.format(DateTimeFormatter.ofPattern("dd MMM", Locale.getDefault()))
-        else -> date.format(DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.getDefault()))
+        date.toLocalDate() == today ->
+            date.format(DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT).withLocale(Locale.getDefault()))
+        date.year == today.year ->
+            date.format(DateTimeFormatter.ofPattern("MMM d", Locale.getDefault()))
+        else ->
+            date.format(DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault()))
     }
 }
 
 private fun formatAttributionDate(raw: String): String {
-    val instant = runCatching { Instant.parse(raw) }.getOrNull() ?: return raw
+    val instant = parseMailInstant(raw) ?: return raw
     return instant.atZone(ZoneId.systemDefault())
         .format(DateTimeFormatter.ofPattern("EEE, dd MMM yyyy, HH:mm", Locale.ENGLISH))
 }
