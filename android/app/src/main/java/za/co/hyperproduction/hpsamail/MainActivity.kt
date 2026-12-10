@@ -727,8 +727,14 @@ private fun HpsaMailApp() {
 
                 runCatching {
                     withContext(Dispatchers.IO) {
-                        val profile = MailApi.me(context)
-                        val boxes = MailApi.mailboxes(context)
+                        // These independent account requests should not add two network round-trips in series.
+                        val accountData = kotlinx.coroutines.coroutineScope {
+                            val profileRequest = kotlinx.coroutines.async { MailApi.me(context) }
+                            val mailboxRequest = kotlinx.coroutines.async { MailApi.mailboxes(context) }
+                            profileRequest.await() to mailboxRequest.await()
+                        }
+                        val profile = accountData.first
+                        val boxes = accountData.second
                         val activeMailboxId = boxes.firstOrNull { it.id == selectedMailboxId }?.id
                             ?: boxes.firstOrNull { it.primary }?.id
                             ?: boxes.firstOrNull()?.id.orEmpty()
