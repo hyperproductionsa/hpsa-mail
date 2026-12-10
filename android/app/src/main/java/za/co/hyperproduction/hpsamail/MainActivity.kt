@@ -711,8 +711,9 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
                 add(MailAttachment(item.optString("id"), item.optString("name"), item.optString("contentType"), item.optLong("size")))
             }
         }
+        val previewText = body.replace(Regex("""\s+"""), " ").trim().take(180)
         messagesById[messageId] = MailMessage(sender, from, to, formatMailDate(rawDate),
-            body.lineSequence().firstOrNull().orEmpty(), body, Color(0xFF756D18),
+            previewText, body, Color(0xFF756D18),
             rfcMessageId = messageId.takeIf { it.isNotBlank() }, attachments = attachments,
             toRecipients = toRecipients, ccRecipients = ccRecipients,
             bodyHtml = bodyHtml.takeIf { it.isNotBlank() }, replyToRecipients = replyToRecipients,
