@@ -87,14 +87,19 @@
     if (!raw) return "";
     const d = new Date(raw);
     if (Number.isNaN(d.getTime())) return raw;
-    return d.toLocaleString([], {
+    const parts = new Intl.DateTimeFormat("en-GB", {
       weekday: "short",
       month: "short",
-      day: "numeric",
+      day: "2-digit",
       year: "numeric",
       hour: "2-digit",
-      minute: "2-digit"
-    });
+      minute: "2-digit",
+      hourCycle: "h23"
+    }).formatToParts(d).reduce((values, part) => {
+      values[part.type] = part.value;
+      return values;
+    }, {});
+    return `${parts.weekday}, ${parts.day} ${parts.month} ${parts.year}, ${parts.hour}:${parts.minute}`;
   };
 
   const formatBytes = (bytes) => {
@@ -1794,7 +1799,11 @@
 
       const rawSubj = thread.subject || "";
       $("#composeSubject").value = /^re:/i.test(rawSubj) ? rawSubj : "Re: " + rawSubj;
-      const quoted = `<br><details data-hpsa-trimmed-quote="true"><summary aria-label="Show quoted text">…</summary><div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">On ${esc(formatFullDate(message.sent_at || message.received_at))}, ${esc(message.from_name || message.from_email || "")} wrote:<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:9px;border-left:1px solid #9aa0a6;color:#a4a49b">${sanitizeEmailHtml(message.body_html || plainTextAsEmailHtml(message.body_text || ""), false, false)}</blockquote></div></details>`;
+      const fromName = (message.from_name || "").trim();
+      const fromEmail = message.from_email
+        ? `${fromName ? ", " : ""}&lt;<a href="mailto:${esc(message.from_email)}">${esc(message.from_email)}</a>&gt;`
+        : "";
+      const quoted = `<br><details data-hpsa-trimmed-quote="true"><summary aria-label="Show quoted text">…</summary><div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">On ${esc(formatFullDate(message.sent_at || message.received_at))} ${esc(fromName)}${fromEmail} wrote:<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:9px;border-left:1px solid #9aa0a6;color:#a4a49b">${sanitizeEmailHtml(message.body_html || plainTextAsEmailHtml(message.body_text || ""), false, false)}</blockquote></div></details>`;
       $("#composeEditor").innerHTML = quoted;
     } else if (mode === "forward" && message && thread) {
       $("#composeTitle").textContent = "Forward";

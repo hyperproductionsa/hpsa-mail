@@ -157,7 +157,8 @@ private data class MailMessage(
     val ccRecipients: List<String> = emptyList(),
     val bodyHtml: String? = null,
     val replyToRecipients: List<String> = emptyList(),
-    val bodyIncludesQuote: Boolean = false
+    val bodyIncludesQuote: Boolean = false,
+    val attributionDate: String = time
 )
 
 private data class QuoteNode(
@@ -316,9 +317,11 @@ private fun mailThreadFromDraft(row: JSONObject): MailThread {
         messages = listOf(preview), id = "draft:" + row.optString("id"))
 }
 private fun quoteAsPlainText(node: QuoteNode): String {
-    val sender = node.message.sender.ifBlank { node.message.email }
+    val sender = node.message.sender.takeIf { it.isNotBlank() && !it.equals(node.message.email, ignoreCase = true) }.orEmpty()
     val prefix = "> "
-    val attribution = "On ${node.message.time}, ${sender} wrote:"
+    val address = node.message.email.takeIf { it.isNotBlank() }?.let { "${if (sender.isNotBlank()) ", " else ""}<$it>" }.orEmpty()
+    val name = listOf(sender, address).filter { it.isNotBlank() }.joinToString("")
+    val attribution = "On ${node.message.attributionDate} $name wrote:"
     val body = node.message.body.trim().lineSequence().joinToString("\n") { prefix + it }
     return attribution + "\n" + body
 }
@@ -504,11 +507,14 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
 }
 
 private fun quoteAsHtml(node: QuoteNode): String {
-    val sender = node.message.sender.ifBlank { node.message.email }
-    val attribution = "On ${node.message.time}, ${sender} wrote:"
+    val sender = node.message.sender.takeIf { it.isNotBlank() && !it.equals(node.message.email, ignoreCase = true) }.orEmpty()
+    val attribution = "On ${node.message.attributionDate} ${escapeMailHtml(sender)}"
+    val emailLink = node.message.email.takeIf { it.isNotBlank() }?.let {
+        "${if (sender.isNotBlank()) ", " else ""}&lt;<a href=\"mailto:${escapeMailHtml(it)}\">${escapeMailHtml(it)}</a>&gt;"
+    }.orEmpty()
     val body = node.message.bodyHtml?.let(::sanitizeEmailFragment)
         ?: plainTextAsLinkedHtml(node.message.body.trim())
-    return """<br><div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">${escapeMailHtml(attribution)}<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:9px;border-left:1px solid #9aa0a6;color:inherit"><div>${body}</div></blockquote></div>"""
+    return """<br><div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">${escapeMailHtml(attribution)}${emailLink} wrote:<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:9px;border-left:1px solid #9aa0a6;color:inherit"><div>${body}</div></blockquote></div>"""
 }
 
 private fun splitQuotedPlainText(value: String): Pair<String, String> {
@@ -526,6 +532,12 @@ private fun formatMailDate(raw: String): String {
         date.year == today.year -> date.format(DateTimeFormatter.ofPattern("dd MMM", Locale.getDefault()))
         else -> date.format(DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.getDefault()))
     }
+}
+
+private fun formatAttributionDate(raw: String): String {
+    val instant = runCatching { Instant.parse(raw) }.getOrNull() ?: return raw
+    return instant.atZone(ZoneId.systemDefault())
+        .format(DateTimeFormatter.ofPattern("EEE, dd MMM yyyy, HH:mm", Locale.ENGLISH))
 }
 
 private fun messageKey(row: JSONObject, index: Int): String {
@@ -624,7 +636,7 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
             rfcMessageId = messageId.takeIf { it.isNotBlank() }, attachments = attachments,
             toRecipients = toRecipients, ccRecipients = ccRecipients,
             bodyHtml = bodyHtml.takeIf { it.isNotBlank() }, replyToRecipients = replyToRecipients,
-            bodyIncludesQuote = bodyIncludesQuote)
+            bodyIncludesQuote = bodyIncludesQuote, attributionDate = formatAttributionDate(rawDate))
     }
     val rowByMessageId = parsedRows.mapIndexed { index, row -> messageKey(row, index) to row }.toMap()
     fun buildQuote(messageId: String, visited: Set<String> = emptySet(), depth: Int = 0): QuoteNode? {
