@@ -1112,7 +1112,7 @@
     container.append(document.createTextNode(source.slice(cursor)));
   }
 
-  function sanitizeEmailHtml(source, includeHeadStyles = false) {
+  function sanitizeEmailHtml(source, includeHeadStyles = false, collapseQuotes = true) {
     const parsed = new DOMParser().parseFromString(String(source || ""), "text/html");
     parsed.querySelectorAll("script,iframe,object,embed,form,base,link,meta[http-equiv],input,button,textarea,select").forEach((node) => node.remove());
     parsed.querySelectorAll("*").forEach((element) => {
@@ -1149,7 +1149,7 @@
     const quotes = Array.from(parsed.body.querySelectorAll("blockquote"))
       .map((quote) => ({ quote, depth: (() => { let depth = 0; let parent = quote.parentElement; while (parent && parent !== parsed.body) { if (parent.tagName === "BLOCKQUOTE") depth++; parent = parent.parentElement; } return depth; })() }))
       .sort((a, b) => b.depth - a.depth);
-    quotes.forEach(({ quote }) => {
+    if (collapseQuotes) quotes.forEach(({ quote }) => {
       if (!quote.isConnected || quote.parentElement?.tagName === "DETAILS") return;
       const attribution = quote.previousElementSibling;
       const hideAttribution = attribution && (
@@ -1195,7 +1195,7 @@
       while (depth < target) {
         const quote = document.createElement("blockquote");
         quote.className = "gmail_quote";
-        quote.style.cssText = "margin:8px 0;padding-left:12px;border-left:1px solid #a4a49b";
+        quote.style.cssText = "margin:8px 0;padding-left:9px;border-left:1px solid #9aa0a6";
         quoteStack[depth].append(quote);
         quoteStack.push(quote);
         depth++;
@@ -1255,9 +1255,31 @@
     });
   }
 
+  function wrapComposerQuotedContent(root) {
+    const selector = '.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote';
+    const quotes = Array.from(root.querySelectorAll(selector))
+      .filter((quote) => !quote.parentElement?.closest(selector));
+    if (!quotes.length) return;
+    const parts = [...new Set(quotes.flatMap((quote) => {
+      const previous = quote.previousElementSibling;
+      const includesAttribution = previous && (
+        previous.classList.contains('gmail_attr') || previous.classList.contains('hpsa-quote-attribution') ||
+        /On .{1,240} wrote:/i.test(previous.textContent || '')
+      );
+      return includesAttribution ? [previous, quote] : [quote];
+    }))];
+    const details = root.ownerDocument.createElement('details');
+    details.setAttribute('data-hpsa-trimmed-quote', 'true');
+    const summary = root.ownerDocument.createElement('summary');
+    summary.setAttribute('aria-label', 'Show quoted text');
+    summary.textContent = '…';
+    parts[0].before(details);
+    details.append(summary, ...parts);
+  }
+
   function safeEmailDocument(html) {
     const content = sanitizeEmailHtml(html, true);
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"><style>html,body{min-height:100%;margin:0;background:transparent!important;color:#e3e3e3;color-scheme:dark}body{padding:16px;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;overflow-x:auto}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:min(1em,3vw)!important;padding-left:.8em}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}a{color:#8ab4f8;overflow-wrap:anywhere}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:#8ab4f8;font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}[hidden]{display:none!important}</style></head><body><div id="hpsa-email-root">${content}</div></body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"><style>html,body{min-height:100%;margin:0;background:transparent!important;color:#e3e3e3;color-scheme:dark}body{padding:16px;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;overflow-x:auto}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:0!important;padding-left:9px!important;border-left:1px solid #9aa0a6!important}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}a{color:#8ab4f8;overflow-wrap:anywhere}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:#8ab4f8;font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}[hidden]{display:none!important}</style></head><body><div id="hpsa-email-root">${content}</div></body></html>`;
   }
 
   function applyGmailDarkMode(rootEl) {
@@ -1320,26 +1342,34 @@
     });
 
     const quoteSelector = '.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote';
-    Array.from(rootEl.querySelectorAll(quoteSelector))
-      .filter((quote) => !quote.parentElement?.closest(quoteSelector))
-      .forEach((quote) => {
-      if (quote.dataset.hpsaToggleBound) return;
-      quote.dataset.hpsaToggleBound = 'true';
+    const quotes = Array.from(rootEl.querySelectorAll(quoteSelector))
+      .filter((quote) => !quote.parentElement?.closest(quoteSelector));
+    if (quotes.length && !rootEl.dataset.hpsaToggleBound) {
+      rootEl.dataset.hpsaToggleBound = 'true';
+      const parts = [...new Set(quotes.flatMap((quote) => {
+        const previous = quote.previousElementSibling;
+        const hasAttribution = previous && (
+          previous.classList.contains('gmail_attr') || previous.classList.contains('hpsa-quote-attribution') ||
+          /On .{1,240} wrote:/i.test(previous.textContent || '')
+        );
+        return hasAttribution ? [previous, quote] : [quote];
+      }))];
       const button = doc.createElement('button');
       button.type = 'button';
       button.className = 'hpsa-quote-toggle';
       button.textContent = '…';
       button.setAttribute('aria-label', 'Show quoted text');
       button.setAttribute('aria-expanded', 'false');
-      quote.hidden = true;
+      parts.forEach((part) => { part.hidden = true; });
       button.addEventListener('click', () => {
-        quote.hidden = !quote.hidden;
-        button.setAttribute('aria-expanded', String(!quote.hidden));
-        button.setAttribute('aria-label', quote.hidden ? 'Show quoted text' : 'Hide quoted text');
-        button.title = quote.hidden ? 'Show quoted text' : 'Hide quoted text';
+        const expanding = parts.some((part) => part.hidden);
+        parts.forEach((part) => { part.hidden = !expanding; });
+        button.setAttribute('aria-expanded', String(expanding));
+        button.setAttribute('aria-label', expanding ? 'Hide quoted text' : 'Show quoted text');
+        button.title = expanding ? 'Hide quoted text' : 'Show quoted text';
       });
-      quote.before(button);
-    });
+      parts[0].before(button);
+    }
 
     let darkModeApplied = false;
     const setDarkMode = (dark) => {
@@ -1724,7 +1754,12 @@
         $("#composeBccRow").classList.remove("hidden");
       }
       $("#composeSubject").value = draft.subject || "";
-      if (draft.body_html) $("#composeEditor").innerHTML = sanitizeEmailHtml(draft.body_html);
+      if (draft.body_html) {
+        const editor = $("#composeEditor");
+        editor.innerHTML = sanitizeEmailHtml(draft.body_html, false, false);
+        expandTrimmedQuotes(editor);
+        wrapComposerQuotedContent(editor);
+      }
       else $("#composeEditor").innerText = draft.body_text || "";
 
       const attRows = parseJson(draft.attachments_json, []);
@@ -1759,13 +1794,13 @@
 
       const rawSubj = thread.subject || "";
       $("#composeSubject").value = /^re:/i.test(rawSubj) ? rawSubj : "Re: " + rawSubj;
-      const quoted = `<div><br></div><details data-hpsa-trimmed-quote="true"><summary aria-label="Show quoted text">…</summary><div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">On ${esc(formatFullDate(message.sent_at || message.received_at))}, ${esc(message.from_name || message.from_email || "")} wrote:<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:12px;border-left:2px solid #756d18;color:#a4a49b">${sanitizeEmailHtml(message.body_html || plainTextAsEmailHtml(message.body_text || ""))}</blockquote></div></details>`;
+      const quoted = `<div><br></div><details data-hpsa-trimmed-quote="true"><summary aria-label="Show quoted text">…</summary><div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">On ${esc(formatFullDate(message.sent_at || message.received_at))}, ${esc(message.from_name || message.from_email || "")} wrote:<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:9px;border-left:1px solid #9aa0a6;color:#a4a49b">${sanitizeEmailHtml(message.body_html || plainTextAsEmailHtml(message.body_text || ""), false, false)}</blockquote></div></details>`;
       $("#composeEditor").innerHTML = quoted;
     } else if (mode === "forward" && message && thread) {
       $("#composeTitle").textContent = "Forward";
       const rawSubj = thread.subject || "";
       $("#composeSubject").value = /^fwd:/i.test(rawSubj) ? rawSubj : "Fwd: " + rawSubj;
-      const fwdHeader = `<div><br></div><details data-hpsa-trimmed-quote="true"><summary aria-label="Show forwarded message">…</summary><div style="padding-top:8px;border-top:1px solid #333;color:#a4a49b;font-size:13px">---------- Forwarded message ---------<br>From: ${esc(message.from_name || "")} &lt;${esc(message.from_email || "")}&gt;<br>Date: ${esc(formatFullDate(message.sent_at || message.received_at))}<br>Subject: ${esc(rawSubj)}</div><div style="margin-top:10px">${sanitizeEmailHtml(message.body_html || plainTextAsEmailHtml(message.body_text || ""))}</div></details>`;
+      const fwdHeader = `<div><br></div><details data-hpsa-trimmed-quote="true"><summary aria-label="Show forwarded message">…</summary><div style="padding-top:8px;border-top:1px solid #333;color:#a4a49b;font-size:13px">---------- Forwarded message ---------<br>From: ${esc(message.from_name || "")} &lt;${esc(message.from_email || "")}&gt;<br>Date: ${esc(formatFullDate(message.sent_at || message.received_at))}<br>Subject: ${esc(rawSubj)}</div><div style="margin-top:10px">${sanitizeEmailHtml(message.body_html || plainTextAsEmailHtml(message.body_text || ""), false, false)}</div></details>`;
       $("#composeEditor").innerHTML = fwdHeader;
     } else {
       $("#composeTitle").textContent = "New message";

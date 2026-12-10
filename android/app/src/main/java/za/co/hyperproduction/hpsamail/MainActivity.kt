@@ -388,7 +388,7 @@ private fun sanitizeEmailFragment(source: String): String {
     return headStyles + body
 }
 
-private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean): String {
+private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteControls: Boolean): String {
     val darkMode = dark && !compose
     return """
         (function() {
@@ -434,10 +434,10 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean): Strin
             });
           }
           function attachGmailQuoteToggles(rootEl, compose, dark) {
-            var quoteDetails = Array.prototype.slice.call(rootEl.querySelectorAll('details[data-hpsa-trimmed-quote]'));
+            var quoteDetails = Array.prototype.slice.call(rootEl.querySelectorAll('details[data-hpsa-trimmed-quote],details.hpsa-trimmed-quote'));
             function depth(el) {
               var count = 0, parent = el.parentElement;
-              while (parent && parent !== rootEl) { if (parent.matches('details[data-hpsa-trimmed-quote]')) count++; parent = parent.parentElement; }
+              while (parent && parent !== rootEl) { if (parent.matches('details[data-hpsa-trimmed-quote],details.hpsa-trimmed-quote')) count++; parent = parent.parentElement; }
               return count;
             }
             quoteDetails.sort(function(a, b) { return depth(b) - depth(a); }).forEach(function(details) {
@@ -450,29 +450,39 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean): Strin
               contents.forEach(function(child) { fragment.appendChild(child); });
               parent.replaceChild(fragment, details);
             });
-            var quoteSelector = '.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote';
-            Array.prototype.filter.call(rootEl.querySelectorAll(quoteSelector), function(quote) {
-              return !(quote.parentElement && quote.parentElement.closest(quoteSelector));
-            }).forEach(function(quote) {
-              if (quote.dataset.hpsaToggleBound) return;
-              quote.dataset.hpsaToggleBound = 'true';
-              var button = document.createElement('button');
-              button.type = 'button';
-              button.className = 'hpsa-quote-toggle';
-              button.setAttribute('data-compose', String(compose));
-              button.setAttribute('aria-expanded', 'false');
-              button.setAttribute('aria-label', 'Show quoted text');
-              button.textContent = compose ? '…' : 'Show quoted text';
-              quote.hidden = true;
-              button.addEventListener('click', function() {
-                quote.hidden = !quote.hidden;
-                var expanded = !quote.hidden;
-                button.setAttribute('aria-expanded', String(expanded));
-                button.setAttribute('aria-label', expanded ? 'Hide quoted text' : 'Show quoted text');
-                if (!compose) button.textContent = expanded ? 'Hide quoted text' : 'Show quoted text';
+            if (quoteControls) {
+              var quoteSelector = '.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote';
+              var quotes = Array.prototype.filter.call(rootEl.querySelectorAll(quoteSelector), function(quote) {
+                return !(quote.parentElement && quote.parentElement.closest(quoteSelector));
               });
-              quote.parentNode.insertBefore(button, quote);
-            });
+              if (quotes.length && !rootEl.dataset.hpsaToggleBound) {
+                rootEl.dataset.hpsaToggleBound = 'true';
+                var parts = [];
+                quotes.forEach(function(quote) {
+                  var previous = quote.previousElementSibling;
+                  var hasAttribution = previous && (previous.classList.contains('gmail_attr') ||
+                    previous.classList.contains('hpsa-quote-attribution') || /On .{1,240} wrote:/i.test(previous.textContent || ''));
+                  if (hasAttribution && parts.indexOf(previous) < 0) parts.push(previous);
+                  if (parts.indexOf(quote) < 0) parts.push(quote);
+                });
+                var button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'hpsa-quote-toggle';
+                button.setAttribute('data-compose', String(compose));
+                button.setAttribute('aria-expanded', 'false');
+                button.setAttribute('aria-label', 'Show quoted text');
+                button.textContent = 'Show quoted text';
+                parts.forEach(function(part) { part.hidden = true; });
+                button.addEventListener('click', function() {
+                  var expanded = parts.some(function(part) { return part.hidden; });
+                  parts.forEach(function(part) { part.hidden = !expanded; });
+                  button.setAttribute('aria-expanded', String(expanded));
+                  button.setAttribute('aria-label', expanded ? 'Hide quoted text' : 'Show quoted text');
+                  button.textContent = expanded ? 'Hide quoted text' : 'Show quoted text';
+                });
+                parts[0].parentNode.insertBefore(button, parts[0]);
+              }
+            }
             var darkModeApplied = false;
             window.hpsaSetEmailDarkMode = function(enabled) {
               var shouldDarken = enabled && !compose;
@@ -498,7 +508,7 @@ private fun quoteAsHtml(node: QuoteNode): String {
     val attribution = "On ${node.message.time}, ${sender} wrote:"
     val body = node.message.bodyHtml?.let(::sanitizeEmailFragment)
         ?: plainTextAsLinkedHtml(node.message.body.trim())
-    return """<div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">${escapeMailHtml(attribution)}<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:12px;border-left:1px solid #b7b7b7;color:inherit"><div>${body}</div></blockquote></div>"""
+    return """<div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">${escapeMailHtml(attribution)}<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:9px;border-left:1px solid #9aa0a6;color:inherit"><div>${body}</div></blockquote></div>"""
 }
 
 private fun splitQuotedPlainText(value: String): Pair<String, String> {
@@ -2097,20 +2107,20 @@ private fun InboxScreen(
         }
     }
 }
-private fun emailHtmlDocument(source: String, dark: Boolean, compose: Boolean = false): String {
+private fun emailHtmlDocument(source: String, dark: Boolean, compose: Boolean = false, quoteControls: Boolean = true): String {
     val sanitizedSource = sanitizeEmailFragment(source)
     val body = sanitizedSource
     val emailDark = dark && !compose
     val foreground = if (emailDark) "#e3e3e3" else "#202124"
     val colorScheme = if (emailDark) "dark" else "light"
     val quotesCollapsed = collapseDeepEmailQuotes(body)
-    val enhancementScript = emailViewerEnhancementScript(emailDark, compose)
+    val enhancementScript = emailViewerEnhancementScript(emailDark, compose, quoteControls)
     val scriptNonce = java.util.UUID.randomUUID().toString().replace("-", "")
     val contentSecurityPolicy = "default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; script-src 'nonce-$scriptNonce'"
     return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="$colorScheme"><meta http-equiv="Content-Security-Policy" content="$contentSecurityPolicy"><style>
         html,body{min-height:100%;margin:0;background:transparent!important;color:$foreground;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;color-scheme:$colorScheme}
         body{padding:12px;overflow-x:auto}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere;word-break:break-word}pre{white-space:pre-wrap;overflow-wrap:anywhere}
-        a{overflow-wrap:anywhere}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}blockquote{max-width:100%;margin-left:8px!important;padding-left:8px;overflow-wrap:anywhere}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 4px;border:0;border-radius:3px;background:transparent;color:${if (emailDark) "#8ab4f8" else "#1a73e8"};font:inherit;font-size:${if (compose) "16px" else "13px"};line-height:1.4;vertical-align:baseline;cursor:pointer}.hpsa-quote-toggle[data-compose="true"]{padding:1px 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px}.hpsa-quoted-content[hidden]{display:none!important}
+        a{overflow-wrap:anywhere}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}blockquote{max-width:100%;margin-left:0!important;padding-left:9px!important;border-left:1px solid #9aa0a6!important;overflow-wrap:anywhere}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 4px;border:0;border-radius:3px;background:transparent;color:${if (emailDark) "#8ab4f8" else "#1a73e8"};font:inherit;font-size:${if (compose) "16px" else "13px"};line-height:1.4;vertical-align:baseline;cursor:pointer}.hpsa-quote-toggle[data-compose="true"]{padding:1px 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px}.hpsa-quoted-content[hidden]{display:none!important}
     </style></head><body><div id="hpsa-email-root">$quotesCollapsed</div><script nonce="$scriptNonce">$enhancementScript</script></body></html>"""
 }
 
@@ -2132,7 +2142,7 @@ private fun collapseDeepEmailQuotes(source: String): String {
             val attribution = Regex("(?is)<div\\b(?=[^>]*class\\s*=\\s*['\"][^'\"]*(?:gmail_attr|hpsa-quote-attribution)[^'\"]*['\"])[^>]*>.*?wrote:.*?</div>\\s*$")
                 .find(result.toString())
             if (attribution != null) result.delete(attribution.range.first, result.length)
-            result.append("<details class=\"hpsa-trimmed-quote\"><summary>Show quoted text</summary>")
+            result.append("<details class=\"hpsa-trimmed-quote\" data-hpsa-trimmed-quote=\"true\"><summary>Show quoted text</summary>")
             if (attribution != null) result.append(attribution.value.trim())
             wrappedLevels.addLast(true)
             result.append(match.value)
@@ -2161,8 +2171,8 @@ private fun openEmailLink(context: android.content.Context, value: String): Bool
 }
 
 @Composable
-private fun EmailHtmlBody(html: String, dark: Boolean, compose: Boolean = false) {
-    val document = remember(html, dark, compose) { emailHtmlDocument(html, dark, compose) }
+private fun EmailHtmlBody(html: String, dark: Boolean, compose: Boolean = false, quoteControls: Boolean = true) {
+    val document = remember(html, dark, compose, quoteControls) { emailHtmlDocument(html, dark, compose, quoteControls) }
     AndroidView(
         modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 520.dp),
         factory = { context ->
@@ -2938,21 +2948,15 @@ private fun RecipientField(label: String, value: String, onValueChange: (String)
 private fun PlainMessageBody(
     value: String,
     color: Color = MaterialTheme.colorScheme.onSurface,
-    compose: Boolean = false
+    compose: Boolean = false,
+    quoteControls: Boolean = true
 ) {
     val (main, quoted) = remember(value) { splitQuotedPlainText(value) }
     var showQuoted by remember(value) { mutableStateOf(false) }
     MailPlainText(main.ifBlank { if (quoted.isBlank()) value else "" },
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp), 14.sp, color)
-    if (quoted.isNotBlank()) {
-        if (compose) {
-            IconButton(onClick = { showQuoted = !showQuoted }, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Default.MoreHoriz,
-                    contentDescription = if (showQuoted) "Hide quoted text" else "Show quoted text",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp))
-            }
-        } else {
+    if (quoted.isNotBlank() && quoteControls) {
+        if (!compose) {
             TextButton(
                 onClick = { showQuoted = !showQuoted },
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
@@ -2962,7 +2966,7 @@ private fun PlainMessageBody(
                     color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             }
         }
-        if (showQuoted) MailPlainText(quoted, Modifier.fillMaxWidth().padding(start = 8.dp), 12.sp,
+        if (compose || !quoteControls || showQuoted) MailPlainText(quoted, Modifier.fillMaxWidth().padding(start = 8.dp), 12.sp,
             color.copy(alpha = 0.82f))
     }
 }
@@ -3003,26 +3007,13 @@ private fun MailPlainText(
 @Composable
 private fun NestedQuote(node: QuoteNode, depth: Int = 0, compose: Boolean = false) {
     if (depth >= 8) return
-    var expanded by remember(node, depth) { mutableStateOf(false) }
     Column(
-        Modifier.fillMaxWidth().padding(start = if (depth == 0) 0.dp else 8.dp)
+        Modifier.fillMaxWidth().padding(start = when {
+            depth == 0 && compose -> 10.dp
+            depth == 0 -> 0.dp
+            else -> 1.dp
+        })
     ) {
-        if (depth > 0) {
-            if (compose) {
-                IconButton(onClick = { expanded = !expanded }, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Default.MoreHoriz,
-                        contentDescription = if (expanded) "Hide quoted text" else "Show quoted text",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp))
-                }
-            } else {
-                TextButton(onClick = { expanded = !expanded }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)) {
-                    Text(if (expanded) "Hide quoted text" else "Show quoted text",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                }
-            }
-        }
-        if (depth > 0 && !expanded) return@Column
         val senderLabel = node.message.sender.takeIf { it.isNotBlank() }
             ?: node.message.email
         Text(
@@ -3031,19 +3022,22 @@ private fun NestedQuote(node: QuoteNode, depth: Int = 0, compose: Boolean = fals
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        val showQuoteRule = !(compose && depth == 0)
         Row(
             Modifier.fillMaxWidth().height(IntrinsicSize.Min)
                 .padding(top = 5.dp)
         ) {
-            Box(
-                Modifier.width(1.dp).fillMaxHeight()
-                    .background(MaterialTheme.colorScheme.outlineVariant)
-            )
-            Column(Modifier.weight(1f).padding(start = 8.dp, bottom = 8.dp)) {
+            if (showQuoteRule) {
+                Box(
+                    Modifier.width(1.dp).fillMaxHeight()
+                        .background(Color(0xFF9AA0A6))
+                )
+            }
+            Column(Modifier.weight(1f).padding(start = if (showQuoteRule) 8.dp else 0.dp, bottom = 8.dp)) {
                 if (!node.message.bodyHtml.isNullOrBlank()) {
-                    EmailHtmlBody(node.message.bodyHtml, MaterialTheme.colorScheme.background == Color.Black, compose)
+                    EmailHtmlBody(node.message.bodyHtml, MaterialTheme.colorScheme.background == Color.Black, compose, quoteControls = false)
                 } else {
-                    PlainMessageBody(node.message.body, MaterialTheme.colorScheme.onSurfaceVariant, compose)
+                    PlainMessageBody(node.message.body, MaterialTheme.colorScheme.onSurfaceVariant, compose, quoteControls = false)
                 }
                 if (!node.message.bodyIncludesQuote) node.previous?.let { NestedQuote(it, depth + 1, compose) }
             }

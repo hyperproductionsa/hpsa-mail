@@ -882,8 +882,8 @@ input[type="checkbox"] {
 
 .quoted-block {
   margin-top: 10px;
-  padding-left: 12px;
-  border-left: 2px solid var(--border);
+  padding-left: 9px;
+  border-left: 1px solid #9aa0a6;
   color: var(--text-secondary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1335,6 +1335,19 @@ iframe.email-html {
 
 .compose-dock.expanded .compose-editor {
   max-height: none;
+}
+
+.compose-editor blockquote {
+  margin-left: 0 !important;
+  padding-left: 9px !important;
+  border-left: 1px solid #9aa0a6 !important;
+}
+
+.compose-editor > details[data-hpsa-trimmed-quote] > .gmail_quote_container,
+.compose-editor > details[data-hpsa-trimmed-quote] > .gmail_quote_container > .hpsa-quoted-message,
+.compose-editor > details[data-hpsa-trimmed-quote] > blockquote {
+  border-left: 0 !important;
+  padding-left: 0 !important;
 }
 
 .compose-editor:empty::before {
