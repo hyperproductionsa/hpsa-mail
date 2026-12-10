@@ -2548,16 +2548,17 @@ private fun ComposeScreen(
         recipientPicking = false
         val original = quote?.message
         val own = mailboxes.map { it.email.lowercase() }.toSet()
+        val replyTargets = original?.let { it.replyToRecipients.ifEmpty { listOf(it.email) } }.orEmpty()
         when (next) {
             ComposeMode.Reply -> {
-                val targets = original?.replyToRecipients?.ifEmpty { listOf(original.email) }.orEmpty()
+                val targets = replyTargets
                 targets.filter { it.isNotBlank() }.distinctBy { it.lowercase() }
                     .forEach { selectedRecipients.add(it to it) }
                 cc = ""; bcc = ""; showCc = false; showBcc = false
                 subject = if (initialSubject.startsWith("Re:", true)) initialSubject else "Re: $initialSubject"
             }
             ComposeMode.ReplyAll -> {
-                val targets = original?.replyToRecipients?.ifEmpty { listOf(original.email) }.orEmpty()
+                val targets = replyTargets
                 val toMap = linkedMapOf<String, String>()
                 (targets + original?.toRecipients.orEmpty()).filter { it.isNotBlank() && it.lowercase() !in own }
                     .forEach { toMap.putIfAbsent(it.lowercase(), it) }
