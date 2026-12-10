@@ -565,9 +565,24 @@ private fun stripLeadingEmailNoise(value: String): String {
         .replace(Regex("""(?is)^\s*<!--.*?-->"""), "")
         .trimStart()
 
-    val preheader = Regex(
-        """(?is)^<([a-z][a-z0-9]*)\b(?=[^>]*(?:class|id)\s*=\s*['"][^'"]*(?:preheader|preview)[^'"]*['"]|style\s*=\s*['"][^'"]*(?:display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:\s*all|max-height\s*:\s*0|opacity\s*:\s*0)[^'"]*['"]))[^>]*>.*?</\1\s*>"""
-    )
+    fun removeLeadingPreheader(source: String): String {
+        val openingTag = Regex("""(?is)^<([a-z][a-z0-9]*)\b([^>]*)>""").find(source)
+            ?: return source
+        val tagName = openingTag.groupValues[1]
+        val attributes = openingTag.groupValues[2]
+        val markedAsPreview = Regex(
+            """(?is)(?:class|id)\s*=\s*['"][^'"]*(?:preheader|preview)[^'"]*['"]"""
+        ).containsMatchIn(attributes)
+        val hiddenByStyle = Regex(
+            """(?is)style\s*=\s*['"][^'"]*(?:display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:\s*all|max-height\s*:\s*0|opacity\s*:\s*0)[^'"]*['"]"""
+        ).containsMatchIn(attributes)
+        if (!markedAsPreview && !hiddenByStyle) return source
+
+        val closingTag = Regex("""(?is)</\${Regex.escape(tagName)}\s*>""")
+            .find(source, openingTag.range.last + 1)
+            ?: return source
+        return source.removeRange(0, closingTag.range.last + 1)
+    }
     val emptySpacer = Regex(
         """(?is)^<(p|div|span|td|tr)[^>]*>(?:\s|&nbsp;|&#160;|&#x0*a0;|<br\s*/?>|<span[^>]*>(?:\s|&nbsp;|&#160;)*</span>)*</\1\s*>"""
     )
