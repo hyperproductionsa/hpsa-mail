@@ -376,7 +376,7 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
         val sender = row.optString("from_name").ifBlank { from.ifBlank { "Unknown sender" } }
         val bodyText = row.optString("body_text")
         val body = if (bodyText.isNotBlank()) {
-            bodyText.replace(Regex("""^[\\s\\u00a0\\u200B\\uFEFF]+"""), "").trimEnd()
+            bodyText.replace(Regex("""^[\s\u00a0\u200B\uFEFF]+"""), "").trimEnd()
         } else {
             htmlToPlainText(row.optString("body_html"))
         }
