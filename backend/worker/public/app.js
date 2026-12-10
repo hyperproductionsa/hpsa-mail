@@ -1257,122 +1257,37 @@
 
   function safeEmailDocument(html) {
     const content = sanitizeEmailHtml(html, true);
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"><style>html,body{min-height:100%;margin:0;background:transparent!important;color:#e3e3e3;color-scheme:dark}body{padding:16px;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;overflow-x:auto}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:min(1em,3vw)!important;padding-left:.8em}a{color:#8ab4f8;overflow-wrap:anywhere}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:#8ab4f8;font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}[hidden]{display:none!important}</style></head><body><div id="hpsa-email-root">${content}</div></body></html>`;
-  }
-
-  function parseRgba(str) {
-    const match = str && str.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
-    if (!match) return null;
-    return { r: +match[1], g: +match[2], b: +match[3], a: match[4] === undefined ? 1 : +match[4] };
-  }
-
-  function rgbToHsl(r, g, b) {
-    r /= 255; g /= 255; b /= 255;
-    const max = Math.max(r, g, b), min = Math.min(r, g, b);
-    let h = 0, s = 0, l = (max + min) / 2;
-    if (max !== min) {
-      const d = max - min;
-      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-      switch (max) {
-        case r: h = (g - b) / d + (g < b ? 6 : 0); break;
-        case g: h = (b - r) / d + 2; break;
-        case b: h = (r - g) / d + 4; break;
-      }
-      h /= 6;
-    }
-    return [h, s, l];
-  }
-
-  function hslToRgb(h, s, l) {
-    let r, g, b;
-    if (s === 0) {
-      r = g = b = l;
-    } else {
-      const hue2rgb = (p, q, t) => {
-        if (t < 0) t += 1;
-        if (t > 1) t -= 1;
-        if (t < 1 / 6) return p + (q - p) * 6 * t;
-        if (t < 1 / 2) return q;
-        if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
-        return p;
-      };
-      const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-      const p = 2 * l - q;
-      r = hue2rgb(p, q, h + 1 / 3);
-      g = hue2rgb(p, q, h);
-      b = hue2rgb(p, q, h - 1 / 3);
-    }
-    return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"><style>html,body{min-height:100%;margin:0;background:transparent!important;color:#e3e3e3;color-scheme:dark}body{padding:16px;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;overflow-x:auto}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:min(1em,3vw)!important;padding-left:.8em}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}a{color:#8ab4f8;overflow-wrap:anywhere}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:#8ab4f8;font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}[hidden]{display:none!important}</style></head><body><div id="hpsa-email-root">${content}</div></body></html>`;
   }
 
   function applyGmailDarkMode(rootEl) {
-    rootEl.style.backgroundColor = '#121212';
-    rootEl.style.color = '#e3e3e3';
-
-    const view = rootEl.ownerDocument.defaultView;
-    const walker = rootEl.ownerDocument.createTreeWalker(rootEl, view.NodeFilter.SHOW_ELEMENT);
-    const elements = [rootEl];
-    let node;
-    while ((node = walker.nextNode())) elements.push(node);
-
-    const snapshots = elements.map((el) => {
-      const cs = view.getComputedStyle(el);
-      return {
-        el,
-        bg: parseRgba(cs.backgroundColor),
-        fg: parseRgba(cs.color),
-        border: parseRgba(cs.borderTopColor),
-        hasBgImage: cs.backgroundImage && cs.backgroundImage !== 'none',
+    rootEl.querySelectorAll('img').forEach((image) => {
+      const source = (image.getAttribute('src') || image.getAttribute('data-src') || '').toLowerCase();
+      if (!(source.includes('.png') || source.startsWith('data:image/png'))) return;
+      const inspect = () => {
+        if (!image.naturalWidth || !image.naturalHeight) return;
+        try {
+          const canvas = rootEl.ownerDocument.createElement('canvas');
+          const scale = Math.min(1, 96 / image.naturalWidth, 96 / image.naturalHeight);
+          canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+          canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+          const context = canvas.getContext('2d', { willReadFrequently: true });
+          if (!context) return;
+          context.drawImage(image, 0, 0, canvas.width, canvas.height);
+          const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+          let visible = 0;
+          for (let p = 0; p < pixels.length; p += 4) {
+            if (pixels[p + 3] === 0) continue;
+            visible++;
+            if (pixels[p] > 8 || pixels[p + 1] > 8 || pixels[p + 2] > 8) return;
+          }
+          if (visible) image.classList.add('email-dark-logo');
+        } catch (_) {
+          // Cross-origin images that cannot be inspected are left unchanged.
+        }
       };
-    });
-
-    for (const { el, bg, fg, border, hasBgImage } of snapshots) {
-      if (bg && bg.a > 0.05) {
-        const [h, s, l] = rgbToHsl(bg.r, bg.g, bg.b);
-        const newL = l > 0.5 ? 0.11 + (1 - l) * 0.22 : Math.max(l, 0.11);
-        const [r, g, b] = hslToRgb(h, s * 0.85, newL);
-        el.style.setProperty('background-color', `rgba(${r}, ${g}, ${b}, ${bg.a})`, 'important');
-      }
-
-      if (fg) {
-        const [h, s, l] = rgbToHsl(fg.r, fg.g, fg.b);
-        const newL = l < 0.55 ? 0.88 - l * 0.45 : Math.max(l, 0.78);
-        const [r, g, b] = hslToRgb(h, s * 0.9, newL);
-        el.style.setProperty('color', `rgb(${r}, ${g}, ${b})`, 'important');
-      }
-
-      if (border && border.a > 0.05) {
-        const [h, s, l] = rgbToHsl(border.r, border.g, border.b);
-        const newL = l > 0.5 ? 0.26 + (1 - l) * 0.12 : l;
-        const [r, g, b] = hslToRgb(h, s * 0.7, newL);
-        el.style.setProperty('border-color', `rgba(${r}, ${g}, ${b}, ${border.a})`, 'important');
-      }
-    }
-  }
-
-  function preserveEmailOriginalStyles(rootEl) {
-    const walker = rootEl.ownerDocument.createTreeWalker(rootEl, rootEl.ownerDocument.defaultView.NodeFilter.SHOW_ELEMENT);
-    const elements = [rootEl];
-    let node;
-    while ((node = walker.nextNode())) elements.push(node);
-    elements.forEach((el) => {
-      if (el.hasAttribute('data-hpsa-original-style')) return;
-      el.setAttribute('data-hpsa-original-style', el.getAttribute('style') || '');
-      el.setAttribute('data-hpsa-had-style', String(el.hasAttribute('style')));
-    });
-  }
-
-  function restoreEmailOriginalStyles(rootEl) {
-    const walker = rootEl.ownerDocument.createTreeWalker(rootEl, rootEl.ownerDocument.defaultView.NodeFilter.SHOW_ELEMENT);
-    const elements = [rootEl];
-    let node;
-    while ((node = walker.nextNode())) elements.push(node);
-    elements.forEach((el) => {
-      if (!el.hasAttribute('data-hpsa-original-style')) return;
-      if (el.getAttribute('data-hpsa-had-style') === 'true') el.setAttribute('style', el.getAttribute('data-hpsa-original-style') || '');
-      else el.removeAttribute('style');
-      el.removeAttribute('data-hpsa-original-style');
-      el.removeAttribute('data-hpsa-had-style');
+      if (image.complete) inspect();
+      else image.addEventListener('load', inspect, { once: true });
     });
   }
 
@@ -1414,12 +1329,9 @@
     let darkModeApplied = false;
     const setDarkMode = (dark) => {
       if (dark === darkModeApplied) return;
-      if (dark) {
-        preserveEmailOriginalStyles(rootEl);
-        applyGmailDarkMode(rootEl);
-      } else {
-        restoreEmailOriginalStyles(rootEl);
-      }
+      rootEl.dataset.theme = dark ? 'dark' : 'light';
+      if (dark) applyGmailDarkMode(rootEl);
+      else rootEl.querySelectorAll('img.email-dark-logo').forEach((image) => image.classList.remove('email-dark-logo'));
       darkModeApplied = dark;
     };
     rootEl.ownerDocument.defaultView.hpsaSetEmailDarkMode = setDarkMode;
