@@ -74,6 +74,10 @@ object MailApi {
     fun cachedThreads(context: Context, folder: String, mailboxId: String): JSONObject? =
         readCache(context, "threads_${folder}_${mailboxId}")?.let { runCatching { JSONObject(it) }.getOrNull() }
 
+    fun cachedThread(context: Context, id: String, mailboxId: String = ""): JSONObject? =
+        readCache(context, "thread_detail_${mailboxId}_${id}")
+            ?.let { runCatching { JSONObject(it) }.getOrNull() }
+
     fun cachedDrafts(context: Context, mailboxId: String): JSONArray? =
         readCache(context, "drafts_${mailboxId}")?.let { runCatching { JSONArray(it) }.getOrNull() }
 
@@ -165,7 +169,9 @@ object MailApi {
 
     fun thread(context: Context, id: String, mailboxId: String = ""): JSONObject {
         val mailbox = if (mailboxId.isBlank()) "" else "?mailboxId=" + URLEncoder.encode(mailboxId, "UTF-8")
-        return requestObject(context, "GET", "/api/threads/${URLEncoder.encode(id, "UTF-8")}$mailbox")
+        val result = requestObject(context, "GET", "/api/threads/${URLEncoder.encode(id, "UTF-8")}$mailbox")
+        writeCache(context, "thread_detail_${mailboxId}_${id}", result.toString())
+        return result
     }
 
     fun contacts(context: Context, query: String): JSONArray {
@@ -192,6 +198,7 @@ object MailApi {
         folderKey?.let { payload.put("folderKey", it) }
         val result = requestObject(context, "PATCH", "/api/threads/${URLEncoder.encode(id, "UTF-8")}", payload)
         invalidateCachePrefix(context, "threads_")
+        invalidateCachePrefix(context, "thread_detail_")
         return result
     }
 
@@ -318,6 +325,7 @@ object MailApi {
         val result = requestObject(context, "POST", "/api/send", payload)
         invalidateCachePrefix(context, "drafts_")
         invalidateCachePrefix(context, "threads_")
+        invalidateCachePrefix(context, "thread_detail_")
         return result
     }
 }
