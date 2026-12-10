@@ -104,6 +104,7 @@
       read: '<svg viewBox="0 0 24 24"><path d="M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z"/><path d="m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10"/></svg>',
       spam: '<svg viewBox="0 0 24 24"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>',
       trash: '<svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+      more: '<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>',
       reply: '<svg viewBox="0 0 24 24"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>',
       replyAll: '<svg viewBox="0 0 24 24"><polyline points="7 17 2 12 7 7"/><polyline points="12 17 7 12 12 7"/><path d="M22 18v-2a4 4 0 0 0-4-4H7"/></svg>',
       forward: '<svg viewBox="0 0 24 24"><polyline points="15 17 20 12 15 7"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/></svg>',
@@ -468,14 +469,15 @@
   }
 
   function renderAccountUI() {
-    const activeSendBox =
-      state.mailboxes.find((b) => b.id === (state.preferredSendMailboxId || state.mailboxId)) ||
+    const sendBox =
+      state.mailboxes.find((b) => b.id === state.preferredSendMailboxId) ||
       state.mailboxes.find((b) => Number(b.is_primary)) ||
       state.mailboxes[0];
+    const activeMailbox = state.mailboxes.find((b) => b.id === state.mailboxId);
 
     const avatarEl = $("#accountAvatar");
     if (avatarEl) {
-      avatarEl.textContent = initials(activeSendBox?.name || state.user?.display_name || state.user?.email);
+      avatarEl.textContent = initials(activeMailbox?.name || (state.mailboxId ? state.user?.display_name : "All mailboxes"));
     }
 
     const composeFrom = $("#composeFrom");
@@ -483,7 +485,7 @@
       composeFrom.innerHTML = state.mailboxes
         .map((b) => `<option value="${esc(b.id)}">${esc(b.name ? `${b.name} <${b.email}>` : b.email)}</option>`)
         .join("");
-      if (activeSendBox) composeFrom.value = activeSendBox.id;
+      if (sendBox) composeFrom.value = sendBox.id;
     }
 
     renderAccountPopover();
@@ -492,27 +494,21 @@
   function renderAccountPopover() {
     const pop = $("#hpsaAccountPopover");
     if (!pop) return;
-    const activeSendId =
-      state.preferredSendMailboxId ||
-      state.mailboxId ||
-      state.mailboxes.find((b) => Number(b.is_primary))?.id ||
-      state.mailboxes[0]?.id ||
-      "";
-    const activeBox = state.mailboxes.find((b) => b.id === activeSendId) || state.mailboxes[0];
+    const activeBox = state.mailboxes.find((b) => b.id === state.mailboxId);
 
     pop.innerHTML = `
       <div class="account-head">
         <div class="row-avatar" style="width:44px;height:44px;background:var(--accent);color:#000">${esc(initials(activeBox?.name || state.user?.display_name))}</div>
         <div style="min-width:0;flex:1">
           <div style="font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-            ${esc(activeBox?.name || state.user?.display_name || "Hyper Production (SA)")}
+            ${esc(activeBox?.name || (state.mailboxId ? state.user?.display_name : "All mailboxes"))}
           </div>
           <div style="font-size:12px;color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
             ${esc(activeBox?.email || state.user?.email || "")}
           </div>
         </div>
       </div>
-      <div style="margin-top:12px;font-size:12px;font-weight:600;color:var(--text-secondary)">Default sender alias</div>
+      <div style="margin-top:12px;font-size:12px;font-weight:600;color:var(--text-secondary)">Mailbox</div>
       <div class="account-alias-list" id="aliasList"></div>
       <div class="account-actions">
         <button id="popChangePassword" type="button" class="btn-outline" style="width:100%">Change password</button>
@@ -521,22 +517,42 @@
     `;
 
     const aliasList = $("#aliasList", pop);
+    const allMailboxes = document.createElement("button");
+    allMailboxes.type = "button";
+    allMailboxes.className = "alias-item" + (!state.mailboxId ? " active" : "");
+    allMailboxes.innerHTML = `<div><div>All mailboxes</div><small>Combined inbox</small></div>${!state.mailboxId ? svgIcon("check") : ""}`;
+    allMailboxes.addEventListener("click", () => {
+      state.mailboxId = "";
+      state.selectedIds.clear();
+      closeThreadView(false);
+      renderAccountUI();
+      pop.classList.add("hidden");
+      loadMessages();
+      startBackgroundSync();
+      notify("Showing all mailboxes");
+    });
+    aliasList.append(allMailboxes);
     state.mailboxes.forEach((box) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "alias-item" + (box.id === activeSendId ? " active" : "");
+      btn.className = "alias-item" + (box.id === state.mailboxId ? " active" : "");
       btn.innerHTML = `
         <div>
           <div>${esc(box.name || box.email)}</div>
           <small>${esc(box.email)}</small>
         </div>
-        ${box.id === activeSendId ? svgIcon("check") : ""}
+        ${box.id === state.mailboxId ? svgIcon("check") : ""}
       `;
       btn.addEventListener("click", () => {
+        state.mailboxId = box.id;
         state.preferredSendMailboxId = box.id;
+        state.selectedIds.clear();
+        closeThreadView(false);
         renderAccountUI();
         pop.classList.add("hidden");
-        notify("Sender alias set to " + box.email);
+        loadMessages();
+        startBackgroundSync();
+        notify("Mailbox switched to " + box.email);
       });
       aliasList.append(btn);
     });
@@ -636,12 +652,18 @@
       if (pop && !pop.classList.contains("hidden") && !pop.contains(e.target) && !$("#accountBtn").contains(e.target)) {
         pop.classList.add("hidden");
       }
+      if (!e.target.closest?.(".thread-mobile-more")) {
+        $$(".thread-mobile-more[open]").forEach((menu) => { menu.open = false; });
+      }
     });
 
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         $("#hpsaAccountPopover")?.classList.add("hidden");
-        if ($("#hpsaCompose")?.classList.contains("open")) {
+        const threadMenus = $$(".thread-mobile-more[open]");
+        if (threadMenus.length) {
+          threadMenus.forEach((menu) => { menu.open = false; });
+        } else if ($("#hpsaCompose")?.classList.contains("open")) {
           closeCompose();
         } else if (!$("#threadView")?.classList.contains("hidden")) {
           closeThreadView(true);
@@ -1017,7 +1039,7 @@
 
   function splitQuotedPlainText(text) {
     const source = String(text || "");
-    const match = source.match(/\n(?:On .+ wrote:\r?\n|---+\s*Original Message\s*---+|>)/);
+    const match = source.match(/(^|\n)(?:On .+ wrote:\r?\n|---+\s*Original Message\s*---+|>)/);
     if (!match || match.index === undefined) return { main: source, quoted: "" };
     return {
       main: source.slice(0, match.index).trimEnd(),
@@ -1025,8 +1047,123 @@
     };
   }
 
+  function appendLinkedPlainText(container, value) {
+    const source = String(value || "");
+    const pattern = /https?:\/\/[^\s<>()]+|www\.[^\s<>()]+|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/gi;
+    let cursor = 0;
+    for (const match of source.matchAll(pattern)) {
+      const start = match.index;
+      let matched = match[0];
+      const trailing = matched.match(/[),.!?;:]+$/)?.[0] || "";
+      matched = matched.slice(0, matched.length - trailing.length);
+      if (!matched) continue;
+      container.append(document.createTextNode(source.slice(cursor, start)));
+      const anchor = document.createElement("a");
+      anchor.textContent = matched;
+      anchor.href = matched.includes("@") && !/^https?:/i.test(matched)
+        ? `mailto:${matched}`
+        : (/^www\./i.test(matched) ? `https://${matched}` : matched);
+      anchor.target = "_blank";
+      anchor.rel = "noopener noreferrer";
+      container.append(anchor, document.createTextNode(trailing));
+      cursor = start + match[0].length;
+    }
+    container.append(document.createTextNode(source.slice(cursor)));
+  }
+
+  function sanitizeEmailHtml(source, includeHeadStyles = false) {
+    const parsed = new DOMParser().parseFromString(String(source || ""), "text/html");
+    parsed.querySelectorAll("script,iframe,object,embed,form,base,link,meta[http-equiv],input,button,textarea,select").forEach((node) => node.remove());
+    parsed.querySelectorAll("*").forEach((element) => {
+      for (const attribute of Array.from(element.attributes)) {
+        const name = attribute.name.toLowerCase();
+        const value = attribute.value.trim();
+        if (name.startsWith("on") || name === "srcdoc" || name === "srcset") {
+          element.removeAttribute(attribute.name);
+        } else if (name === "href" || name === "src" || name === "xlink:href") {
+          const normalized = value.startsWith("//") ? `https:${value}`
+            : (name === "href" && (/^www\./i.test(value) || /^[\w.-]+\.[A-Za-z]{2,}(?::\d+)?(?:\/|$)/.test(value)) ? `https://${value}` : value);
+          const safe = /^(https?:|mailto:|tel:|cid:|data:image\/|#)/i.test(normalized);
+          if (!safe) element.removeAttribute(attribute.name);
+          else if (normalized !== value) element.setAttribute(attribute.name, normalized);
+        } else if (name === "style" && /(expression\s*\(|javascript\s*:|-moz-binding|behavior\s*:)/i.test(value)) {
+          element.removeAttribute(attribute.name);
+        }
+      }
+      if (element.tagName === "A" && element.hasAttribute("href")) {
+        if (element.getAttribute("href")?.startsWith("#")) {
+          element.setAttribute("target", "_self");
+          element.removeAttribute("rel");
+        } else {
+          element.setAttribute("target", "_blank");
+          element.setAttribute("rel", "noopener noreferrer");
+        }
+      }
+    });
+    parsed.querySelectorAll("style").forEach((style) => {
+      style.textContent = style.textContent
+        .replace(/@import[^;]+;?/gi, "")
+        .replace(/expression\s*\([^)]*\)|-moz-binding\s*:[^;}]+|behavior\s*:[^;}]+/gi, "");
+    });
+    const quotes = Array.from(parsed.body.querySelectorAll("blockquote")).map((quote) => ({
+      quote,
+      depth: (() => { let depth = 0; let parent = quote.parentElement; while (parent && parent !== parsed.body) { if (parent.tagName === "BLOCKQUOTE") depth++; parent = parent.parentElement; } return depth; })()
+    })).sort((a, b) => b.depth - a.depth);
+    quotes.filter(({ quote, depth }) => depth >= 3 || quote.classList.contains("gmail_quote") ||
+      Boolean(quote.closest(".gmail_quote,.gmail_quote_container")) ||
+      /On .{1,240} wrote:/i.test(quote.previousElementSibling?.textContent || ""))
+      .forEach(({ quote, depth }) => {
+      if (!quote.isConnected || quote.parentElement?.tagName === "DETAILS") return;
+      const attribution = quote.previousElementSibling;
+      const hideAttribution = attribution && (
+        attribution.classList.contains("gmail_attr") || /On .{1,240} wrote:/i.test(attribution.textContent || "")
+      );
+      const details = parsed.createElement("details");
+      details.setAttribute("data-hpsa-trimmed-quote", "true");
+      const summary = parsed.createElement("summary");
+      summary.textContent = depth < 3 ? "Show trimmed content" : "Show older quoted message";
+      (hideAttribution ? attribution : quote).replaceWith(details);
+      details.append(summary);
+      if (hideAttribution) details.append(attribution);
+      details.append(quote);
+    });
+    const walker = parsed.createTreeWalker(parsed.body, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!node.nodeValue?.trim() || node.parentElement?.closest("a,style,script,pre,code,textarea")) continue;
+      if (/https?:\/\/|www\.|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/i.test(node.nodeValue)) textNodes.push(node);
+    }
+    textNodes.forEach((node) => {
+      const replacement = parsed.createElement("span");
+      appendLinkedPlainText(replacement, node.nodeValue || "");
+      node.replaceWith(...Array.from(replacement.childNodes));
+    });
+    const headStyles = includeHeadStyles
+      ? Array.from(parsed.head.querySelectorAll("style")).map((style) => style.outerHTML).join("")
+      : "";
+    return headStyles + parsed.body.innerHTML;
+  }
+
+  function plainTextAsEmailHtml(value) {
+    const linked = document.createElement("div");
+    appendLinkedPlainText(linked, value);
+    return `<div style="white-space:pre-wrap">${linked.innerHTML}</div>`;
+  }
+
+  function expandTrimmedQuotes(root) {
+    root.querySelectorAll("details[data-hpsa-trimmed-quote]").forEach((details) => {
+      const content = document.createDocumentFragment();
+      Array.from(details.childNodes)
+        .filter((node) => !(node.nodeType === Node.ELEMENT_NODE && node.tagName === "SUMMARY"))
+        .forEach((node) => content.append(node));
+      details.replaceWith(content);
+    });
+  }
+
   function safeEmailDocument(html) {
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><style>html,body{min-height:100%;margin:0;background:transparent!important;color:#f3f3ef;color-scheme:dark}body{padding:16px;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere}img,video{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#a9c7ff}</style></head><body>${html}</body></html>`;
+    const content = sanitizeEmailHtml(html, true);
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"><style>html,body{min-height:100%;margin:0;background:transparent!important;color:#f3f3ef;color-scheme:dark}body{padding:16px;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;overflow-x:auto}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:min(1em,3vw)!important;padding-left:.8em}a{color:#a9c7ff;overflow-wrap:anywhere}details>summary{cursor:pointer}</style></head><body>${content}</body></html>`;
   }
 
   function applyEmailDarkMode(frame) {
@@ -1108,16 +1245,41 @@
       }
     ];
 
-    toolbarItems.forEach((item) => {
+    toolbarItems.forEach((item, index) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "icon-btn" + (item.active ? " accent-active" : "");
+      btn.className = "icon-btn" + (item.active ? " accent-active" : "") +
+        ([1, 4].includes(index) ? " thread-primary-action" : " thread-secondary-action");
       btn.title = item.label;
       btn.setAttribute("aria-label", item.label);
       btn.innerHTML = svgIcon(item.icon);
       btn.addEventListener("click", item.fn);
       toolbar.append(btn);
     });
+
+    const mobileMore = document.createElement("details");
+    mobileMore.className = "thread-mobile-more";
+    const moreSummary = document.createElement("summary");
+    moreSummary.className = "icon-btn";
+    moreSummary.setAttribute("aria-label", "More thread actions");
+    moreSummary.title = "More actions";
+    moreSummary.innerHTML = svgIcon("more");
+    const moreMenu = document.createElement("div");
+    moreMenu.className = "thread-mobile-menu";
+    toolbarItems.forEach((item, index) => {
+      if ([1, 4].includes(index)) return;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "thread-mobile-menu-item";
+      button.innerHTML = svgIcon(item.icon) + `<span>${esc(item.label)}</span>`;
+      button.addEventListener("click", () => {
+        mobileMore.open = false;
+        item.fn();
+      });
+      moreMenu.append(button);
+    });
+    mobileMore.append(moreSummary, moreMenu);
+    toolbar.append(mobileMore);
 
     const expandAllBtn = $("#threadExpandAllBtn");
     if (messages.length > 1) {
@@ -1134,6 +1296,17 @@
       };
     } else {
       expandAllBtn.classList.add("hidden");
+    }
+    if (messages.length > 1) {
+      const expandItem = document.createElement("button");
+      expandItem.type = "button";
+      expandItem.className = "thread-mobile-menu-item thread-expand-menu-item";
+      expandItem.innerHTML = svgIcon("expand") + `<span>${esc(expandAllBtn.textContent)}</span>`;
+      expandItem.addEventListener("click", () => {
+        mobileMore.open = false;
+        expandAllBtn.click();
+      });
+      moreMenu.append(expandItem);
     }
 
     const host = $("#threadContent");
@@ -1249,7 +1422,7 @@
           frame.className = "email-html";
           // Scripts and navigation remain sandboxed; same-origin access lets us
           // size the frame to its content without a guessed height.
-          frame.setAttribute("sandbox", "allow-same-origin");
+          frame.setAttribute("sandbox", "allow-same-origin allow-popups allow-popups-to-escape-sandbox");
           frame.title = "Email HTML content";
           frame.style.background = "transparent";
           frame.style.height = "220px";
@@ -1272,7 +1445,7 @@
         } else {
           const plainEl = document.createElement("div");
           plainEl.className = "msg-plain";
-          plainEl.textContent = plainParts.main || "(empty message)";
+          appendLinkedPlainText(plainEl, plainParts.main || "(empty message)");
           bodyWrap.append(plainEl);
 
           if (plainParts.quoted) {
@@ -1282,7 +1455,7 @@
             qToggle.textContent = "Show quoted text";
             const qBlock = document.createElement("div");
             qBlock.className = "quoted-block hidden";
-            qBlock.textContent = plainParts.quoted;
+            appendLinkedPlainText(qBlock, plainParts.quoted);
             qToggle.addEventListener("click", () => {
               const hidden = qBlock.classList.toggle("hidden");
               qToggle.textContent = hidden ? "Show quoted text" : "Hide quoted text";
@@ -1393,7 +1566,7 @@
         $("#composeBccRow").classList.remove("hidden");
       }
       $("#composeSubject").value = draft.subject || "";
-      if (draft.body_html) $("#composeEditor").innerHTML = draft.body_html;
+      if (draft.body_html) $("#composeEditor").innerHTML = sanitizeEmailHtml(draft.body_html);
       else $("#composeEditor").innerText = draft.body_text || "";
 
       const attRows = parseJson(draft.attachments_json, []);
@@ -1406,28 +1579,35 @@
 
       const origTo = parseJson(message.to_json, []);
       const origCc = parseJson(message.cc_json, []);
+      const headers = parseJson(message.headers_json, {});
+      const replyTo = Array.isArray(headers.replyTo) ? headers.replyTo.filter((address) => typeof address === "string" && address.includes("@")) : [];
       if (mode === "replyAll") {
-        const toSet = new Set([message.from_email, ...origTo].filter((e) => e && !ownEmails.has(e.toLowerCase())));
-        if (!toSet.size && message.from_email) toSet.add(message.from_email);
-        const ccSet = new Set(origCc.filter((e) => e && !ownEmails.has(e.toLowerCase()) && !toSet.has(e)));
+        const replyTargets = replyTo.length ? replyTo : [message.from_email];
+        const toAddresses = new Map();
+        [...replyTargets, ...origTo].filter((e) => e && !ownEmails.has(e.toLowerCase()))
+          .forEach((address) => { if (!toAddresses.has(address.toLowerCase())) toAddresses.set(address.toLowerCase(), address); });
+        if (!toAddresses.size && message.from_email) toAddresses.set(message.from_email.toLowerCase(), message.from_email);
+        const toSet = new Set(toAddresses.values());
+        const toKeys = new Set([...toAddresses.keys()]);
+        const ccSet = new Set(origCc.filter((e) => e && !ownEmails.has(e.toLowerCase()) && !toKeys.has(e.toLowerCase())));
         $("#composeTo").value = [...toSet].join(", ");
         if (ccSet.size) {
           $("#composeCc").value = [...ccSet].join(", ");
           $("#composeCcRow").classList.remove("hidden");
         }
       } else {
-        $("#composeTo").value = message.from_email || "";
+        $("#composeTo").value = (replyTo.length ? replyTo : [message.from_email]).filter(Boolean).join(", ");
       }
 
       const rawSubj = thread.subject || "";
       $("#composeSubject").value = /^re:/i.test(rawSubj) ? rawSubj : "Re: " + rawSubj;
-      const quoted = `<div><br></div><blockquote style="margin:8px 0 0 0;padding-left:12px;border-left:2px solid #756d18;color:#a4a49b"><div>On ${esc(formatFullDate(message.sent_at || message.received_at))}, ${esc(message.from_name || message.from_email || "")} wrote:</div><div style="margin-top:6px">${message.body_html || esc(message.body_text || "").replace(/\n/g, "<br>")}</div></blockquote>`;
+      const quoted = `<div><br></div><blockquote style="margin:8px 0 0 0;padding-left:12px;border-left:2px solid #756d18;color:#a4a49b"><div>On ${esc(formatFullDate(message.sent_at || message.received_at))}, ${esc(message.from_name || message.from_email || "")} wrote:</div><div style="margin-top:6px">${sanitizeEmailHtml(message.body_html || plainTextAsEmailHtml(message.body_text || ""))}</div></blockquote>`;
       $("#composeEditor").innerHTML = quoted;
     } else if (mode === "forward" && message && thread) {
       $("#composeTitle").textContent = "Forward";
       const rawSubj = thread.subject || "";
       $("#composeSubject").value = /^fwd:/i.test(rawSubj) ? rawSubj : "Fwd: " + rawSubj;
-      const fwdHeader = `<div><br></div><div style="padding-top:8px;border-top:1px solid #333;color:#a4a49b;font-size:13px">---------- Forwarded message ---------<br>From: ${esc(message.from_name || "")} &lt;${esc(message.from_email || "")}&gt;<br>Date: ${esc(formatFullDate(message.sent_at || message.received_at))}<br>Subject: ${esc(rawSubj)}</div><div style="margin-top:10px">${message.body_html || esc(message.body_text || "").replace(/\n/g, "<br>")}</div>`;
+      const fwdHeader = `<div><br></div><div style="padding-top:8px;border-top:1px solid #333;color:#a4a49b;font-size:13px">---------- Forwarded message ---------<br>From: ${esc(message.from_name || "")} &lt;${esc(message.from_email || "")}&gt;<br>Date: ${esc(formatFullDate(message.sent_at || message.received_at))}<br>Subject: ${esc(rawSubj)}</div><div style="margin-top:10px">${sanitizeEmailHtml(message.body_html || plainTextAsEmailHtml(message.body_text || ""))}</div>`;
       $("#composeEditor").innerHTML = fwdHeader;
     } else {
       $("#composeTitle").textContent = "New message";
@@ -1511,8 +1691,10 @@
 
   function getComposePayload() {
     const editor = $("#composeEditor");
-    const bodyText = (editor.innerText || "").trimEnd();
-    const bodyHtml = editor.innerHTML.trim();
+    const fullBody = editor.cloneNode(true);
+    expandTrimmedQuotes(fullBody);
+    const bodyText = (fullBody.innerText || fullBody.textContent || "").trimEnd();
+    const bodyHtml = fullBody.innerHTML.trim();
     return {
       mailboxId: $("#composeFrom").value || state.preferredSendMailboxId || state.mailboxes[0]?.id,
       to: splitAddresses($("#composeTo").value),

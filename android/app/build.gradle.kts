@@ -4,6 +4,12 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Keep source builds usable before the Firebase project file has been added.
+// CI and local builds enable the plugin automatically when the file exists.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 val signingStoreFile = System.getenv("KEYSTORE_PATH")
 val signingStorePassword = System.getenv("KEYSTORE_PASSWORD")
 val signingKeyAlias = System.getenv("KEY_ALIAS")
@@ -66,6 +72,8 @@ android {
 }
 
 dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+    implementation("com.google.firebase:firebase-messaging")
     implementation(platform("androidx.compose:compose-bom:2025.10.00"))
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.compose.ui:ui")

@@ -83,6 +83,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
@@ -150,7 +151,9 @@ private data class MailMessage(
     val attachments: List<MailAttachment> = emptyList(),
     val toRecipients: List<String> = emptyList(),
     val ccRecipients: List<String> = emptyList(),
-    val bodyHtml: String? = null
+    val bodyHtml: String? = null,
+    val replyToRecipients: List<String> = emptyList(),
+    val bodyIncludesQuote: Boolean = false
 )
 
 private data class QuoteNode(
@@ -287,13 +290,12 @@ private fun mailThreadFromDraft(row: JSONObject): MailThread {
         unread = false, starred = false, important = false,
         messages = listOf(preview), id = "draft:" + row.optString("id"))
 }
-private fun quoteAsPlainText(node: QuoteNode, depth: Int = 0): String {
+private fun quoteAsPlainText(node: QuoteNode): String {
     val sender = node.message.sender.ifBlank { node.message.email }
-    val prefix = "> ".repeat(depth + 1)
+    val prefix = "> "
     val attribution = "On ${node.message.time}, ${sender} wrote:"
     val body = node.message.body.trim().lineSequence().joinToString("\n") { prefix + it }
-    val current = prefix + attribution + "\n" + body
-    return current + (node.previous?.let { "\n\n" + quoteAsPlainText(it, depth + 1) } ?: "")
+    return attribution + "\n" + body
 }
 
 private fun escapeMailHtml(value: String): String = value
@@ -303,12 +305,75 @@ private fun escapeMailHtml(value: String): String = value
     .replace("\"", "&quot;")
     .replace("'", "&#39;")
 
-private fun quoteAsHtml(node: QuoteNode, depth: Int = 0): String {
+private fun plainTextAsLinkedHtml(value: String): String {
+    val pattern = Regex("(?i)https?://[^\\s<>]+|www\\.[^\\s<>]+|[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}")
+    val result = StringBuilder()
+    var cursor = 0
+    for (match in pattern.findAll(value)) {
+        val raw = match.value
+        val trailing = raw.takeLastWhile { it in ".,!?:;)" }
+        val linkText = raw.dropLast(trailing.length)
+        if (linkText.isBlank()) continue
+        result.append(escapeMailHtml(value.substring(cursor, match.range.first)).replace("\n", "<br>"))
+        val href = when {
+            linkText.startsWith("www.", true) -> "https://$linkText"
+            linkText.contains("@") && !linkText.startsWith("http", true) -> "mailto:$linkText"
+            else -> linkText
+        }
+        result.append("<a href=\"").append(escapeMailHtml(href)).append("\">")
+            .append(escapeMailHtml(linkText)).append("</a>").append(escapeMailHtml(trailing))
+        cursor = match.range.last + 1
+    }
+    result.append(escapeMailHtml(value.substring(cursor)).replace("\n", "<br>"))
+    return result.toString()
+}
+
+private fun sanitizeEmailFragment(source: String): String {
+    var html = source
+        .replace(Regex("(?s)<!--.*?-->"), "")
+        .replace(Regex("(?is)<(script|iframe|object|embed|form)\\b[^>]*>.*?</\\1\\s*>"), "")
+        .replace(Regex("(?is)<base\\b[^>]*>|<link\\b[^>]*>|<meta\\b(?=[^>]*http-equiv\\s*=)[^>]*>"), "")
+        .replace(Regex("(?is)\\s+on[a-z]+\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)"), "")
+    html = Regex("(?is)\\s+(href|src)\\s*=\\s*(\"([^\"]*)\"|'([^']*)'|([^\\s>]+))").replace(html) { match ->
+        val name = match.groupValues[1]
+        val value = match.groupValues[3].ifBlank { match.groupValues[4].ifBlank { match.groupValues[5] } }.trim()
+        val normalized = when {
+            value.startsWith("//") -> "https:$value"
+            name.equals("href", true) && (value.startsWith("www.", true) || Regex("(?i)^[\\w.-]+\\.[a-z]{2,}(?::\\d+)?(?:/|$)").containsMatchIn(value)) -> "https://$value"
+            else -> value
+        }
+        val allowed = if (name.equals("href", true)) {
+            Regex("(?i)^(https?:|mailto:|tel:|cid:|#)").containsMatchIn(normalized)
+        } else Regex("(?i)^(https?:|data:image/|cid:)").containsMatchIn(normalized)
+        if (!allowed) ""
+        else if (normalized == value) match.value
+        else " ${name}=\"${escapeMailHtml(normalized)}\""
+    }
+    html = Regex("(?is)srcset\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)").replace(html, "")
+    html = Regex("(?is)\\s+target\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)").replace(html, "")
+    html = Regex("(?is)<style\\b[^>]*>.*?</style\\s*>").replace(html) { style ->
+        style.value.replace(Regex("(?is)@import[^;]+;?|expression\\s*\\([^)]*\\)|javascript\\s*:|-moz-binding|behavior\\s*:"), "")
+    }
+    val headStyles = Regex("(?is)<head\\b[^>]*>(.*?)</head\\s*>").find(html)?.groupValues?.get(1)
+        ?.let { Regex("(?is)<style\\b[^>]*>.*?</style\\s*>").findAll(it).joinToString("") { style ->
+            style.value.replace(Regex("(?is)@import[^;]+;?|expression\\s*\\([^)]*\\)|javascript\\s*:|-moz-binding|behavior\\s*:"), "")
+        } }.orEmpty()
+    val body = Regex("(?is)<body\\b[^>]*>(.*?)</body\\s*>").find(html)?.groupValues?.get(1)
+        ?: html.replace(Regex("(?is)<!doctype[^>]*>|</?(html|head|body)\\b[^>]*>"), "")
+    return headStyles + body
+}
+
+private fun quoteAsHtml(node: QuoteNode): String {
     val sender = node.message.sender.ifBlank { node.message.email }
     val attribution = "On ${node.message.time}, ${sender} wrote:"
-    val body = escapeMailHtml(node.message.body.trim()).replace("\n", "<br>")
-    val previous = node.previous?.let { quoteAsHtml(it, depth + 1) }.orEmpty()
-    return """<blockquote class="hpsa-quote" style="margin:12px 0 0 ${depth * 8}px;padding-left:12px;border-left:1px solid #b7b7b7;color:inherit"><div style="margin-bottom:8px">${escapeMailHtml(attribution)}</div><div>${body}</div>${previous}</blockquote>"""
+    val body = node.message.bodyHtml?.let(::sanitizeEmailFragment)
+        ?: plainTextAsLinkedHtml(node.message.body.trim())
+    return """<div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">${escapeMailHtml(attribution)}<br></div><blockquote class="gmail_quote hpsa-quote" style="margin:12px 0 0 0;padding-left:12px;border-left:1px solid #b7b7b7;color:inherit"><div>${body}</div></blockquote></div>"""
+}
+
+private fun splitQuotedPlainText(value: String): Pair<String, String> {
+    val marker = Regex("(?im)^(?:On .{1,240} wrote:|[-_]{2,}\\s*Original Message\\s*[-_]{2,}|>+\\s?)").find(value) ?: return value to ""
+    return value.substring(0, marker.range.first).trimEnd() to value.substring(marker.range.first).trimStart()
 }
 
 private fun formatMailDate(raw: String): String {
@@ -369,8 +434,17 @@ private fun htmlToPlainText(value: String): String {
     if (value.isBlank()) return ""
     val cleaned = stripLeadingEmailNoise(value)
     val safeMarkup = cleaned.replace(Regex("""(?is)<(script|style)\b[^>]*>.*?</\1\s*>"""), "")
-    return android.text.Html.fromHtml(safeMarkup, android.text.Html.FROM_HTML_MODE_COMPACT)
-        .toString().replace('\u00a0', ' ').replace(Regex("""^[\s\u200B\uFEFF]+"""), "").trimEnd()
+    val rendered = android.text.Html.fromHtml(safeMarkup, android.text.Html.FROM_HTML_MODE_COMPACT)
+    val linked = android.text.SpannableStringBuilder(rendered)
+    val spans = rendered.getSpans(0, rendered.length, android.text.style.URLSpan::class.java)
+        .map { Triple(rendered.getSpanStart(it), rendered.getSpanEnd(it), it.url) }
+        .sortedByDescending { it.first }
+    spans.forEach { (start, end, url) ->
+        if (start >= 0 && end in start..linked.length && linked.substring(start, end).trim() != url) {
+            linked.insert(end, " <$url>")
+        }
+    }
+    return linked.toString().replace('\u00a0', ' ').replace(Regex("""^[\s\u200B\uFEFF]+"""), "").trimEnd()
 }
 private fun mailThreadFromDetail(data: JSONObject): MailThread {
     val thread = data.optJSONObject("thread") ?: JSONObject()
@@ -388,11 +462,15 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
         } else {
             bodyText.replace(Regex("""^[\s\u00a0\u200B\uFEFF]+"""), "").trimEnd()
         }
+        val bodyIncludesQuote = if (bodyHtml.isNotBlank()) {
+            Regex("(?is)<blockquote\\b|gmail_quote").containsMatchIn(bodyHtml) || splitQuotedPlainText(body).second.isNotBlank()
+        } else splitQuotedPlainText(bodyText).second.isNotBlank()
         val toRecipients = jsonArrayStrings(row.optString("to_json", "[]"))
         val ccRecipients = jsonArrayStrings(row.optString("cc_json", "[]"))
         val to = toRecipients.firstOrNull() ?: "you"
         val rawDate = row.optString("received_at").ifBlank { row.optString("sent_at") }
         val headers = runCatching { JSONObject(row.optString("headers_json", "{}")) }.getOrDefault(JSONObject())
+        val replyToRecipients = jsonArrayStrings(headers.optJSONArray("replyTo")?.toString().orEmpty())
         val messageId = messageKey(row, index)
         val attachmentRows = runCatching { JSONArray(row.optString("attachment_json", "[]")) }.getOrDefault(JSONArray())
         val attachments = buildList {
@@ -405,11 +483,12 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
             body.lineSequence().firstOrNull().orEmpty(), body, Color(0xFF756D18),
             rfcMessageId = messageId.takeIf { it.isNotBlank() }, attachments = attachments,
             toRecipients = toRecipients, ccRecipients = ccRecipients,
-            bodyHtml = bodyHtml.takeIf { it.isNotBlank() })
+            bodyHtml = bodyHtml.takeIf { it.isNotBlank() }, replyToRecipients = replyToRecipients,
+            bodyIncludesQuote = bodyIncludesQuote)
     }
     val rowByMessageId = parsedRows.mapIndexed { index, row -> messageKey(row, index) to row }.toMap()
-    fun buildQuote(messageId: String, visited: Set<String> = emptySet()): QuoteNode? {
-        if (messageId.isBlank() || messageId in visited) return null
+    fun buildQuote(messageId: String, visited: Set<String> = emptySet(), depth: Int = 0): QuoteNode? {
+        if (messageId.isBlank() || messageId in visited || depth >= 8) return null
         val message = messagesById[messageId] ?: return null
         val row = rowByMessageId[messageId] ?: return null
         val headers = runCatching { JSONObject(row.optString("headers_json", "{}")) }.getOrDefault(JSONObject())
@@ -417,7 +496,7 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
         val parentId = headers.optString("inReplyTo").ifBlank {
             if (references.length() > 0) references.optString(references.length() - 1) else ""
         }
-        val previous = buildQuote(parentId, visited + messageId)
+        val previous = buildQuote(parentId, visited + messageId, depth + 1)
         return QuoteNode(message, previous)
     }
     val messages = parsedRows.mapIndexedNotNull { index, row ->
@@ -674,6 +753,17 @@ private fun HpsaMailApp(
         LaunchedEffect(authenticated) {
             val workManager = androidx.work.WorkManager.getInstance(context)
             if (authenticated) {
+                runCatching {
+                    com.google.firebase.messaging.FirebaseMessaging.getInstance().token
+                        .addOnSuccessListener { fcmToken ->
+                            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                                runCatching {
+                                    MailApi.registerDeviceToken(context, fcmToken)
+                                    MailApi.accountPreferences(context, "hpsa_mail_push")?.edit()?.putString("token", fcmToken)?.apply()
+                                }
+                            }
+                        }
+                }
                 val syncConstraints = androidx.work.Constraints.Builder()
                     .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
                     .build()
@@ -1072,11 +1162,14 @@ private fun HpsaMailApp(
                         }
                     },
                     onSignOut = {
-                        MailApi.clearSession(context)
-                        authenticated = false
-                        accountProfile = JSONObject()
-                        mailboxes = emptyList()
-                        selectedMailboxId = ""
+                        scope.launch {
+                            withContext(Dispatchers.IO) { runCatching { MailApi.unregisterDeviceToken(context) } }
+                            MailApi.clearSession(context)
+                            authenticated = false
+                            accountProfile = JSONObject()
+                            mailboxes = emptyList()
+                            selectedMailboxId = ""
+                        }
                     },
                     onChangePassword = { setupKey, newPassword ->
                         authBusy = true
@@ -1235,22 +1328,30 @@ private fun HpsaMailApp(
                         val own = mailboxes.map { it.email.lowercase() }.toSet()
                         val target = threads.getOrNull(selectedThread)?.messages?.lastOrNull { it.email.isNotBlank() && it.email.lowercase() !in own }
                             ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
-                        target?.email.orEmpty()
+                        target?.let { message ->
+                            (message.replyToRecipients.ifEmpty { listOf(message.email) })
+                                .filterNot { it.lowercase() in own }.ifEmpty { listOf(message.email) }
+                                .joinToString(", ")
+                        }.orEmpty()
                     } else "",
                     initialCc = if (composeMode == ComposeMode.ReplyAll) {
                         val own = mailboxes.map { it.email.lowercase() }.toSet()
                         val target = threads.getOrNull(selectedThread)?.messages?.lastOrNull { it.email.isNotBlank() && it.email.lowercase() !in own }
                             ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
-                        target?.let { message -> (message.toRecipients + message.ccRecipients).filterNot { address ->
-                            address.equals(message.email, true) || address.lowercase() in own
-                        }.distinct() }.orEmpty()
+                        target?.let { message ->
+                            val toAddresses = (message.replyToRecipients.ifEmpty { listOf(message.email) } + message.toRecipients)
+                                .map { it.lowercase() }.toSet()
+                            (message.toRecipients + message.ccRecipients).filterNot { address ->
+                                address.lowercase() in own || address.lowercase() in toAddresses
+                            }.distinctBy { it.lowercase() }
+                        }.orEmpty()
                     } else emptyList(),
                     initialSubject = if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.subject.orEmpty() else "",
                     quote = if (composeMode != ComposeMode.New) {
                         val own = mailboxes.map { it.email.lowercase() }.toSet()
                         val target = threads.getOrNull(selectedThread)?.messages?.lastOrNull { it.email.isNotBlank() && it.email.lowercase() !in own }
                             ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
-                        target?.let { QuoteNode(it, it.quoted) }
+                        target?.let { QuoteNode(it) }
                     } else null,
                     onModeChange = { composeMode = it },
                     onHeaderScrolledChange = { composeHeaderScrolled = it },
@@ -1753,24 +1854,73 @@ private fun InboxScreen(
     }
 }
 private fun emailHtmlDocument(source: String, dark: Boolean): String {
-    val withoutScripts = source
-        .replace(Regex("(?is)<script\\b[^>]*>.*?</script\\s*>"), "")
-        .replace(Regex("(?is)<iframe\\b[^>]*>.*?</iframe\\s*>"), "")
-        .replace(Regex("(?is)<(object|embed)\\b[^>]*>.*?</\\1\\s*>"), "")
-        .replace(Regex("(?is)\\s+on[a-z]+\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)"), "")
-        .replace(Regex("(?is)(href|src)\\s*=\\s*(['\\\"]?)\\s*javascript:[^'\\\"\\s>]*\\2"), "\$1=\"#\"")
-    val head = Regex("(?is)<head\\b[^>]*>(.*?)</head\\s*>").find(withoutScripts)?.groupValues?.get(1).orEmpty()
-    val body = Regex("(?is)<body\\b[^>]*>(.*?)</body\\s*>").find(withoutScripts)?.groupValues?.get(1)
-        ?: withoutScripts
-            .replace(Regex("(?is)<!doctype[^>]*>"), "")
-            .replace(Regex("(?is)</?(html|head|body)\\b[^>]*>"), "")
+    val safeSource = sanitizeEmailFragment(source)
+    val body = safeSource
     val foreground = if (dark) "#f3f3ef" else "#202124"
     val colorScheme = if (dark) "dark" else "light"
-    return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="$colorScheme">$head<style>
+    val quotesCollapsed = collapseDeepEmailQuotes(body)
+    return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="$colorScheme"><style>
         html,body{min-height:100%;margin:0;background:transparent!important;color:$foreground;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;color-scheme:$colorScheme}
-        body{padding:12px}img,video{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere}
-        a{overflow-wrap:anywhere}
-    </style></head><body>$body</body></html>"""
+        body{padding:12px;overflow-x:auto}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere;word-break:break-word}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+        a{overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:8px!important;padding-left:8px;overflow-wrap:anywhere}.hpsa-trimmed-quote>summary{cursor:pointer;color:inherit;font-size:12px}
+    </style></head><body>$quotesCollapsed</body></html>"""
+}
+
+private fun collapseDeepEmailQuotes(source: String, maxDepth: Int = 3): String {
+    val styles = mutableListOf<String>()
+    val withPlaceholders = Regex("(?is)<style\\b[^>]*>.*?</style\\s*>").replace(source) { match ->
+        val index = styles.size
+        styles += match.value
+        "<!--HPSA_EMAIL_STYLE_$index-->"
+    }
+    val quoteTag = Regex("(?is)<\\s*(/?)blockquote\\b[^>]*>")
+    val result = StringBuilder()
+    val wrappedLevels = ArrayDeque<Boolean>()
+    var depth = 0
+    var cursor = 0
+    quoteTag.findAll(withPlaceholders).forEach { match ->
+        result.append(withPlaceholders, cursor, match.range.first)
+        val closing = match.groupValues[1].isNotEmpty()
+        if (!closing) {
+            val preceding = withPlaceholders.substring((match.range.first - 500).coerceAtLeast(0), match.range.first)
+            val precedingText = preceding.replace(Regex("(?is)<[^>]*>"), " ").replace(Regex("\\s+"), " ").trim()
+            val wrap = depth >= maxDepth || match.value.contains("gmail_quote", ignoreCase = true) ||
+                preceding.contains("gmail_quote", ignoreCase = true) ||
+                Regex("(?is)On .{1,240} wrote:$").containsMatchIn(precedingText)
+            val attribution = if (wrap) Regex("(?is)<div\\b(?=[^>]*class\\s*=\\s*['\"][^'\"]*gmail_attr[^'\"]*['\"])[^>]*>.*?wrote:.*?</div>\\s*$")
+                .find(result.toString()) else null
+            if (attribution != null) result.delete(attribution.range.first, result.length)
+            if (wrap) {
+                result.append("<details class=\"hpsa-trimmed-quote\"><summary>")
+                    .append(if (match.value.contains("gmail_quote", true)) "Show trimmed content" else "Show older quoted message")
+                    .append("</summary>")
+                if (attribution != null) result.append(attribution.value.trim())
+            }
+            wrappedLevels.addLast(wrap)
+            depth++
+            result.append(match.value)
+        } else {
+            depth = (depth - 1).coerceAtLeast(0)
+            val wrap = if (wrappedLevels.isEmpty()) false else wrappedLevels.removeLast()
+            result.append(match.value)
+            if (wrap) result.append("</details>")
+        }
+        cursor = match.range.last + 1
+    }
+    result.append(withPlaceholders.substring(cursor))
+    return Regex("<!--HPSA_EMAIL_STYLE_(\\d+)-->").replace(result.toString()) { match ->
+        styles.getOrNull(match.groupValues[1].toInt()) ?: ""
+    }
+}
+
+private fun openEmailLink(context: android.content.Context, value: String): Boolean {
+    if (value.startsWith("#")) return false
+    val safeValue = value.trim().let { if (it.startsWith("www.", true)) "https://$it" else it }
+    val uri = runCatching { android.net.Uri.parse(safeValue) }.getOrNull() ?: return true
+    if (uri.scheme.equals("data", true) && uri.fragment != null) return false
+    if (uri.scheme?.lowercase() !in setOf("http", "https", "mailto", "tel")) return true
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+    return true
 }
 
 @Composable
@@ -1795,16 +1945,15 @@ private fun EmailHtmlBody(html: String, dark: Boolean) {
                     else android.webkit.WebSettings.FORCE_DARK_OFF
                 }
                 webViewClient = object : WebViewClient() {
+                    @Suppress("DEPRECATION")
+                    override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
+                        openEmailLink(context, url)
+
                     override fun shouldOverrideUrlLoading(
                         view: WebView,
                         request: android.webkit.WebResourceRequest
                     ): Boolean {
-                        val uri = request.url
-                        val scheme = uri.scheme?.lowercase()
-                        if (scheme == "https" || scheme == "http" || scheme == "mailto") {
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-                        }
-                        return true
+                        return openEmailLink(context, request.url.toString())
                     }
                 }
                 loadDataWithBaseURL(null, document, "text/html", "UTF-8", null)
@@ -1916,8 +2065,7 @@ private fun ThreadScreen(
                         if (!html.isNullOrBlank()) {
                             EmailHtmlBody(html, dark)
                         } else {
-                            Text(message.body, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
-                                fontSize = 14.sp, lineHeight = 22.sp, color = MaterialTheme.colorScheme.onSurface)
+                            PlainMessageBody(message.body)
                         }
                         message.attachments.forEach { attachment ->
                             Row(
@@ -1936,7 +2084,7 @@ private fun ThreadScreen(
                                 Icon(Icons.Default.Download, contentDescription = "Download attachment", modifier = Modifier.size(18.dp))
                             }
                         }
-                        if (message.quoted != null) {
+                        if (message.quoted != null && !message.bodyIncludesQuote) {
                             var showQuotedText by remember(message) { mutableStateOf(false) }
                             TextButton(
                                 onClick = { showQuotedText = !showQuotedText },
@@ -2550,7 +2698,61 @@ private fun RecipientField(label: String, value: String, onValueChange: (String)
 }
 
 @Composable
+private fun PlainMessageBody(value: String, color: Color = MaterialTheme.colorScheme.onSurface) {
+    val (main, quoted) = remember(value) { splitQuotedPlainText(value) }
+    var showQuoted by remember(value) { mutableStateOf(false) }
+    MailPlainText(main.ifBlank { if (quoted.isBlank()) value else "" },
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp), 14.sp, color)
+    if (quoted.isNotBlank()) {
+        TextButton(
+            onClick = { showQuoted = !showQuoted },
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+            modifier = Modifier.padding(start = 4.dp)
+        ) {
+            Text(if (showQuoted) "Hide quoted text" else "Show trimmed content",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        }
+        if (showQuoted) MailPlainText(quoted, Modifier.fillMaxWidth().padding(start = 8.dp), 12.sp,
+            color.copy(alpha = 0.82f))
+    }
+}
+
+@Composable
+private fun MailPlainText(
+    value: String,
+    modifier: Modifier = Modifier,
+    fontSize: androidx.compose.ui.unit.TextUnit = 14.sp,
+    color: Color = MaterialTheme.colorScheme.onSurface
+) {
+    val linkColor = MaterialTheme.colorScheme.primary
+    AndroidView(
+        modifier = modifier,
+        factory = { context ->
+            android.widget.TextView(context).apply {
+                textSize = fontSize.value
+                setTextColor(color.toArgb())
+                setLinkTextColor(linkColor.toArgb())
+                autoLinkMask = android.text.util.Linkify.WEB_URLS or android.text.util.Linkify.EMAIL_ADDRESSES
+                movementMethod = android.text.method.LinkMovementMethod.getInstance()
+                text = value
+            }
+        },
+        update = { view ->
+            view.textSize = fontSize.value
+            view.setTextColor(color.toArgb())
+            view.setLinkTextColor(linkColor.toArgb())
+            if (view.text.toString() != value) view.text = value
+            android.text.util.Linkify.addLinks(
+                view,
+                android.text.util.Linkify.WEB_URLS or android.text.util.Linkify.EMAIL_ADDRESSES
+            )
+        }
+    )
+}
+
+@Composable
 private fun NestedQuote(node: QuoteNode, depth: Int = 0) {
+    if (depth >= 8) return
     Column(
         Modifier.fillMaxWidth().padding(start = if (depth == 0) 0.dp else 8.dp)
     ) {
@@ -2571,13 +2773,8 @@ private fun NestedQuote(node: QuoteNode, depth: Int = 0) {
                     .background(MaterialTheme.colorScheme.outlineVariant)
             )
             Column(Modifier.weight(1f).padding(start = 8.dp, bottom = 8.dp)) {
-                Text(
-                    node.message.body,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                node.previous?.let { NestedQuote(it, depth + 1) }
+                PlainMessageBody(node.message.body, MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!node.message.bodyIncludesQuote) node.previous?.let { NestedQuote(it, depth + 1) }
             }
         }
     }

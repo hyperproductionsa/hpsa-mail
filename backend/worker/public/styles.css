@@ -386,6 +386,56 @@ svg {
   flex-wrap: wrap;
 }
 
+.thread-mobile-more {
+  display: none;
+  position: relative;
+}
+
+.thread-mobile-more > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.thread-mobile-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.thread-mobile-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 210px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow);
+}
+
+.thread-mobile-menu-item {
+  width: 100%;
+  min-height: 42px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: var(--text);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.thread-mobile-menu-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.thread-mobile-menu-item svg {
+  width: 18px;
+  height: 18px;
+  color: var(--text-secondary);
+}
+
 .folder-heading {
   font-size: 12px;
   font-weight: 700;
@@ -1347,6 +1397,20 @@ iframe.email-html {
     gap: 8px;
   }
 
+  .topbar-left {
+    flex: 0 0 auto;
+  }
+
+  .search-wrap {
+    min-width: 0;
+    width: auto;
+    flex: 1 1 auto;
+  }
+
+  .topbar-right {
+    flex: 0 0 auto;
+  }
+
   #mailSearch {
     height: 40px;
   }
@@ -1374,6 +1438,86 @@ iframe.email-html {
     border: 0;
     border-radius: 0;
     padding-bottom: 62px;
+  }
+
+  .toolbar {
+    gap: 6px;
+    padding: 6px 8px;
+  }
+
+  .toolbar-left,
+  .toolbar-right {
+    min-width: 0;
+    gap: 2px;
+  }
+
+  .bulk-actions {
+    max-width: calc(100vw - 150px);
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .bulk-actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  .thread-toolbar {
+    min-height: 52px;
+    gap: 4px;
+    padding: 5px 8px;
+    overflow: visible;
+  }
+
+  .thread-toolbar .toolbar-left {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    gap: 0;
+  }
+
+  .thread-toolbar-actions {
+    min-width: 0;
+    flex-wrap: nowrap;
+    gap: 0;
+  }
+
+  .thread-toolbar-actions .thread-secondary-action,
+  .thread-toolbar #threadExpandAllBtn {
+    display: none !important;
+  }
+
+  .thread-mobile-more {
+    display: block;
+    flex: 0 0 auto;
+  }
+
+  .thread-toolbar .toolbar-right {
+    flex: 0 0 auto;
+  }
+
+  .thread-content {
+    padding: 12px 10px 24px;
+    gap: 10px;
+  }
+
+  .thread-header-row {
+    align-items: flex-start;
+    gap: 6px;
+    padding: 0 2px;
+  }
+
+  .thread-subject {
+    font-size: 18px;
+  }
+
+  .msg-actions {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .msg-actions .btn-outline {
+    flex: 1 1 105px;
+    justify-content: center;
   }
 
   .thread-list {
@@ -1446,6 +1590,18 @@ iframe.email-html {
     align-items: center;
     justify-content: center;
     box-shadow: 0 8px 24px rgba(229, 222, 105, 0.28);
+  }
+
+  .account-popover .row-avatar {
+    display: inline-flex;
+  }
+
+  .account-popover {
+    top: 58px;
+    right: 10px;
+    width: min(360px, calc(100vw - 20px));
+    max-height: calc(100dvh - 72px);
+    padding: 14px;
   }
 
   .compose-dock {

@@ -12,12 +12,83 @@ export interface Env {
   APP_ORIGIN?: string;
   ASSETS: Fetcher;
   AI: Ai;
+  FIREBASE_PROJECT_ID?: string;
+  FIREBASE_CLIENT_EMAIL?: string;
+  FIREBASE_PRIVATE_KEY?: string;
 }
 
 type AuthedRequest = Request & { userId?: string };
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
 const encoder = new TextEncoder();
 const MAX_ATTACHMENT_SIZE = 5 * 1024 * 1024;
+let fcmAccessToken: { value: string; expiresAt: number } | null = null;
+
+async function getFcmAccessToken(env: Env): Promise<string> {
+  if (!env.FIREBASE_CLIENT_EMAIL || !env.FIREBASE_PRIVATE_KEY || !env.FIREBASE_PROJECT_ID) {
+    throw new Error("FCM is not configured");
+  }
+  if (fcmAccessToken && fcmAccessToken.expiresAt > Date.now() + 60_000) return fcmAccessToken.value;
+  const now = Math.floor(Date.now() / 1000);
+  const header = b64url(encoder.encode(JSON.stringify({ alg: "RS256", typ: "JWT" })));
+  const claims = b64url(encoder.encode(JSON.stringify({
+    iss: env.FIREBASE_CLIENT_EMAIL,
+    scope: "https://www.googleapis.com/auth/firebase.messaging",
+    aud: "https://oauth2.googleapis.com/token",
+    iat: now,
+    exp: now + 3600
+  })));
+  const unsigned = `${header}.${claims}`;
+  const pem = env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, "\n").replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, "");
+  const binary = atob(pem);
+  const keyBytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+  const key = await crypto.subtle.importKey("pkcs8", keyBytes, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  const signature = new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, encoder.encode(unsigned)));
+  const assertion = `${unsigned}.${bytesToBase64(signature).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_")}`;
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion })
+  });
+  if (!response.ok) throw new Error(`Google OAuth returned ${response.status}`);
+  const result = await response.json() as { access_token: string; expires_in: number };
+  fcmAccessToken = { value: result.access_token, expiresAt: Date.now() + result.expires_in * 1000 };
+  return result.access_token;
+}
+
+async function sendFcmMailAlert(env: Env, userId: string, details: { threadId: string; mailboxId: string; subject: string; snippet: string }): Promise<void> {
+  try {
+    if (!env.FIREBASE_PROJECT_ID) return;
+    const tokens = await env.DB.prepare("SELECT token FROM device_tokens WHERE user_id=? AND platform='android'").bind(userId).all<{token:string}>();
+    if (!tokens.results.length) return;
+    const accessToken = await getFcmAccessToken(env);
+    await Promise.all(tokens.results.map(async ({ token }) => {
+      const response = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID!)}/messages:send`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ message: {
+          token,
+          data: {
+            title: details.subject || "New email",
+            body: details.snippet || "You have a new message",
+            userId,
+            threadId: details.threadId,
+            mailboxId: details.mailboxId
+          },
+          android: { priority: "HIGH" }
+        } })
+      });
+      if (response.status === 404 || response.status === 400) {
+        const error = await response.json().catch(() => ({})) as { error?: { details?: Array<{ errorCode?: string }> } };
+        if (error.error?.details?.some(detail => detail.errorCode === "UNREGISTERED")) {
+          await env.DB.prepare("DELETE FROM device_tokens WHERE token=?").bind(token).run();
+        }
+      }
+      if (!response.ok) console.warn("FCM send failed", response.status);
+    }));
+  } catch (error) {
+    console.warn("FCM mail alert failed", error instanceof Error ? error.message : "unknown");
+  }
+}
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
@@ -885,9 +956,18 @@ async function api(request: Request, env: Env): Promise<Response> {
   if (method === "POST" && path === "/api/device-tokens") {
     const input = await body<{ token: string; platform: string }>(request);
     if (!input.token) return fail("Device token required");
+    // A device token belongs to the currently signed-in account only.
+    await env.DB.prepare("DELETE FROM device_tokens WHERE token=? AND user_id<>?").bind(input.token,userId).run();
     await env.DB.prepare("INSERT INTO device_tokens (id,user_id,token,platform,created_at,last_seen_at) VALUES (?,?,?,?,?,?) ON CONFLICT(user_id,token) DO UPDATE SET last_seen_at=excluded.last_seen_at")
       .bind(id(),userId,input.token,input.platform || "android",new Date().toISOString(),new Date().toISOString()).run();
     return json({ ok: true },201);
+  }
+
+  if (method === "DELETE" && path === "/api/device-tokens") {
+    const input = await body<{ token: string }>(request);
+    if (!input.token) return fail("Device token required");
+    await env.DB.prepare("DELETE FROM device_tokens WHERE user_id=? AND token=?").bind(userId,input.token).run();
+    return json({ ok: true });
   }
 
   if (method === "POST" && path === "/api/attachments") {
@@ -1104,17 +1184,20 @@ export default {
     const references = Array.isArray(email.references)
       ? email.references
       : typeof email.references === "string" ? email.references.split(/\s+/).filter(Boolean) : [];
-    const parentMessageId = email.inReplyTo || references[references.length - 1] || "";
-    // Match only the actual parent Message-ID. Searching every ancestor in
-    // References can attach a reply to an arbitrary descendant thread.
-    const parent = parentMessageId
-      ? await env.DB.prepare(`SELECT m.thread_id,t.folder_key FROM messages m
+    // Prefer In-Reply-To, then walk References newest-to-oldest. Every match
+    // stays scoped to this mailbox, so branching replies join the same thread.
+    let parent: {thread_id:string;folder_key:string} | null = null;
+    const parentCandidates = [...new Set([email.inReplyTo, ...references.slice().reverse()].filter((value): value is string => Boolean(value)))];
+    for (const parentMessageId of parentCandidates) {
+      parent = await env.DB.prepare(`SELECT m.thread_id,t.folder_key FROM messages m
           JOIN threads t ON t.id=m.thread_id
           WHERE m.user_id=? AND m.mailbox_id=? AND json_extract(m.headers_json,'$.messageId')=?
           ORDER BY COALESCE(sent_at,received_at) DESC LIMIT 1`)
           .bind(mailbox.user_id, mailbox.id, parentMessageId)
           .first<{thread_id:string;folder_key:string}>()
-      : null;
+        || null;
+      if (parent) break;
+    }
     const threadId = parent?.thread_id || id();
 
     const attachmentMetadata: Array<{id:string;name:string;contentType:string;size:number}> = [];
@@ -1151,7 +1234,7 @@ export default {
       inReplyTo: email.inReplyTo || "",
       references,
       date: email.date || "",
-      replyTo: ""
+      replyTo: (email.replyTo || []).map(address => address.address.toLowerCase()).filter(Boolean)
     };
     const snippet = (bodyText || bodyHtml.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim().slice(0, 180);
     const senderFeedbackRow = await env.DB.prepare(`SELECT CASE WHEN json_valid(headers_json)
@@ -1221,6 +1304,7 @@ export default {
       throw error;
     }
     if (destinationFolder !== "spam") {
+      await sendFcmMailAlert(env, mailbox.user_id, { threadId, mailboxId: mailbox.id, subject, snippet });
       await safeForwardToGmail(forwardMarkerKey);
     }
   }

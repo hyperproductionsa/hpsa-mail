@@ -48,6 +48,7 @@ class MailSyncWorker(
                 return@withContext Result.success()
             }
             val response = MailApi.sync(context, storedSince)
+            val pushRegistered = MailApi.accountPreferences(context, "hpsa_mail_push")?.getBoolean("registered", false) == true
             val changes = response.optJSONArray("changes")
             if (changes != null) {
                 for (index in 0 until changes.length()) {
@@ -55,7 +56,7 @@ class MailSyncWorker(
                     val threadId = item.optString("id")
                     val messageCount = item.optInt("message_count")
                     val previousCount = preferences.getInt("message_count_$threadId", 0)
-                    if (messageCount > previousCount && item.optInt("is_read") == 0 && item.optString("folder_key") == "inbox") {
+                    if (!pushRegistered && messageCount > previousCount && item.optInt("is_read") == 0 && item.optString("folder_key") == "inbox") {
                         notifyNewMail(context, item)
                     }
                     if (threadId.isNotBlank()) preferences.edit().putInt("message_count_$threadId", messageCount).apply()

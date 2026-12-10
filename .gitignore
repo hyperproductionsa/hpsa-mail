@@ -1,0 +1,7 @@
+# Firebase Android configuration is project-specific.
+android/app/google-services.json
+
+# Local build outputs and installed dependencies.
+**/.gradle/
+**/build/
+**/node_modules/

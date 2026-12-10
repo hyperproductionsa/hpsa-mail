@@ -28,16 +28,19 @@ object MailApi {
 
     fun hasSession(context: Context): Boolean = !token(context).isNullOrBlank()
 
-    fun accountPreferences(context: Context, namespace: String): android.content.SharedPreferences? {
+    fun sessionUserId(context: Context): String? {
         val payload = token(context)?.split(".")?.getOrNull(1) ?: return null
-        val userId = runCatching {
+        return runCatching {
             val decoded = android.util.Base64.decode(
                 payload,
                 android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
             )
-            JSONObject(String(decoded, Charsets.UTF_8)).optString("sub")
-        }.getOrNull().orEmpty()
-        if (userId.isBlank()) return null
+            JSONObject(String(decoded, Charsets.UTF_8)).optString("sub").takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    fun accountPreferences(context: Context, namespace: String): android.content.SharedPreferences? {
+        val userId = sessionUserId(context) ?: return null
         return context.getSharedPreferences("${namespace}_$userId", Context.MODE_PRIVATE)
     }
 
@@ -208,6 +211,20 @@ object MailApi {
     fun sync(context: Context, since: String): JSONObject {
         val encoded = URLEncoder.encode(since, "UTF-8")
         return requestObject(context, "GET", "/api/sync?since=$encoded")
+    }
+
+    fun registerDeviceToken(context: Context, value: String) {
+        requestObject(context, "POST", "/api/device-tokens", JSONObject().put("token", value).put("platform", "android"))
+        accountPreferences(context, "hpsa_mail_push")?.edit()?.putBoolean("registered", true)?.apply()
+    }
+
+    fun unregisterDeviceToken(context: Context) {
+        val preferences = accountPreferences(context, "hpsa_mail_push")
+        val registeredToken = preferences?.getString("token", null)
+        if (!registeredToken.isNullOrBlank()) {
+            requestObject(context, "DELETE", "/api/device-tokens", JSONObject().put("token", registeredToken))
+        }
+        preferences?.edit()?.clear()?.apply()
     }
     fun drafts(context: Context, mailboxId: String = ""): JSONArray {
         val query = if (mailboxId.isBlank()) "" else "?mailboxId=" + URLEncoder.encode(mailboxId, "UTF-8")

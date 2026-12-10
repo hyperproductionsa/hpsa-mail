@@ -15,7 +15,7 @@ Cloudflare Worker source for HPSA Mail's browser webmail and Android client.
 - Cloudflare Email Routing SPF/DKIM/DMARC authentication assessment and Workers AI content classification
 - Contacts and recipient autocomplete
 - Attachment storage in private R2 objects
-- Device-token registration and incremental sync
+- FCM push notifications, device-token registration and incremental sync
 
 ## Cloudflare resources
 
@@ -24,6 +24,10 @@ Create a D1 database named `hpsa-mail` and an R2 bucket named `hpsa-mail-attachm
 - `AUTH_SECRET`: long random secret used to sign account tokens
 - `BREVO_SMTP_USERNAME`: SMTP login shown in Brevo under SMTP & API settings
 - `BREVO_SMTP_KEY`: generated Brevo SMTP key (not the API key)
+- `FIREBASE_CLIENT_EMAIL`: service-account email for Firebase Cloud Messaging HTTP v1
+- `FIREBASE_PRIVATE_KEY`: matching service-account private key (keep this secret)
+
+Set `FIREBASE_PROJECT_ID` to the Firebase project ID (a Worker variable is sufficient). The Worker uses the service account to mint short-lived OAuth access tokens and calls FCM HTTP v1. If these values are absent, inbound mail continues normally and push alerts are skipped. See [`docs/firebase-setup.md`](../../docs/firebase-setup.md) for Android and Worker configuration steps.
 
 The database schema is intentionally provisioned separately in the Cloudflare D1 console rather than committed as a SQL migration. The Worker expects the provisioned HPSA Mail D1 schema. Outbound mail is sent directly from the Worker to `smtp-relay.brevo.com:587` using STARTTLS; no SMTP server or mail credentials are placed in the Android app.
 
@@ -74,7 +78,7 @@ Configure the Worker Email Routing destination for the mail domain after deploym
 - `POST /api/send` (uses the draft ID or an idempotency key; otherwise a stable payload fingerprint prevents accidental duplicate sends. Supply a new idempotency key when intentionally sending identical content again)
 - `GET /api/outbox` lists unresolved/uncertain sends; `POST /api/outbox/:id` reconciles a locally missing Sent record only after the caller explicitly confirms Brevo accepted delivery (`{ "confirmDelivered": true }`)
 - `POST /api/attachments`, `GET /api/attachments/:id`, `DELETE /api/attachments/:id` (temporary uploads only)
-- `GET /api/sync?since=`, `POST /api/device-tokens`
+- `GET /api/sync?since=`, `POST /api/device-tokens`, `DELETE /api/device-tokens`
 - `GET /health`
 
 All routes except health and auth require a bearer token. Every data query is scoped to the authenticated user.
