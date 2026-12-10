@@ -541,6 +541,7 @@
       <div style="margin-top:12px;font-size:12px;font-weight:600;color:var(--text-secondary)">Mailbox</div>
       <div class="account-alias-list" id="aliasList"></div>
       <div class="account-actions">
+        ${state.user?.email?.toLowerCase() === "contact@hyperproduction.co.za" ? '<button id="popArchiveRebuild" type="button" class="btn-outline" style="width:100%">Rebuild email archive</button><div id="popArchiveStatus" style="font-size:12px;color:var(--text-secondary);padding:0 4px"></div>' : ""}
         <button id="popChangePassword" type="button" class="btn-outline" style="width:100%">Change password</button>
         <button id="popSignOut" type="button" class="btn-ghost btn-danger-ghost" style="width:100%;justify-content:center">Sign out</button>
       </div>
@@ -590,6 +591,48 @@
     $("#popChangePassword", pop).addEventListener("click", () => {
       document.dispatchEvent(new Event("hpsa:password-dialog-open"));
     });
+    const archiveButton = $("#popArchiveRebuild", pop);
+    if (archiveButton) {
+      const archiveStatus = $("#popArchiveStatus", pop);
+      request("/admin/archive-rebuild").then(stats => {
+        archiveStatus.textContent = stats.total
+          ? `${stats.completed}/${stats.total} archived messages rebuilt · ${stats.failed} failed`
+          : "No archived messages found";
+      }).catch(() => {});
+      archiveButton.addEventListener("click", async () => {
+        archiveButton.disabled = true;
+        archiveButton.textContent = "Rebuilding…";
+        archiveStatus.textContent = "Preparing archive rebuild…";
+        try {
+          await request("/admin/archive-rebuild", {
+            method: "POST",
+            body: JSON.stringify({ action: "start" })
+          });
+          let result = await request("/admin/archive-rebuild", {
+            method: "POST",
+            body: JSON.stringify({ action: "run", limit: 8 })
+          });
+          let rounds = 0;
+          while (result.hasMore && rounds < 100) {
+            archiveStatus.textContent = `${result.completed}/${result.total} messages rebuilt · ${result.remaining} remaining`;
+            result = await request("/admin/archive-rebuild", {
+              method: "POST",
+              body: JSON.stringify({ action: "run", limit: 8 })
+            });
+            rounds++;
+          }
+          archiveStatus.textContent = `${result.completed}/${result.total} messages rebuilt · ${result.failed} failed · ${result.recipientRows} recipients · ${result.mailboxMembershipRows} mailbox records`;
+          if (result.done) notify("Email archive rebuild completed.");
+          else notify("Archive rebuild stopped with " + result.failed + " failed messages.", true);
+        } catch (error) {
+          archiveStatus.textContent = error.message;
+          notify(error.message, true);
+        } finally {
+          archiveButton.disabled = false;
+          archiveButton.textContent = "Rebuild email archive";
+        }
+      });
+    }
     $("#popSignOut", pop).addEventListener("click", signOut);
   }
 
