@@ -2349,28 +2349,45 @@ private fun ThreadScreen(
                     index == thread.messages.lastIndex -> RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
                     else -> RoundedCornerShape(0.dp)
                 }
+                var messageMenuExpanded by remember(message) { mutableStateOf(false) }
                 Column(
                     Modifier.fillMaxWidth().clip(tileShape)
                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth().clickable {
-                            expanded = if (isExpanded) expanded - index else expanded + index
-                        },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Avatar(message.sender, message.avatar, 38)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(message.sender, Modifier.weight(1f), fontWeight = FontWeight.Medium,
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                        Row(
+                            Modifier.weight(1f).clickable {
+                                expanded = if (isExpanded) expanded - index else expanded + index
+                            },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Avatar(message.sender, message.avatar, 38)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(message.sender, fontWeight = FontWeight.Medium,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(message.time, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(if (isExpanded) "to ${message.recipient}" else message.snippet,
+                                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Text(if (isExpanded) "to ${message.recipient}" else message.snippet,
-                                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(message.time, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            IconButton(onClick = { onReply(message) }, modifier = Modifier.size(36.dp)) {
+                                ReplyActionIcon(all = false, modifier = Modifier.size(20.dp))
+                            }
+                            Box {
+                                IconButton(onClick = { messageMenuExpanded = true }, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = "More message actions", modifier = Modifier.size(20.dp))
+                                }
+                                DropdownMenu(expanded = messageMenuExpanded, onDismissRequest = { messageMenuExpanded = false }) {
+                                    DropdownMenuItem(text = { Text("Reply all") }, leadingIcon = { ReplyActionIcon(all = true) },
+                                        onClick = { messageMenuExpanded = false; onReplyAll(message) })
+                                    DropdownMenuItem(text = { Text("Forward") }, leadingIcon = { ReplyActionIcon(all = false, mirrored = true) },
+                                        onClick = { messageMenuExpanded = false; onForward(message) })
+                                }
+                            }
                         }
                     }
                     if (isExpanded) {
@@ -2409,33 +2426,7 @@ private fun ThreadScreen(
                             }
                             if (showQuotedText) NestedQuote(message.quoted)
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { onReply(message) }) {
-                                ReplyActionIcon(all = false)
-                            }
-                            var messageMenuExpanded by remember(message) { mutableStateOf(false) }
-                            Box {
-                                IconButton(onClick = { messageMenuExpanded = true }) {
-                                    Icon(Icons.Default.MoreVert, contentDescription = "More message actions")
-                                }
-                                DropdownMenu(
-                                    expanded = messageMenuExpanded,
-                                    onDismissRequest = { messageMenuExpanded = false }
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text("Reply all") },
-                                        leadingIcon = { ReplyActionIcon(all = true) },
-                                        onClick = { messageMenuExpanded = false; onReplyAll(message) }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Forward") },
-                                        leadingIcon = { ReplyActionIcon(all = false, mirrored = true) },
-                                        onClick = { messageMenuExpanded = false; onForward(message) }
-                                    )
-                                }
-                            }
-                        }
+
                     }
                 }
                 Spacer(Modifier.height(4.dp))
