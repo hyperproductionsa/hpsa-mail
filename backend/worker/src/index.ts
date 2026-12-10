@@ -590,7 +590,7 @@ async function rebuildArchivedMessage(env: Env, userId: string, messageId: strin
     rawHeaders, headerValue("mime-version") || null, fingerprint, row.id, userId);
 
   const threadUpdate = env.DB.prepare(
-    "UPDATE threads SET root_message_id=COALESCE(root_message_id=?)," +
+    "UPDATE threads SET root_message_id=COALESCE(root_message_id,?)," +
     "participant_json=CASE WHEN participant_json IS NULL OR participant_json='' OR participant_json='[]' THEN ? ELSE participant_json END," +
     "snippet=CASE WHEN snippet IS NULL OR snippet='' THEN ? ELSE snippet END WHERE id=? AND user_id=?"
   ).bind(root?.id || row.id, participantJson,
