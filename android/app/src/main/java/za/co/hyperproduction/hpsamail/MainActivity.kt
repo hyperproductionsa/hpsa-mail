@@ -326,30 +326,34 @@ private fun messageKey(row: JSONObject, index: Int): String {
  * Removes email-client preheaders and spacer-only markup before the first real
  * content node. This deliberately does not collapse spacing inside the message.
  */
+/**
+ * Removes email-client preheaders and spacer-only markup before the first real
+ * content node. Spacing inside the actual message is left untouched.
+ */
 private fun stripLeadingEmailNoise(value: String): String {
     var html = value
-        .replace(Regex("(?is)^\\\\s*<!doctype[^>]*>"), "")
-        .replace(Regex("(?is)^\\\\s*<!--.*?-->"), "")
+        .replace(Regex("""(?is)^\\s*<!doctype[^>]*>"""), "")
+        .replace(Regex("""(?is)^\\s*<!--.*?-->"""), "")
         .trimStart()
 
     val preheader = Regex(
-        "(?is)^<([a-z][a-z0-9]*)\\\\b(?=[^>]*(?:class|id)\\\\s*=\\\\s*['\\\"][^'\\\"]*(?:preheader|preview)[^'\\\"]*['\\\"]|style\\\\s*=\\\\s*['\\\"][^'\\\"]*(?:display\\\\s*:\\\\s*none|visibility\\\\s*:\\\\s*hidden|mso-hide\\\\s*:\\\\s*all|max-height\\\\s*:\\\\s*0|opacity\\\\s*:\\\\s*0)[^'\\\"]*['\\\"]))[^>]*>.*?</\\\\1\\\\s*>"
+        """(?is)^<([a-z][a-z0-9]*)\\b(?=[^>]*(?:class|id)\\s*=\\s*['"][^'"]*(?:preheader|preview)[^'"]*['"]|style\\s*=\\s*['"][^'"]*(?:display\\s*:\\s*none|visibility\\s*:\\s*hidden|mso-hide\\s*:\\s*all|max-height\\s*:\\s*0|opacity\\s*:\\s*0)[^'"]*['"]))[^>]*>.*?</\\1\\s*>"""
     )
     val emptySpacer = Regex(
-        "(?is)^<(p|div|span|td|tr)[^>]*>(?:\\\\s|&nbsp;|&#160;|&#x0*a0;|<br\\\\s*/?>|<span[^>]*>(?:\\\\s|&nbsp;|&#160;)*</span>)*</\\\\1\\\\s*>"
+        """(?is)^<(p|div|span|td|tr)[^>]*>(?:\\s|&nbsp;|&#160;|&#x0*a0;|<br\\s*/?>|<span[^>]*>(?:\\s|&nbsp;|&#160;)*</span>)*</\\1\\s*>"""
     )
     val heightSpacer = Regex(
-        "(?is)^<(div|p|td)[^>]*style\\\\s*=\\\\s*['\\\"][^'\\\"]*(?:height|min-height)\\\\s*:\\\\s*(?:[1-9][0-9]{2,}|[1-9][0-9]*\\\\s*(?:px|pt))[^'\\\"]*['\\\"][^>]*>(?:\\\\s|&nbsp;|&#160;|<br\\\\s*/?>)*</\\\\1\\\\s*>"
+        """(?is)^<(div|p|td)[^>]*style\\s*=\\s*['"][^'"]*(?:height|min-height)\\s*:\\s*(?:[1-9][0-9]{2,}|[1-9][0-9]*\\s*(?:px|pt))[^'"]*['"][^>]*>(?:\\s|&nbsp;|&#160;|<br\\s*/?>)*</\\1\\s*>"""
     )
     repeat(30) {
         val before = html
         html = html.trimStart()
-            .replace(Regex("(?is)^<!--.*?-->\\\\s*"), "")
+            .replace(Regex("""(?is)^<!--.*?-->\\s*"""), "")
             .replace(preheader, "")
             .replace(emptySpacer, "")
             .replace(heightSpacer, "")
-            .replace(Regex("(?is)^(?:<br\\\\s*/?>\\\\s*)+"), "")
-            .replace(Regex("(?is)^(?:(?:&nbsp;|&#160;|&#x0*a0;|[\\\\s\\\\u200B\\\\uFEFF])+)+"), "")
+            .replace(Regex("""(?is)^(?:<br\\s*/?>\\s*)+"""), "")
+            .replace(Regex("""(?is)^(?:(?:&nbsp;|&#160;|&#x0*a0;|[\\s\\u200B\\uFEFF])+)+"""), "")
         if (html == before) return@repeat
     }
     return html.trimStart()
@@ -358,11 +362,10 @@ private fun stripLeadingEmailNoise(value: String): String {
 private fun htmlToPlainText(value: String): String {
     if (value.isBlank()) return ""
     val cleaned = stripLeadingEmailNoise(value)
-    val safeMarkup = cleaned.replace(Regex("(?is)<(script|style)\\\\b[^>]*>.*?</\\\\1\\\\s*>"), "")
+    val safeMarkup = cleaned.replace(Regex("""(?is)<(script|style)\\b[^>]*>.*?</\\1\\s*>"""), "")
     return android.text.Html.fromHtml(safeMarkup, android.text.Html.FROM_HTML_MODE_COMPACT)
-        .toString().replace('\\u00a0', ' ').replace(Regex("^[\\\\s\\\\u200B\\\\uFEFF]+"), "").trimEnd()
+        .toString().replace('\\u00a0', ' ').replace(Regex("""^[\\s\\u200B\\uFEFF]+"""), "").trimEnd()
 }
-
 private fun mailThreadFromDetail(data: JSONObject): MailThread {
     val thread = data.optJSONObject("thread") ?: JSONObject()
     val rows = data.optJSONArray("messages") ?: JSONArray()
@@ -373,7 +376,7 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
         val sender = row.optString("from_name").ifBlank { from.ifBlank { "Unknown sender" } }
         val bodyText = row.optString("body_text")
         val body = if (bodyText.isNotBlank()) {
-            bodyText.replace(Regex("^[\\\\s\\\\u00a0\\\\u200B\\\\uFEFF]+"), "").trimEnd()
+            bodyText.replace(Regex("""^[\\s\\u00a0\\u200B\\uFEFF]+"""), "").trimEnd()
         } else {
             htmlToPlainText(row.optString("body_html"))
         }
