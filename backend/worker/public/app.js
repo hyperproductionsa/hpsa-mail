@@ -1257,45 +1257,173 @@
 
   function safeEmailDocument(html) {
     const content = sanitizeEmailHtml(html, true);
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"><style>html,body{min-height:100%;margin:0;background:transparent!important;color:#f3f3ef;color-scheme:dark}body{padding:16px;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;overflow-x:auto}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:min(1em,3vw)!important;padding-left:.8em}a{color:#a9c7ff;overflow-wrap:anywhere}details>summary{cursor:pointer;list-style:none;font-size:0}details>summary::-webkit-details-marker{display:none}details>summary::before{content:'…';font-size:16px;line-height:1.4}</style></head><body>${content}</body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"><style>html,body{min-height:100%;margin:0;background:transparent!important;color:#e3e3e3;color-scheme:dark}body{padding:16px;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;overflow-x:auto}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:min(1em,3vw)!important;padding-left:.8em}a{color:#8ab4f8;overflow-wrap:anywhere}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:#8ab4f8;font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}[hidden]{display:none!important}</style></head><body><div id="hpsa-email-root">${content}</div></body></html>`;
   }
 
-  function applyEmailDarkMode(frame) {
-    const doc = frame.contentDocument;
-    if (!doc) return;
-    const parseColor = (value) => {
-      const match = String(value || "").match(/^rgba?\(([^)]+)\)$/i);
-      if (!match) return null;
-      const values = match[1].match(/[\d.]+/g)?.map(Number) || [];
-      if (values.length < 3) return null;
-      return { r: values[0], g: values[1], b: values[2], a: values.length > 3 ? values[3] : 1 };
-    };
-    const neutral = (color) => Math.max(color.r, color.g, color.b) - Math.min(color.r, color.g, color.b) < 34;
-    const luminance = (color) => (0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b) / 255;
+  function parseRgba(str) {
+    const match = str && str.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+    if (!match) return null;
+    return { r: +match[1], g: +match[2], b: +match[3], a: match[4] === undefined ? 1 : +match[4] };
+  }
 
-    doc.querySelectorAll("*").forEach((element) => {
-      const computed = doc.defaultView.getComputedStyle(element);
-      const background = parseColor(computed.backgroundColor);
-      const foreground = parseColor(computed.color);
-      if (background && background.a > 0 && neutral(background)) {
-        const light = luminance(background);
-        if (light > 0.93) {
-          const isDocumentCanvas = element === doc.body || element === doc.documentElement;
-          element.style.setProperty("background-color", isDocumentCanvas ? "transparent" : "#202124", "important");
-        } else if (light > 0.58) {
-          const shade = (channel) => Math.max(24, Math.round(channel * 0.2));
-          element.style.setProperty("background-color", `rgb(${shade(background.r)},${shade(background.g)},${shade(background.b)})`, "important");
-        }
+  function rgbToHsl(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    let h = 0, s = 0, l = (max + min) / 2;
+    if (max !== min) {
+      const d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      switch (max) {
+        case r: h = (g - b) / d + (g < b ? 6 : 0); break;
+        case g: h = (b - r) / d + 2; break;
+        case b: h = (r - g) / d + 4; break;
       }
-      if (foreground && neutral(foreground)) {
-        const light = luminance(foreground);
-        if (light < 0.55) {
-          element.style.setProperty("color", "#f3f3ef", "important");
-        } else if (light < 0.74) {
-          element.style.setProperty("color", "#d1d1cd", "important");
-        }
-      }
+      h /= 6;
+    }
+    return [h, s, l];
+  }
+
+  function hslToRgb(h, s, l) {
+    let r, g, b;
+    if (s === 0) {
+      r = g = b = l;
+    } else {
+      const hue2rgb = (p, q, t) => {
+        if (t < 0) t += 1;
+        if (t > 1) t -= 1;
+        if (t < 1 / 6) return p + (q - p) * 6 * t;
+        if (t < 1 / 2) return q;
+        if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+        return p;
+      };
+      const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+      const p = 2 * l - q;
+      r = hue2rgb(p, q, h + 1 / 3);
+      g = hue2rgb(p, q, h);
+      b = hue2rgb(p, q, h - 1 / 3);
+    }
+    return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
+  }
+
+  function applyGmailDarkMode(rootEl) {
+    rootEl.style.backgroundColor = '#121212';
+    rootEl.style.color = '#e3e3e3';
+
+    const view = rootEl.ownerDocument.defaultView;
+    const walker = rootEl.ownerDocument.createTreeWalker(rootEl, view.NodeFilter.SHOW_ELEMENT);
+    const elements = [rootEl];
+    let node;
+    while ((node = walker.nextNode())) elements.push(node);
+
+    const snapshots = elements.map((el) => {
+      const cs = view.getComputedStyle(el);
+      return {
+        el,
+        bg: parseRgba(cs.backgroundColor),
+        fg: parseRgba(cs.color),
+        border: parseRgba(cs.borderTopColor),
+        hasBgImage: cs.backgroundImage && cs.backgroundImage !== 'none',
+      };
     });
+
+    for (const { el, bg, fg, border, hasBgImage } of snapshots) {
+      if (bg && bg.a > 0.05) {
+        const [h, s, l] = rgbToHsl(bg.r, bg.g, bg.b);
+        const newL = l > 0.5 ? 0.11 + (1 - l) * 0.22 : Math.max(l, 0.11);
+        const [r, g, b] = hslToRgb(h, s * 0.85, newL);
+        el.style.setProperty('background-color', `rgba(${r}, ${g}, ${b}, ${bg.a})`, 'important');
+      }
+
+      if (fg) {
+        const [h, s, l] = rgbToHsl(fg.r, fg.g, fg.b);
+        const newL = l < 0.55 ? 0.88 - l * 0.45 : Math.max(l, 0.78);
+        const [r, g, b] = hslToRgb(h, s * 0.9, newL);
+        el.style.setProperty('color', `rgb(${r}, ${g}, ${b})`, 'important');
+      }
+
+      if (border && border.a > 0.05) {
+        const [h, s, l] = rgbToHsl(border.r, border.g, border.b);
+        const newL = l > 0.5 ? 0.26 + (1 - l) * 0.12 : l;
+        const [r, g, b] = hslToRgb(h, s * 0.7, newL);
+        el.style.setProperty('border-color', `rgba(${r}, ${g}, ${b}, ${border.a})`, 'important');
+      }
+    }
+  }
+
+  function preserveEmailOriginalStyles(rootEl) {
+    const walker = rootEl.ownerDocument.createTreeWalker(rootEl, rootEl.ownerDocument.defaultView.NodeFilter.SHOW_ELEMENT);
+    const elements = [rootEl];
+    let node;
+    while ((node = walker.nextNode())) elements.push(node);
+    elements.forEach((el) => {
+      if (el.hasAttribute('data-hpsa-original-style')) return;
+      el.setAttribute('data-hpsa-original-style', el.getAttribute('style') || '');
+      el.setAttribute('data-hpsa-had-style', String(el.hasAttribute('style')));
+    });
+  }
+
+  function restoreEmailOriginalStyles(rootEl) {
+    const walker = rootEl.ownerDocument.createTreeWalker(rootEl, rootEl.ownerDocument.defaultView.NodeFilter.SHOW_ELEMENT);
+    const elements = [rootEl];
+    let node;
+    while ((node = walker.nextNode())) elements.push(node);
+    elements.forEach((el) => {
+      if (!el.hasAttribute('data-hpsa-original-style')) return;
+      if (el.getAttribute('data-hpsa-had-style') === 'true') el.setAttribute('style', el.getAttribute('data-hpsa-original-style') || '');
+      else el.removeAttribute('style');
+      el.removeAttribute('data-hpsa-original-style');
+      el.removeAttribute('data-hpsa-had-style');
+    });
+  }
+
+  function attachGmailQuoteToggles(rootEl) {
+    const doc = rootEl.ownerDocument;
+    const quoteDetails = Array.from(rootEl.querySelectorAll('details[data-hpsa-trimmed-quote]'));
+    const depth = (el) => {
+      let count = 0, parent = el.parentElement;
+      while (parent && parent !== rootEl) { if (parent.matches('details[data-hpsa-trimmed-quote]')) count++; parent = parent.parentElement; }
+      return count;
+    };
+    quoteDetails.sort((a, b) => depth(b) - depth(a)).forEach((details) => {
+      if (!details.isConnected) return;
+      const contents = Array.from(details.childNodes)
+        .filter((child) => !(child.nodeType === Node.ELEMENT_NODE && child.tagName === 'SUMMARY'));
+      details.replaceWith(...contents);
+    });
+
+    rootEl.querySelectorAll('.gmail_quote_container,.hpsa-quote-container,.gmail_quote,blockquote').forEach((quote) => {
+      if (quote.dataset.hpsaToggleBound) return;
+      if (quote.tagName === 'BLOCKQUOTE' && quote.parentElement?.matches('.gmail_quote,.gmail_quote_container,.hpsa-quote-container')) return;
+      quote.dataset.hpsaToggleBound = 'true';
+      const button = doc.createElement('button');
+      button.type = 'button';
+      button.className = 'hpsa-quote-toggle';
+      button.textContent = '…';
+      button.setAttribute('aria-label', 'Show quoted text');
+      button.setAttribute('aria-expanded', 'false');
+      quote.hidden = true;
+      button.addEventListener('click', () => {
+        quote.hidden = !quote.hidden;
+        button.setAttribute('aria-expanded', String(!quote.hidden));
+        button.setAttribute('aria-label', quote.hidden ? 'Show quoted text' : 'Hide quoted text');
+        button.title = quote.hidden ? 'Show quoted text' : 'Hide quoted text';
+      });
+      quote.before(button);
+    });
+
+    let darkModeApplied = false;
+    const setDarkMode = (dark) => {
+      if (dark === darkModeApplied) return;
+      if (dark) {
+        preserveEmailOriginalStyles(rootEl);
+        applyGmailDarkMode(rootEl);
+      } else {
+        restoreEmailOriginalStyles(rootEl);
+      }
+      darkModeApplied = dark;
+    };
+    rootEl.ownerDocument.defaultView.hpsaSetEmailDarkMode = setDarkMode;
+    setDarkMode(true);
   }
 
   function renderThread(data) {
@@ -1524,7 +1652,8 @@
           frame.addEventListener("load", () => {
             const doc = frame.contentDocument;
             if (!doc) return;
-            applyEmailDarkMode(frame);
+            const emailRoot = doc.getElementById("hpsa-email-root") || doc.body;
+            attachGmailQuoteToggles(emailRoot);
             const measure = () => {
               const height = Math.max(doc.documentElement?.scrollHeight || 0, doc.body?.scrollHeight || 0);
               frame.style.height = Math.min(1600, Math.max(180, height + 4)) + "px";

@@ -388,65 +388,158 @@ private fun sanitizeEmailFragment(source: String): String {
     return headStyles + body
 }
 
-private fun adaptDarkEmailColors(source: String): String {
-    fun rgb(value: String): Triple<Int, Int, Int>? {
-        val token = value.trim().lowercase()
-        if (token == "black") return Triple(0, 0, 0)
-        if (token == "white") return Triple(255, 255, 255)
-        if (token.startsWith("#")) {
-            val hex = token.drop(1)
-            val expanded = when (hex.length) {
-                3, 4 -> hex.take(3).map { "$it$it" }.joinToString("")
-                6, 8 -> hex.take(6)
-                else -> return null
+private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean): String {
+    val darkMode = dark && !compose
+    return """
+        (function() {
+          function parseRgba(str) {
+            var m = str && str.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+            if (!m) return null;
+            return { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] };
+          }
+          function rgbToHsl(r, g, b) {
+            r /= 255; g /= 255; b /= 255;
+            var max = Math.max(r, g, b), min = Math.min(r, g, b);
+            var h = 0, s = 0, l = (max + min) / 2;
+            if (max !== min) {
+              var d = max - min;
+              s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+              switch (max) {
+                case r: h = (g - b) / d + (g < b ? 6 : 0); break;
+                case g: h = (b - r) / d + 2; break;
+                case b: h = (r - g) / d + 4; break;
+              }
+              h /= 6;
             }
-            return runCatching { Triple(expanded.substring(0, 2).toInt(16), expanded.substring(2, 4).toInt(16), expanded.substring(4, 6).toInt(16)) }.getOrNull()
-        }
-        val channels = Regex("(?i)^rgba?\\(\\s*([0-9.]+)[,\\s]+([0-9.]+)[,\\s]+([0-9.]+)").find(token) ?: return null
-        return Triple(channels.groupValues[1].toDoubleOrNull()?.toInt()?.coerceIn(0, 255) ?: return null,
-            channels.groupValues[2].toDoubleOrNull()?.toInt()?.coerceIn(0, 255) ?: return null,
-            channels.groupValues[3].toDoubleOrNull()?.toInt()?.coerceIn(0, 255) ?: return null)
-    }
-
-    fun mapped(property: String, value: String): String {
-        val channels = rgb(value) ?: return value
-        val luminance = (0.2126 * channels.first + 0.7152 * channels.second + 0.0722 * channels.third) / 255.0
-        if (property.startsWith("background", true)) {
-            if (luminance > 0.93) return "#202124"
-            if (luminance > 0.58) return "rgb(${(channels.first * 0.2).toInt().coerceAtLeast(24)},${(channels.second * 0.2).toInt().coerceAtLeast(24)},${(channels.third * 0.2).toInt().coerceAtLeast(24)})"
-        } else {
-            if (luminance < 0.55) return "#f3f3ef"
-            if (luminance < 0.74) return "#d1d1cd"
-        }
-        return value
-    }
-
-    val colorDeclaration = Regex("(?i)\\b(background(?:-color)?|color)\\s*:\\s*(#[0-9a-f]{3,8}|rgba?\\([^)]*\\)|black|white)(?=$|[\\s;,!])")
-    fun recolorDeclarations(css: String): String = colorDeclaration.replace(css) { match ->
-        "${match.groupValues[1]}:${mapped(match.groupValues[1], match.groupValues[2])}"
-    }
-    val styleRule = Regex("(?is)([^{}]+)\\{([^{}]*)\\}")
-    val backgroundDeclaration = Regex("(?is)\\s*background(?:-color)?\\s*:\\s*[^;]+;?")
-    var result = Regex("(?is)<style\\b[^>]*>.*?</style\\s*>").replace(source) { style ->
-        val openEnd = style.value.indexOf('>') + 1
-        val closeStart = style.value.lastIndexOf("</style", ignoreCase = true)
-        val css = style.value.substring(openEnd, closeStart)
-        val transformed = styleRule.replace(css) { rule ->
-            val selector = rule.groupValues[1]
-            val canvasRule = selector.split(",").all { it.trim().matches(Regex("(?i)(?:html|body)")) }
-            val declarations = if (canvasRule) {
-                backgroundDeclaration.replace(rule.groupValues[2], "")
-            } else recolorDeclarations(rule.groupValues[2])
-            "${rule.groupValues[1]}{$declarations}"
-        }
-        style.value.substring(0, openEnd) + transformed + style.value.substring(closeStart)
-    }
-    result = Regex("(?is)(\\sstyle\\s*=\\s*)(['\"])(.*?)\\2").replace(result) { match ->
-        match.groupValues[1] + match.groupValues[2] + recolorDeclarations(match.groupValues[3]) + match.groupValues[2]
-    }
-    return Regex("(?is)(\\sbgcolor\\s*=\\s*['\"])([^'\"]+)(['\"])").replace(result) { match ->
-        match.groupValues[1] + mapped("background-color", match.groupValues[2]) + match.groupValues[3]
-    }
+            return [h, s, l];
+          }
+          function hslToRgb(h, s, l) {
+            var r, g, b;
+            if (s === 0) { r = g = b = l; }
+            else {
+              function hue2rgb(p, q, t) {
+                if (t < 0) t += 1;
+                if (t > 1) t -= 1;
+                if (t < 1 / 6) return p + (q - p) * 6 * t;
+                if (t < 1 / 2) return q;
+                if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+                return p;
+              }
+              var q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+              var p = 2 * l - q;
+              r = hue2rgb(p, q, h + 1 / 3);
+              g = hue2rgb(p, q, h);
+              b = hue2rgb(p, q, h - 1 / 3);
+            }
+            return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
+          }
+          function applyGmailDarkMode(rootEl) {
+            rootEl.style.backgroundColor = '#121212';
+            rootEl.style.color = '#e3e3e3';
+            var walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_ELEMENT);
+            var elements = [rootEl], node;
+            while ((node = walker.nextNode())) elements.push(node);
+            var snapshots = elements.map(function(el) {
+              var cs = getComputedStyle(el);
+              return { el: el, bg: parseRgba(cs.backgroundColor), fg: parseRgba(cs.color),
+                border: parseRgba(cs.borderTopColor), hasBgImage: cs.backgroundImage && cs.backgroundImage !== 'none' };
+            });
+            snapshots.forEach(function(item) {
+              var el = item.el, bg = item.bg, fg = item.fg, border = item.border;
+              if (bg && bg.a > 0.05) {
+                var hsl = rgbToHsl(bg.r, bg.g, bg.b);
+                var newL = hsl[2] > 0.5 ? 0.11 + (1 - hsl[2]) * 0.22 : Math.max(hsl[2], 0.11);
+                var rgb = hslToRgb(hsl[0], hsl[1] * 0.85, newL);
+                el.style.setProperty('background-color', 'rgba(' + rgb[0] + ', ' + rgb[1] + ', ' + rgb[2] + ', ' + bg.a + ')', 'important');
+              }
+              if (fg) {
+                var textHsl = rgbToHsl(fg.r, fg.g, fg.b);
+                var textL = textHsl[2] < 0.55 ? 0.88 - textHsl[2] * 0.45 : Math.max(textHsl[2], 0.78);
+                var textRgb = hslToRgb(textHsl[0], textHsl[1] * 0.9, textL);
+                el.style.setProperty('color', 'rgb(' + textRgb[0] + ', ' + textRgb[1] + ', ' + textRgb[2] + ')', 'important');
+              }
+              if (border && border.a > 0.05) {
+                var borderHsl = rgbToHsl(border.r, border.g, border.b);
+                var borderL = borderHsl[2] > 0.5 ? 0.26 + (1 - borderHsl[2]) * 0.12 : borderHsl[2];
+                var borderRgb = hslToRgb(borderHsl[0], borderHsl[1] * 0.7, borderL);
+                el.style.setProperty('border-color', 'rgba(' + borderRgb[0] + ', ' + borderRgb[1] + ', ' + borderRgb[2] + ', ' + border.a + ')', 'important');
+              }
+            });
+          }
+          function preserveOriginalStyles(rootEl) {
+            var elements = [rootEl].concat(Array.prototype.slice.call(rootEl.querySelectorAll('*')));
+            elements.forEach(function(el) {
+              if (el.hasAttribute('data-hpsa-original-style')) return;
+              el.setAttribute('data-hpsa-original-style', el.getAttribute('style') || '');
+              el.setAttribute('data-hpsa-had-style', String(el.hasAttribute('style')));
+            });
+          }
+          function restoreOriginalStyles(rootEl) {
+            var elements = [rootEl].concat(Array.prototype.slice.call(rootEl.querySelectorAll('*')));
+            elements.forEach(function(el) {
+              if (!el.hasAttribute('data-hpsa-original-style')) return;
+              if (el.getAttribute('data-hpsa-had-style') === 'true') el.setAttribute('style', el.getAttribute('data-hpsa-original-style') || '');
+              else el.removeAttribute('style');
+              el.removeAttribute('data-hpsa-original-style');
+              el.removeAttribute('data-hpsa-had-style');
+            });
+          }
+          function attachGmailQuoteToggles(rootEl, compose, dark) {
+            var quoteDetails = Array.prototype.slice.call(rootEl.querySelectorAll('details[data-hpsa-trimmed-quote]'));
+            function depth(el) {
+              var count = 0, parent = el.parentElement;
+              while (parent && parent !== rootEl) { if (parent.matches('details[data-hpsa-trimmed-quote]')) count++; parent = parent.parentElement; }
+              return count;
+            }
+            quoteDetails.sort(function(a, b) { return depth(b) - depth(a); }).forEach(function(details) {
+              if (!details.isConnected) return;
+              var contents = Array.prototype.slice.call(details.childNodes).filter(function(child) {
+                return !(child.nodeType === 1 && child.tagName === 'SUMMARY');
+              });
+              var parent = details.parentNode;
+              var fragment = document.createDocumentFragment();
+              contents.forEach(function(child) { fragment.appendChild(child); });
+              parent.replaceChild(fragment, details);
+            });
+            rootEl.querySelectorAll('.gmail_quote_container,.hpsa-quote-container,.gmail_quote,blockquote').forEach(function(quote) {
+              if (quote.dataset.hpsaToggleBound) return;
+              if (quote.tagName === 'BLOCKQUOTE' && quote.parentElement && quote.parentElement.matches('.gmail_quote,.gmail_quote_container,.hpsa-quote-container')) return;
+              quote.dataset.hpsaToggleBound = 'true';
+              var button = document.createElement('button');
+              button.type = 'button';
+              button.className = 'hpsa-quote-toggle';
+              button.setAttribute('data-compose', String(compose));
+              button.setAttribute('aria-expanded', 'false');
+              button.setAttribute('aria-label', 'Show quoted text');
+              button.textContent = compose ? '…' : 'Show quoted text';
+              quote.hidden = true;
+              button.addEventListener('click', function() {
+                quote.hidden = !quote.hidden;
+                var expanded = !quote.hidden;
+                button.setAttribute('aria-expanded', String(expanded));
+                button.setAttribute('aria-label', expanded ? 'Hide quoted text' : 'Show quoted text');
+                if (!compose) button.textContent = expanded ? 'Hide quoted text' : 'Show quoted text';
+              });
+              quote.parentNode.insertBefore(button, quote);
+            });
+            var darkModeApplied = false;
+            window.hpsaSetEmailDarkMode = function(enabled) {
+              var shouldDarken = enabled && !compose;
+              if (shouldDarken === darkModeApplied) return;
+              if (shouldDarken) {
+                preserveOriginalStyles(rootEl);
+                applyGmailDarkMode(rootEl);
+              } else {
+                restoreOriginalStyles(rootEl);
+              }
+              darkModeApplied = shouldDarken;
+            };
+            if (dark && !compose) window.hpsaSetEmailDarkMode(true);
+          }
+          var rootEl = document.getElementById('hpsa-email-root') || document.body;
+          attachGmailQuoteToggles(rootEl, $compose, $darkMode);
+        })();
+    """.trimIndent()
 }
 
 private fun quoteAsHtml(node: QuoteNode): String {
@@ -2055,18 +2148,19 @@ private fun InboxScreen(
 }
 private fun emailHtmlDocument(source: String, dark: Boolean, compose: Boolean = false): String {
     val sanitizedSource = sanitizeEmailFragment(source)
-    val safeSource = if (dark) adaptDarkEmailColors(sanitizedSource) else sanitizedSource
-    val body = safeSource
-    val foreground = if (dark) "#f3f3ef" else "#202124"
-    val colorScheme = if (dark) "dark" else "light"
+    val body = sanitizedSource
+    val emailDark = dark && !compose
+    val foreground = if (emailDark) "#e3e3e3" else "#202124"
+    val colorScheme = if (emailDark) "dark" else "light"
     val quotesCollapsed = collapseDeepEmailQuotes(body)
-    val quoteSummary = if (compose) "content:'…';font-size:16px" else "content:'Show quoted text';font-size:12px"
-    val quoteSummaryOpen = if (compose) "content:'…'" else "content:'Hide quoted text'"
-    return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="$colorScheme"><style>
+    val enhancementScript = emailViewerEnhancementScript(emailDark, compose)
+    val scriptNonce = java.util.UUID.randomUUID().toString().replace("-", "")
+    val contentSecurityPolicy = "default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; script-src 'nonce-$scriptNonce'"
+    return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="$colorScheme"><meta http-equiv="Content-Security-Policy" content="$contentSecurityPolicy"><style>
         html,body{min-height:100%;margin:0;background:transparent!important;color:$foreground;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;color-scheme:$colorScheme}
         body{padding:12px;overflow-x:auto}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere;word-break:break-word}pre{white-space:pre-wrap;overflow-wrap:anywhere}
-        a{overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:8px!important;padding-left:8px;overflow-wrap:anywhere}.hpsa-trimmed-quote>summary{cursor:pointer;color:inherit;list-style:none;font-size:0}.hpsa-trimmed-quote>summary::-webkit-details-marker{display:none}.hpsa-trimmed-quote>summary::before{$quoteSummary}.hpsa-trimmed-quote[open]>summary::before{$quoteSummaryOpen}
-    </style></head><body>$quotesCollapsed</body></html>"""
+        a{overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:8px!important;padding-left:8px;overflow-wrap:anywhere}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 4px;border:0;border-radius:3px;background:transparent;color:${if (emailDark) "#8ab4f8" else "#1a73e8"};font:inherit;font-size:${if (compose) "16px" else "13px"};line-height:1.4;vertical-align:baseline;cursor:pointer}.hpsa-quote-toggle[data-compose="true"]{padding:1px 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px}.hpsa-quoted-content[hidden]{display:none!important}
+    </style></head><body><div id="hpsa-email-root">$quotesCollapsed</div><script nonce="$scriptNonce">$enhancementScript</script></body></html>"""
 }
 
 private fun collapseDeepEmailQuotes(source: String): String {
@@ -2123,7 +2217,9 @@ private fun EmailHtmlBody(html: String, dark: Boolean, compose: Boolean = false)
         factory = { context ->
             WebView(context).apply {
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                settings.javaScriptEnabled = false
+                // The only executable script is our nonce-protected viewer helper;
+                // message-provided scripts are removed by sanitizeEmailFragment.
+                settings.javaScriptEnabled = true
                 settings.domStorageEnabled = false
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
