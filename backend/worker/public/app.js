@@ -610,7 +610,7 @@
           });
           let result = await request("/admin/archive-rebuild", {
             method: "POST",
-            body: JSON.stringify({ action: "run", limit: 8 })
+            body: JSON.stringify({ action: "run", limit: 4 })
           });
           let rounds = 0;
           while (result.hasMore && rounds < 100) {
