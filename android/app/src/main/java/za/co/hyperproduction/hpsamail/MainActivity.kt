@@ -1177,39 +1177,84 @@ private fun InboxScreen(
                         .height(72.dp).padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                        Icon(Icons.Default.Menu, contentDescription = "Open folders")
-                    }
-                    Box(
-                        Modifier.weight(1f).height(56.dp)
-                            .clip(RoundedCornerShape(28.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(horizontal = 16.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = onSearchChange,
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center
-                            ),
-                            decorationBox = { inner ->
-                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                    if (searchQuery.isEmpty()) Text(
-                                        "Search in emails",
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    inner()
-                                }
-                            }
+                    if (selected.isNotEmpty()) {
+                        IconButton(onClick = { selected = emptySet() }) {
+                            Icon(Icons.Default.Close, contentDescription = "Exit selection")
+                        }
+                        Text(
+                            "${selected.size} selected",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
-                    }
-                    IconButton(onClick = { accountOpen = true }) {
-                        Avatar(profileName.ifBlank { primaryEmail }, MaterialTheme.colorScheme.primary, 32)
+                        val selectedIds = selected.mapNotNull {
+                            threads.getOrNull(it)?.id?.takeUnless { id -> id.startsWith("draft:") }
+                        }
+                        IconButton(
+                            onClick = {
+                                onBulkArchive(selectedIds)
+                                selected = emptySet()
+                            },
+                            enabled = selectedIds.isNotEmpty()
+                        ) {
+                            Icon(
+                                if (selectedFolder == "Archive") Icons.Default.Unarchive else Icons.Default.Archive,
+                                contentDescription = if (selectedFolder == "Archive") "Move to inbox" else "Archive"
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                onBulkMarkUnread(selectedIds)
+                                selected = emptySet()
+                            },
+                            enabled = selectedIds.isNotEmpty()
+                        ) {
+                            Icon(Icons.Default.MarkEmailUnread, contentDescription = "Mark unread")
+                        }
+                        IconButton(
+                            onClick = {
+                                onBulkDelete(selectedIds)
+                                selected = emptySet()
+                            },
+                            enabled = selectedIds.isNotEmpty()
+                        ) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete")
+                        }
+                    } else {
+                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                            Icon(Icons.Default.Menu, contentDescription = "Open folders")
+                        }
+                        Box(
+                            Modifier.weight(1f).height(56.dp)
+                                .clip(RoundedCornerShape(28.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = onSearchChange,
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center
+                                ),
+                                decorationBox = { inner ->
+                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                        if (searchQuery.isEmpty()) Text(
+                                            "Search in emails",
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        inner()
+                                    }
+                                }
+                            )
+                        }
+                        IconButton(onClick = { accountOpen = true }) {
+                            Avatar(profileName.ifBlank { primaryEmail }, MaterialTheme.colorScheme.primary, 32)
+                        }
                     }
                     if (accountOpen) {
                         androidx.compose.ui.window.Dialog(onDismissRequest = { accountOpen = false }) {
@@ -1331,18 +1376,6 @@ private fun InboxScreen(
                 ) {
                     Text(selectedFolder.uppercase(), style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 1.sp)
-                    if (selected.isNotEmpty()) {
-                        Spacer(Modifier.weight(1f))
-                        Text("${selected.size} selected", style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary)
-                        val selectedIds = selected.mapNotNull { threads.getOrNull(it)?.id?.takeUnless { id -> id.startsWith("draft:") } }
-                        TextButton(onClick = { onBulkArchive(selectedIds); selected = emptySet() }, enabled = selectedIds.isNotEmpty()) {
-                            Text(if (selectedFolder == "Archive") "Move to inbox" else "Archive")
-                        }
-                        TextButton(onClick = { onBulkMarkUnread(selectedIds); selected = emptySet() }, enabled = selectedIds.isNotEmpty()) { Text("Unread") }
-                        TextButton(onClick = { onBulkDelete(selectedIds); selected = emptySet() }, enabled = selectedIds.isNotEmpty()) { Text("Delete") }
-                        TextButton(onClick = { selected = emptySet() }) { Text("Clear") }
-                    }
                 }
                 LazyColumn(
                     Modifier.weight(1f),
