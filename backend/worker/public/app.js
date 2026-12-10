@@ -1,99 +1,1617 @@
 (() => {
-"use strict";
-const API="/api", TOKEN_KEY="hpsa_mail_token";
-let token=localStorage.getItem(TOKEN_KEY)||"", mailboxId="", mailboxes=[], folder="inbox", searchTerm="", activeThreadId="", currentThread=null;
-const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
-const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const parseJson=(v,fallback=[])=>{try{return typeof v==="string"?JSON.parse(v):v??fallback}catch{return fallback}};
-const date=v=>{if(!v)return "";const d=new Date(v);if(Number.isNaN(d.getTime()))return "";return d.toDateString()===new Date().toDateString()?d.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):d.toLocaleDateString([],{month:"short",day:"numeric"});};
-async function request(path,options={}){const headers=new Headers(options.headers||{});if(token)headers.set("Authorization","Bearer "+token);if(options.body&&!(options.body instanceof FormData))headers.set("Content-Type","application/json");const response=await fetch(API+path,{...options,headers});const type=response.headers.get("content-type")||"";const data=type.includes("application/json")?await response.json():await response.text();if(!response.ok)throw new Error(data?.error||"Request failed ("+response.status+")");return data;}
-function notify(message,error=false){let node=$("#hpsaNotice");if(!node){node=document.createElement("div");node.id="hpsaNotice";document.body.append(node);}node.textContent=message;node.style.background=error?"#8b1e1e":"#202124";clearTimeout(node._timer);node._timer=setTimeout(()=>node.remove(),4000);}
-function buildDialogs(){
- const auth=document.createElement("div");auth.id="hpsaAuth";auth.innerHTML='<div class="panel"><h1 class="text-2xl font-semibold text-gray-900 mb-2">HPSA Mail</h1><p class="text-sm text-gray-600 mb-6">Sign in to your mailbox</p><form id="hpsaLogin"><label class="text-sm" for="hpsaEmail">Email address</label><input id="hpsaEmail" type="email" autocomplete="username" required><label class="text-sm" for="hpsaPassword">Password</label><input id="hpsaPassword" type="password" autocomplete="current-password" required><p id="hpsaLoginError" class="text-sm text-red-700 mb-3" role="alert"></p><button class="primary w-full" type="submit">Sign in</button></form><button id="hpsaPasswordResetOpen" type="button" class="text-sm underline mt-4">Change password with setup API key</button></div>';document.body.append(auth);
- const thread=document.createElement("div");thread.id="hpsaThread";thread.innerHTML='<div class="panel"><div class="flex items-center justify-between p-4 sticky top-0 bg-white border-b z-10"><button id="threadBack" type="button">← Back</button><div class="flex gap-3"><button id="threadArchive" type="button">Archive</button><button id="threadTrash" type="button">Delete</button></div></div><div id="threadContent"></div></div>';document.body.append(thread);
- const compose=document.createElement("div");compose.id="hpsaCompose";compose.innerHTML='<div class="panel"><div class="flex justify-between items-center bg-[#f2f6fc] p-4"><strong id="composeTitle">New message</strong><button id="composeClose" type="button" aria-label="Close">✕</button></div><form id="composeForm"><input id="composeTo" type="text" placeholder="To" required><input id="composeCc" type="text" placeholder="Cc (optional)"><input id="composeSubject" placeholder="Subject"><textarea id="composeBody" placeholder="Write your message…"></textarea><div class="flex justify-between items-center p-4"><span id="composeError" class="text-sm text-red-700"></span><button class="primary" type="submit">Send</button></div></form></div>';document.body.append(compose);
- const passwordDialog=document.createElement("div");passwordDialog.id="hpsaPasswordDialog";passwordDialog.className="fixed inset-0 z-[300] hidden items-center justify-center bg-black/60 p-4";passwordDialog.innerHTML='<div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"><div class="flex items-center justify-between mb-5"><h2 class="text-xl font-semibold text-gray-900">Change password</h2><button id="hpsaPasswordClose" type="button" class="text-gray-600 text-xl" aria-label="Close">×</button></div><form id="hpsaPasswordForm" class="space-y-3"><label class="block text-sm text-gray-700">Account email<input id="hpsaResetEmail" type="email" value="contact@hyperproduction.co.za" readonly class="mt-1 w-full rounded-lg border p-3 bg-gray-100"></label><label class="block text-sm text-gray-700">Setup API key<input id="hpsaResetKey" type="password" autocomplete="off" required class="mt-1 w-full rounded-lg border p-3"></label><label class="block text-sm text-gray-700">New password<input id="hpsaResetPassword" type="password" minlength="12" autocomplete="new-password" required class="mt-1 w-full rounded-lg border p-3"></label><label class="block text-sm text-gray-700">Confirm new password<input id="hpsaResetConfirm" type="password" minlength="12" autocomplete="new-password" required class="mt-1 w-full rounded-lg border p-3"></label><p id="hpsaResetError" class="text-sm text-red-700" role="alert"></p><button id="hpsaResetSubmit" class="primary w-full" type="submit">Update password</button></form><p class="mt-3 text-xs text-gray-500">This updates the existing account credentials only. Mail and mailbox data are not changed.</p></div>';document.body.append(passwordDialog);
- const openPasswordDialog=()=>{passwordDialog.classList.remove("hidden");passwordDialog.classList.add("flex");$("#hpsaResetEmail").value=document.body.dataset.mailUser||"contact@hyperproduction.co.za";$("#hpsaResetKey").focus();};
- const closePasswordDialog=()=>{passwordDialog.classList.add("hidden");passwordDialog.classList.remove("flex");$("#hpsaPasswordForm").reset();$("#hpsaResetError").textContent="";};
- document.addEventListener("hpsa:password-dialog-open",openPasswordDialog);
- $("#hpsaPasswordResetOpen").addEventListener("click",openPasswordDialog);
- $("#hpsaPasswordClose").addEventListener("click",closePasswordDialog);
- passwordDialog.addEventListener("click",e=>{if(e.target===passwordDialog)closePasswordDialog();});
- $("#hpsaPasswordForm").addEventListener("submit",async e=>{e.preventDefault();const button=$("#hpsaResetSubmit"),password=$("#hpsaResetPassword").value;if(password!==$("#hpsaResetConfirm").value){$("#hpsaResetError").textContent="Passwords do not match.";return;}button.disabled=true;button.textContent="Updating…";$("#hpsaResetError").textContent="";try{const wasSignedIn=!!token;const result=await fetch(API+"/auth/password",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:$("#hpsaResetEmail").value,setupKey:$("#hpsaResetKey").value,password})});const data=await result.json();if(!result.ok)throw new Error(data.error||"Password change failed");token=data.token;localStorage.setItem(TOKEN_KEY,token);closePasswordDialog();notify("Password updated.");if(!wasSignedIn){$("#hpsaAuth").style.display="none";await initialise();}}catch(error){$("#hpsaResetError").textContent=error.message;}finally{button.disabled=false;button.textContent="Update password";}});
- $("#hpsaLogin").addEventListener("submit",login);
- $("#threadBack").onclick=()=>thread.style.display="none";
- $("#threadArchive").onclick=()=>updateActive({isArchived:true});
- $("#threadTrash").onclick=()=>updateActive({isTrashed:true});
- $("#composeClose").onclick=()=>compose.style.display="none";
- $("#composeForm").addEventListener("submit",send);
- [thread,compose].forEach(d=>d.addEventListener("click",e=>{if(e.target===d)d.style.display="none";}));
-}
-async function login(e){e.preventDefault();const button=$("#hpsaLogin button");button.disabled=true;button.textContent="Signing in…";$("#hpsaLoginError").textContent="";try{const result=await request("/auth/login",{method:"POST",body:JSON.stringify({email:$("#hpsaEmail").value.trim(),password:$("#hpsaPassword").value})});token=result.token;localStorage.setItem(TOKEN_KEY,token);$("#hpsaAuth").style.display="none";await initialise();}catch(error){$("#hpsaLoginError").textContent=error.message;}finally{button.disabled=false;button.textContent="Sign in";}}
-async function initialise(){
- const [user,boxes]=await Promise.all([request("/me"),request("/mailboxes")]);
- mailboxes=boxes;if(!boxes.length)throw new Error("No mailboxes are configured for this account.");mailboxId="";
- document.body.dataset.mailUser=user.email||"";
- const logo=$('header img[alt="HPSA Mail"]');if(logo){logo.src="/GoogleMail.png";logo.alt="HPSA Mail";}
- addMailboxPicker();
- const search=$("#mailSearch");if(search){search.addEventListener("input",()=>{clearTimeout(search._timer);search._timer=setTimeout(()=>{searchTerm=search.value.trim();loadMessages();},300);});search.addEventListener("keydown",e=>{if(e.key==="Enter"){clearTimeout(search._timer);searchTerm=search.value.trim();loadMessages();}});}
- $$("button").filter(b=>b.textContent.trim()==="Compose").forEach(b=>b.addEventListener("click",openCompose));
- $$("a[data-folder]").forEach(a=>a.addEventListener("click",e=>{e.preventDefault();setFolder(a.dataset.folder);if(window.innerWidth<768)$("#overlay")?.classList.add("hidden");}));
- const folderMap={Inbox:"inbox",Starred:"starred",Sent:"sent",Drafts:"drafts",Important:"important",Archived:"archive",Spam:"spam",Trash:"trash"};
- $$("aside a").forEach(a=>{const label=a.textContent.trim().replace(/\s+/g," ");const key=folderMap[label];if(key){a.dataset.folder=key;a.addEventListener("click",e=>{e.preventDefault();setFolder(key);});}});
- const refresh=$("section.flex-1.overflow-y-auto button").find(b=>b.querySelector(".fa-sync-alt"));if(refresh)refresh.addEventListener("click",loadMessages);
- const more=$("#moreBtn");more?.addEventListener("click",()=>{const content=$("#moreContent"),icon=$("#moreIcon"),label=$("#moreText");content?.classList.toggle("hidden");icon?.classList.toggle("rotate-180");if(label)label.textContent=label.textContent==="More"?"Less":"More";});
- const mobileCompose=$(".md\\:hidden.fixed.bottom-16 button");if(mobileCompose)mobileCompose.addEventListener("click",openCompose);
- const menu=$("#menuBtn"), sidebar=$("aside"), overlay=$("#overlay");
- menu?.addEventListener("click",()=>{if(window.innerWidth>=768){const collapsed=sidebar?.classList.contains("md:flex");if(collapsed){sidebar.classList.add("hidden");sidebar.classList.remove("md:flex");}else{sidebar?.classList.remove("hidden");sidebar?.classList.add("md:flex");}}else{sidebar?.classList.remove("hidden","md:flex");sidebar?.classList.add("fixed","inset-y-0","left-0","z-50","w-64","shadow-xl");overlay?.classList.remove("hidden");}});
- overlay?.addEventListener("click",()=>{overlay.classList.add("hidden");sidebar?.classList.add("hidden","md:flex");sidebar?.classList.remove("fixed","inset-y-0","left-0","z-50","w-64","shadow-xl");});
- window.addEventListener("keydown",e=>{if(e.key==="Escape"){$("#hpsaThread").style.display="none";$("#hpsaCompose").style.display="none";}});
- await loadMessages();
-}
-function addMailboxPicker(){const header=$("header");if(!header)return;const right=$("#mailboxPickerHost");if(!right)return;const select=document.createElement("select");select.id="hpsaMailboxSelect";select.setAttribute("aria-label","Choose mailbox");select.innerHTML='<option value="">All mailboxes</option>'+mailboxes.map(b=>'<option value="'+esc(b.id)+'">'+esc(b.email)+'</option>').join("");select.value=mailboxId;select.addEventListener("change",()=>{mailboxId=select.value;loadMessages();});right.prepend(select);const account=document.createElement("button");account.id="hpsaAccountButton";account.type="button";account.className="ml-2 rounded-full border px-3 py-2 text-sm";account.textContent="Change password";account.addEventListener("click",()=>document.dispatchEvent(new Event("hpsa:password-dialog-open")));right.append(account);}
-function setFolder(next){folder=next;$$("aside a[data-folder],nav a[data-folder]").forEach(a=>{const active=a.dataset.folder===folder;a.classList.toggle("bg-blue-200",active);a.classList.toggle("text-blue-600",active);});loadMessages();}
-function listHost(){return $("#hpsaThreadList");}
-function renderMessages(threads){
- const host=listHost();if(!host)return;host.replaceChildren();
- if(!threads.length){const empty=document.createElement("div");empty.className="empty";empty.textContent=searchTerm?"No emails match this search.":"This folder is empty.";host.append(empty);$("#messageRange")?.replaceChildren();return;}
- threads.forEach(t=>{
-  const row=document.createElement("div");row.className="hpsa-row"+(Number(t.is_read)?"":" unread");row.dataset.threadId=t.id;
-  const star=document.createElement("button");star.type="button";star.className="star"+(Number(t.is_starred)?" active":"");star.setAttribute("aria-label",Number(t.is_starred)?"Unstar":"Star");star.textContent=Number(t.is_starred)?"★":"☆";
-  const sender=document.createElement("span");sender.className="sender";sender.textContent=t.participants||"Unknown sender";
-  const summary=document.createElement("div");summary.className="summary";summary.textContent=(t.subject||"(no subject)")+" — "+(t.snippet||"");
-  const when=document.createElement("span");when.className="when";when.textContent=date(t.last_message_at);
-  row.append(star,sender,summary,when);
-  star.addEventListener("click",async e=>{e.stopPropagation();try{await request("/threads/"+encodeURIComponent(t.id),{method:"PATCH",body:JSON.stringify({isStarred:!Number(t.is_starred)})});t.is_starred=Number(t.is_starred)?0:1;star.classList.toggle("active",!!Number(t.is_starred));star.textContent=Number(t.is_starred)?"★":"☆";}catch(error){notify(error.message,true);}});
-  row.addEventListener("click",()=>openThread(t.id));host.append(row);
- });
- const range=$("#messageRange");if(range)range.textContent="1–"+threads.length;
-}
-async function loadMessages(){
- try{
-  if(folder==="drafts"){const drafts=await request("/drafts?mailboxId="+encodeURIComponent(mailboxId));renderMessages(drafts.map(d=>({id:d.id,subject:d.subject,snippet:d.body_text,last_message_at:d.updated_at,is_read:1,is_starred:0,participants:parseJson(d.to_json).join(", ")})));return;}
-  const params=new URLSearchParams({folder,mailboxId,limit:"50"});if(searchTerm)params.set("q",searchTerm);
-  const result=await request("/threads?"+params.toString());renderMessages(result.threads||[]);
- }catch(error){notify(error.message,true);if(/Authentication required|token/i.test(error.message)){localStorage.removeItem(TOKEN_KEY);token="";$("#hpsaAuth").style.display="flex";}}
-}
-function safeEmailDocument(html){return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:14px Arial,sans-serif;color:#202124;overflow-wrap:anywhere;margin:12px}img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}</style></head><body>'+html+'</body></html>';}
-function renderThread(result){
- const host=$("#threadContent");host.replaceChildren();currentThread=result;const title=document.createElement("h2");title.className="text-xl font-medium p-6";title.textContent=result.thread.subject||"(no subject)";host.append(title);
- (result.messages||[]).forEach(message=>{
-  const meta=document.createElement("div");meta.className="meta";meta.textContent=(message.from_name||message.from_email||"Unknown sender")+" · "+(message.from_email||"")+" · "+date(message.sent_at||message.received_at);
-  const body=document.createElement("div");body.className="message";
-  if(message.body_html){const frame=document.createElement("iframe");frame.className="email-html";frame.setAttribute("sandbox","");frame.title="Email content";frame.srcdoc=safeEmailDocument(message.body_html);body.append(frame);}
-  else body.textContent=message.body_text||"";
-  host.append(meta,body);
-  const files=parseJson(message.attachment_json,[]);
-  if(Array.isArray(files)&&files.length){const wrap=document.createElement("div");wrap.className="px-5 pb-4";files.forEach(file=>{const link=document.createElement("a");link.href="#";link.className="attachment";link.textContent=file.name||"Attachment";link.addEventListener("click",e=>downloadAttachment(e,file));wrap.append(link);});host.append(wrap);}
- });
- const actions=document.createElement("div");actions.className="p-5 border-t flex gap-3";const reply=document.createElement("button");reply.className="border rounded-full px-5 py-2";reply.textContent="Reply";reply.onclick=()=>openCompose(true);actions.append(reply);host.append(actions);
-}
-async function openThread(id){activeThreadId=id;try{const result=await request("/threads/"+encodeURIComponent(id)+"?mailboxId="+encodeURIComponent(mailboxId));renderThread(result);$("#hpsaThread").style.display="flex";if(!Number(result.thread.is_read)){await request("/threads/"+encodeURIComponent(id),{method:"PATCH",body:JSON.stringify({isRead:true})});await loadMessages();}}catch(error){notify(error.message,true);}}
-async function updateActive(change){if(!activeThreadId)return;try{await request("/threads/"+encodeURIComponent(activeThreadId),{method:"PATCH",body:JSON.stringify(change)});$("#hpsaThread").style.display="none";await loadMessages();}catch(error){notify(error.message,true);}}
-function openCompose(reply=false){const form=$("#composeForm");form.reset();$("#composeError").textContent="";$("#composeTitle").textContent=reply?"Reply":"New message";form.dataset.threadId="";if(reply&&currentThread){const latest=currentThread.messages[currentThread.messages.length-1];const address=latest?.from_email||"";$("#composeTo").value=address;$("#composeSubject").value=/^re:/i.test(currentThread.thread.subject||"")?currentThread.thread.subject:"Re: "+(currentThread.thread.subject||"");form.dataset.threadId=currentThread.thread.id;}$("#hpsaCompose").style.display="flex";$("#composeTo").focus();}
-function addresses(value){return value.split(/[;,]/).map(v=>v.trim()).filter(Boolean);}
-async function send(e){e.preventDefault();const form=e.currentTarget,button=form.querySelector('button[type="submit"]');const to=addresses($("#composeTo").value),cc=addresses($("#composeCc").value);if(!to.length){$("#composeError").textContent="Add at least one recipient.";return;}button.disabled=true;button.textContent="Sending…";$("#composeError").textContent="";try{const sendMailboxId=mailboxId||(form.dataset.threadId&&currentThread?.thread?.mailbox_id)||mailboxes.find(b=>Number(b.is_primary))?.id||mailboxes[0]?.id;const payload={mailboxId:sendMailboxId,to,cc,subject:$("#composeSubject").value.trim(),bodyText:$("#composeBody").value};if(form.dataset.threadId)payload.threadId=form.dataset.threadId;await request("/send",{method:"POST",body:JSON.stringify(payload)});$("#hpsaCompose").style.display="none";form.reset();notify("Message accepted for delivery.");folder="sent";await loadMessages();}catch(error){$("#composeError").textContent=error.message;}finally{button.disabled=false;button.textContent="Send";}}
-async function downloadAttachment(event,file){event.preventDefault();try{const response=await fetch(API+"/attachments/"+encodeURIComponent(file.id),{headers:{Authorization:"Bearer "+token}});if(!response.ok)throw new Error("Attachment could not be downloaded.");const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=file.name||"attachment";a.click();URL.revokeObjectURL(url);}catch(error){notify(error.message,true);}}
-async function boot(){buildDialogs();if(!token){$("#hpsaAuth").style.display="flex";return;}try{await request("/me");await initialise();}catch(error){localStorage.removeItem(TOKEN_KEY);token="";$("#hpsaAuth").style.display="flex";$("#hpsaLoginError").textContent=error.message;}}
-document.addEventListener("DOMContentLoaded",boot);
+  "use strict";
+
+  const API = "/api";
+  const TOKEN_KEY = "hpsa_mail_token";
+  const MAX_ATTACHMENT_SIZE = 5 * 1024 * 1024;
+  const MAX_TOTAL_ATTACHMENTS = 20 * 1024 * 1024;
+
+  const state = {
+    token: localStorage.getItem(TOKEN_KEY) || "",
+    user: null,
+    mailboxes: [],
+    mailboxId: "",
+    preferredSendMailboxId: "",
+    folder: "inbox",
+    searchTerm: "",
+    threads: [],
+    nextBefore: null,
+    selectedIds: new Set(),
+    activeThreadId: "",
+    currentThread: null,
+    expandedMessageIndexes: new Set(),
+    compose: {
+      draftId: "",
+      threadId: "",
+      attachments: [],
+      mode: "new"
+    },
+    lastSyncAt: new Date().toISOString(),
+    syncTimer: null,
+    workerOnline: true
+  };
+
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+
+  const esc = (value) =>
+    String(value ?? "").replace(/[&<>"']/g, (ch) => (
+      { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]
+    ));
+
+  const parseJson = (value, fallback = []) => {
+    try {
+      return typeof value === "string" ? JSON.parse(value) : (value ?? fallback);
+    } catch {
+      return fallback;
+    }
+  };
+
+  const initials = (nameOrEmail) => {
+    const clean = String(nameOrEmail || "HP").trim();
+    const parts = clean.split(/[\s@._-]+/).filter(Boolean);
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return clean.slice(0, 2).toUpperCase() || "HP";
+  };
+
+  const formatDate = (raw) => {
+    if (!raw) return "";
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return "";
+    const now = new Date();
+    if (d.toDateString() === now.toDateString()) {
+      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+    if (d.getFullYear() === now.getFullYear()) {
+      return d.toLocaleDateString([], { month: "short", day: "numeric" });
+    }
+    return d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+  };
+
+  const formatFullDate = (raw) => {
+    if (!raw) return "";
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return raw;
+    return d.toLocaleString([], {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  };
+
+  const formatBytes = (bytes) => {
+    const n = Number(bytes || 0);
+    if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + " MB";
+    return Math.max(1, Math.round(n / 1024)) + " KB";
+  };
+
+  const splitAddresses = (value) =>
+    String(value || "")
+      .split(/[;,]/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+
+  const svgIcon = (name) => {
+    const icons = {
+      star: '<svg viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+      important: '<svg viewBox="0 0 24 24"><path d="M4 5h11l5 7-5 7H4l4-7-4-7Z"/></svg>',
+      archive: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>',
+      inbox: '<svg viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z"/></svg>',
+      unread: '<svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>',
+      read: '<svg viewBox="0 0 24 24"><path d="M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z"/><path d="m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10"/></svg>',
+      spam: '<svg viewBox="0 0 24 24"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>',
+      trash: '<svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+      reply: '<svg viewBox="0 0 24 24"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>',
+      replyAll: '<svg viewBox="0 0 24 24"><polyline points="7 17 2 12 7 7"/><polyline points="12 17 7 12 12 7"/><path d="M22 18v-2a4 4 0 0 0-4-4H7"/></svg>',
+      forward: '<svg viewBox="0 0 24 24"><polyline points="15 17 20 12 15 7"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/></svg>',
+      paperclip: '<svg viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>',
+      download: '<svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+      check: '<svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>',
+      close: '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+      expand: '<svg viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>'
+    };
+    return icons[name] || "";
+  };
+
+  function setWorkerStatus(online) {
+    state.workerOnline = online;
+    const dot = $("#workerStatusDot");
+    const text = $("#workerStatusText");
+    if (dot) dot.classList.toggle("offline", !online);
+    if (text) text.textContent = online ? "Worker connected" : "Connection issue";
+  }
+
+  async function request(path, options = {}) {
+    const headers = new Headers(options.headers || {});
+    if (state.token) headers.set("Authorization", "Bearer " + state.token);
+    if (options.body && !(options.body instanceof FormData)) {
+      headers.set("Content-Type", "application/json");
+    }
+    let response;
+    try {
+      response = await fetch(API + path, { ...options, headers });
+      setWorkerStatus(true);
+    } catch (error) {
+      setWorkerStatus(false);
+      throw error;
+    }
+    const type = response.headers.get("content-type") || "";
+    const data = type.includes("application/json") ? await response.json() : await response.text();
+    if (!response.ok) {
+      throw new Error(data?.error || "Request failed (" + response.status + ")");
+    }
+    return data;
+  }
+
+  function notify(message, isError = false) {
+    let node = $("#hpsaNotice");
+    if (!node) {
+      node = document.createElement("div");
+      node.id = "hpsaNotice";
+      document.body.append(node);
+    }
+    node.textContent = message;
+    node.classList.toggle("error", isError);
+    clearTimeout(node._timer);
+    node._timer = setTimeout(() => node.remove(), 4000);
+  }
+
+  function buildDialogs() {
+    if ($("#hpsaAuth")) return;
+
+    const auth = document.createElement("div");
+    auth.id = "hpsaAuth";
+    auth.className = "modal-backdrop";
+    auth.innerHTML = `
+      <div class="modal-card">
+        <div class="auth-brand">
+          <img src="/logo.svg" alt="HPSA Mail" />
+          <div>
+            <h1>HPSA Mail</h1>
+          </div>
+        </div>
+        <p class="auth-sub">Sign in to access your @hyperproduction.co.za mailboxes</p>
+        <form id="hpsaLogin">
+          <label class="field-label">Email address
+            <input id="hpsaEmail" class="field-input" type="email" autocomplete="username" required />
+          </label>
+          <label class="field-label">Password
+            <input id="hpsaPassword" class="field-input" type="password" autocomplete="current-password" required />
+          </label>
+          <p id="hpsaLoginError" class="error-text" role="alert"></p>
+          <button class="btn-primary" style="width:100%" type="submit">Sign in</button>
+        </form>
+        <button id="hpsaPasswordResetOpen" type="button" class="link-btn">Change password with setup API key</button>
+      </div>
+    `;
+    document.body.append(auth);
+
+    const passwordDialog = document.createElement("div");
+    passwordDialog.id = "hpsaPasswordDialog";
+    passwordDialog.className = "modal-backdrop";
+    passwordDialog.innerHTML = `
+      <div class="modal-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+          <h2 style="margin:0;font-size:18px">Change password</h2>
+          <button id="hpsaPasswordClose" type="button" class="icon-btn" aria-label="Close">${svgIcon("close")}</button>
+        </div>
+        <form id="hpsaPasswordForm">
+          <label class="field-label">Account email
+            <input id="hpsaResetEmail" class="field-input" type="email" value="contact@hyperproduction.co.za" readonly />
+          </label>
+          <label class="field-label">Setup API key
+            <input id="hpsaResetKey" class="field-input" type="password" autocomplete="off" required />
+          </label>
+          <label class="field-label">New password
+            <input id="hpsaResetPassword" class="field-input" type="password" minlength="12" autocomplete="new-password" required />
+          </label>
+          <label class="field-label">Confirm new password
+            <input id="hpsaResetConfirm" class="field-input" type="password" minlength="12" autocomplete="new-password" required />
+          </label>
+          <p id="hpsaResetError" class="error-text" role="alert"></p>
+          <button id="hpsaResetSubmit" class="btn-primary" style="width:100%" type="submit">Update password</button>
+        </form>
+        <p style="margin:12px 0 0;font-size:12px;color:var(--text-secondary)">
+          Updates the primary account password only. Existing mail and aliases are preserved.
+        </p>
+      </div>
+    `;
+    document.body.append(passwordDialog);
+
+    const accountPopover = document.createElement("div");
+    accountPopover.id = "hpsaAccountPopover";
+    accountPopover.className = "account-popover hidden";
+    document.body.append(accountPopover);
+
+    const composeDock = document.createElement("div");
+    composeDock.id = "hpsaCompose";
+    composeDock.className = "compose-dock";
+    composeDock.innerHTML = `
+      <div class="compose-header">
+        <strong id="composeTitle">New message</strong>
+        <div style="display:flex;align-items:center;gap:4px">
+          <button id="composeExpandBtn" type="button" class="icon-btn" aria-label="Expand compose" title="Expand">${svgIcon("expand")}</button>
+          <button id="composeCloseBtn" type="button" class="icon-btn" aria-label="Close compose" title="Close">${svgIcon("close")}</button>
+        </div>
+      </div>
+      <form id="composeForm" class="compose-form">
+        <div class="compose-field">
+          <label for="composeFrom">From</label>
+          <select id="composeFrom"></select>
+        </div>
+        <div class="compose-field">
+          <label for="composeTo">To</label>
+          <input id="composeTo" type="text" placeholder="Recipients (comma separated)" autocomplete="off" />
+          <button id="composeToggleCcBcc" type="button" class="btn-ghost" style="font-size:12px">Cc/Bcc</button>
+          <div id="composeToSuggestions" class="contact-suggestions hidden"></div>
+        </div>
+        <div id="composeCcRow" class="compose-field hidden">
+          <label for="composeCc">Cc</label>
+          <input id="composeCc" type="text" placeholder="Cc recipients" autocomplete="off" />
+          <div id="composeCcSuggestions" class="contact-suggestions hidden"></div>
+        </div>
+        <div id="composeBccRow" class="compose-field hidden">
+          <label for="composeBcc">Bcc</label>
+          <input id="composeBcc" type="text" placeholder="Bcc recipients" autocomplete="off" />
+          <div id="composeBccSuggestions" class="contact-suggestions hidden"></div>
+        </div>
+        <div class="compose-field">
+          <label for="composeSubject">Subject</label>
+          <input id="composeSubject" type="text" placeholder="Subject" />
+        </div>
+        <div class="compose-format-bar" role="toolbar" aria-label="Formatting">
+          <button type="button" class="format-btn" data-cmd="bold" title="Bold"><b>B</b></button>
+          <button type="button" class="format-btn" data-cmd="italic" title="Italic"><i>I</i></button>
+          <button type="button" class="format-btn" data-cmd="underline" title="Underline"><u>U</u></button>
+          <button type="button" class="format-btn" data-cmd="strikeThrough" title="Strikethrough"><s>S</s></button>
+          <button type="button" class="format-btn" data-cmd="insertUnorderedList" title="Bulleted list">• List</button>
+          <button type="button" class="format-btn" data-cmd="createLink" title="Insert link">Link</button>
+        </div>
+        <div id="composeEditor" class="compose-editor" contenteditable="true" data-placeholder="Write your message…"></div>
+        <div id="composeAttachments" class="compose-attachments hidden"></div>
+        <div id="composeError" class="error-text" style="padding:0 16px;margin:4px 0"></div>
+        <div class="compose-footer">
+          <div class="compose-footer-left">
+            <button id="composeSendBtn" type="submit" class="btn-primary">Send</button>
+            <input id="composeFileInput" type="file" multiple class="hidden" />
+            <button id="composeAttachBtn" type="button" class="icon-btn" title="Attach files" aria-label="Attach files">${svgIcon("paperclip")}</button>
+            <button id="composeSaveDraftBtn" type="button" class="btn-outline">Save draft</button>
+          </div>
+          <div class="compose-footer-right">
+            <button id="composeDiscardBtn" type="button" class="icon-btn btn-danger-ghost" title="Discard draft" aria-label="Discard draft">${svgIcon("trash")}</button>
+          </div>
+        </div>
+      </form>
+    `;
+    document.body.append(composeDock);
+
+    // Wire auth & password modal events
+    $("#hpsaLogin").addEventListener("submit", handleLogin);
+    const openPasswordDialog = () => {
+      $("#hpsaAccountPopover")?.classList.add("hidden");
+      passwordDialog.classList.add("open");
+      $("#hpsaResetEmail").value = state.user?.email || "contact@hyperproduction.co.za";
+      $("#hpsaResetKey").focus();
+    };
+    const closePasswordDialog = () => {
+      passwordDialog.classList.remove("open");
+      $("#hpsaPasswordForm").reset();
+      $("#hpsaResetError").textContent = "";
+    };
+    document.addEventListener("hpsa:password-dialog-open", openPasswordDialog);
+    $("#hpsaPasswordResetOpen").addEventListener("click", openPasswordDialog);
+    $("#hpsaPasswordClose").addEventListener("click", closePasswordDialog);
+    passwordDialog.addEventListener("click", (e) => {
+      if (e.target === passwordDialog) closePasswordDialog();
+    });
+    $("#hpsaPasswordForm").addEventListener("submit", handlePasswordChange(closePasswordDialog));
+
+    // Wire compose events
+    $("#composeCloseBtn").addEventListener("click", closeCompose);
+    $("#composeExpandBtn").addEventListener("click", () => {
+      composeDock.classList.toggle("expanded");
+    });
+    $("#composeToggleCcBcc").addEventListener("click", () => {
+      $("#composeCcRow").classList.toggle("hidden");
+      $("#composeBccRow").classList.toggle("hidden");
+    });
+    $("#composeAttachBtn").addEventListener("click", () => $("#composeFileInput").click());
+    $("#composeFileInput").addEventListener("change", handleAttachmentSelect);
+    $("#composeSaveDraftBtn").addEventListener("click", () => saveDraft(false));
+    $("#composeDiscardBtn").addEventListener("click", discardCompose);
+    $("#composeForm").addEventListener("submit", handleSend);
+
+    $$(".format-btn", composeDock).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const cmd = btn.dataset.cmd;
+        $("#composeEditor").focus();
+        if (cmd === "createLink") {
+          const url = window.prompt("Enter URL (https://...)");
+          if (url) document.execCommand("createLink", false, url);
+        } else {
+          document.execCommand(cmd, false, null);
+        }
+      });
+    });
+
+    wireContactAutocomplete($("#composeTo"), $("#composeToSuggestions"));
+    wireContactAutocomplete($("#composeCc"), $("#composeCcSuggestions"));
+    wireContactAutocomplete($("#composeBcc"), $("#composeBccSuggestions"));
+  }
+
+  function wireContactAutocomplete(inputEl, listEl) {
+    let timer = null;
+    inputEl.addEventListener("input", () => {
+      clearTimeout(timer);
+      const segments = inputEl.value.split(/[,;]/);
+      const fragment = (segments[segments.length - 1] || "").trim();
+      if (fragment.length < 2) {
+        listEl.classList.add("hidden");
+        return;
+      }
+      timer = setTimeout(async () => {
+        try {
+          const rows = await request("/contacts?q=" + encodeURIComponent(fragment));
+          if (!Array.isArray(rows) || !rows.length) {
+            listEl.classList.add("hidden");
+            return;
+          }
+          listEl.replaceChildren();
+          rows.slice(0, 6).forEach((contact) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "contact-suggestion";
+            btn.innerHTML = `<span>${esc(contact.name || contact.email)}</span><small>${esc(contact.email)}</small>`;
+            btn.addEventListener("click", () => {
+              const parts = inputEl.value.split(/[,;]/);
+              parts[parts.length - 1] = " " + contact.email;
+              inputEl.value = parts.map((p) => p.trim()).filter(Boolean).join(", ") + ", ";
+              listEl.classList.add("hidden");
+              inputEl.focus();
+            });
+            listEl.append(btn);
+          });
+          listEl.classList.remove("hidden");
+        } catch {
+          listEl.classList.add("hidden");
+        }
+      }, 200);
+    });
+    document.addEventListener("click", (e) => {
+      if (!listEl.contains(e.target) && e.target !== inputEl) {
+        listEl.classList.add("hidden");
+      }
+    });
+  }
+
+  async function handleLogin(e) {
+    e.preventDefault();
+    const btn = $("#hpsaLogin button[type='submit']");
+    btn.disabled = true;
+    btn.textContent = "Signing in…";
+    $("#hpsaLoginError").textContent = "";
+    try {
+      const result = await request("/auth/login", {
+        method: "POST",
+        body: JSON.stringify({
+          email: $("#hpsaEmail").value.trim(),
+          password: $("#hpsaPassword").value
+        })
+      });
+      state.token = result.token;
+      localStorage.setItem(TOKEN_KEY, state.token);
+      $("#hpsaAuth").classList.remove("open");
+      await initialise();
+    } catch (error) {
+      $("#hpsaLoginError").textContent = error.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Sign in";
+    }
+  }
+
+  function handlePasswordChange(closeDialog) {
+    return async (e) => {
+      e.preventDefault();
+      const btn = $("#hpsaResetSubmit");
+      const password = $("#hpsaResetPassword").value;
+      if (password !== $("#hpsaResetConfirm").value) {
+        $("#hpsaResetError").textContent = "Passwords do not match.";
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = "Updating…";
+      $("#hpsaResetError").textContent = "";
+      try {
+        const wasSignedIn = !!state.token;
+        const result = await fetch(API + "/auth/password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: $("#hpsaResetEmail").value,
+            setupKey: $("#hpsaResetKey").value,
+            password
+          })
+        });
+        const data = await result.json();
+        if (!result.ok) throw new Error(data.error || "Password change failed");
+        state.token = data.token;
+        localStorage.setItem(TOKEN_KEY, state.token);
+        closeDialog();
+        notify("Password updated.");
+        if (!wasSignedIn) {
+          $("#hpsaAuth").classList.remove("open");
+          await initialise();
+        }
+      } catch (error) {
+        $("#hpsaResetError").textContent = error.message;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Update password";
+      }
+    };
+  }
+
+  function signOut() {
+    clearInterval(state.syncTimer);
+    localStorage.removeItem(TOKEN_KEY);
+    state.token = "";
+    state.user = null;
+    state.mailboxes = [];
+    state.threads = [];
+    state.currentThread = null;
+    $("#hpsaAccountPopover")?.classList.add("hidden");
+    $("#hpsaAuth").classList.add("open");
+  }
+
+  function renderAccountUI() {
+    const host = $("#mailboxPickerHost");
+    if (host) {
+      let select = $("#hpsaMailboxSelect");
+      if (!select) {
+        select = document.createElement("select");
+        select.id = "hpsaMailboxSelect";
+        select.setAttribute("aria-label", "Filter by mailbox");
+        select.addEventListener("change", () => {
+          state.mailboxId = select.value;
+          if (state.mailboxId) state.preferredSendMailboxId = state.mailboxId;
+          closeThreadView(false);
+          loadMessages();
+        });
+        host.replaceChildren(select);
+      }
+      select.innerHTML =
+        '<option value="">All mailboxes</option>' +
+        state.mailboxes.map((b) => `<option value="${esc(b.id)}">${esc(b.email)}</option>`).join("");
+      select.value = state.mailboxId;
+    }
+
+    const activeSendBox =
+      state.mailboxes.find((b) => b.id === (state.preferredSendMailboxId || state.mailboxId)) ||
+      state.mailboxes.find((b) => Number(b.is_primary)) ||
+      state.mailboxes[0];
+
+    const avatarEl = $("#accountAvatar");
+    if (avatarEl) {
+      avatarEl.textContent = initials(activeSendBox?.name || state.user?.display_name || state.user?.email);
+    }
+
+    const composeFrom = $("#composeFrom");
+    if (composeFrom) {
+      composeFrom.innerHTML = state.mailboxes
+        .map((b) => `<option value="${esc(b.id)}">${esc(b.name ? `${b.name} <${b.email}>` : b.email)}</option>`)
+        .join("");
+      if (activeSendBox) composeFrom.value = activeSendBox.id;
+    }
+
+    renderAccountPopover();
+  }
+
+  function renderAccountPopover() {
+    const pop = $("#hpsaAccountPopover");
+    if (!pop) return;
+    const activeSendId =
+      state.preferredSendMailboxId ||
+      state.mailboxId ||
+      state.mailboxes.find((b) => Number(b.is_primary))?.id ||
+      state.mailboxes[0]?.id ||
+      "";
+    const activeBox = state.mailboxes.find((b) => b.id === activeSendId) || state.mailboxes[0];
+
+    pop.innerHTML = `
+      <div class="account-head">
+        <div class="row-avatar" style="width:44px;height:44px;background:var(--accent);color:#000">${esc(initials(activeBox?.name || state.user?.display_name))}</div>
+        <div style="min-width:0;flex:1">
+          <div style="font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+            ${esc(activeBox?.name || state.user?.display_name || "Hyper Production (SA)")}
+          </div>
+          <div style="font-size:12px;color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+            ${esc(activeBox?.email || state.user?.email || "")}
+          </div>
+        </div>
+      </div>
+      <div style="margin-top:12px;font-size:12px;font-weight:600;color:var(--text-secondary)">Default sender alias</div>
+      <div class="account-alias-list" id="aliasList"></div>
+      <div class="account-actions">
+        <button id="popChangePassword" type="button" class="btn-outline" style="width:100%">Change password</button>
+        <button id="popSignOut" type="button" class="btn-ghost btn-danger-ghost" style="width:100%;justify-content:center">Sign out</button>
+      </div>
+    `;
+
+    const aliasList = $("#aliasList", pop);
+    state.mailboxes.forEach((box) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "alias-item" + (box.id === activeSendId ? " active" : "");
+      btn.innerHTML = `
+        <div>
+          <div>${esc(box.name || box.email)}</div>
+          <small>${esc(box.email)}</small>
+        </div>
+        ${box.id === activeSendId ? svgIcon("check") : ""}
+      `;
+      btn.addEventListener("click", () => {
+        state.preferredSendMailboxId = box.id;
+        renderAccountUI();
+        pop.classList.add("hidden");
+        notify("Sender alias set to " + box.email);
+      });
+      aliasList.append(btn);
+    });
+
+    $("#popChangePassword", pop).addEventListener("click", () => {
+      document.dispatchEvent(new Event("hpsa:password-dialog-open"));
+    });
+    $("#popSignOut", pop).addEventListener("click", signOut);
+  }
+
+  let eventsWired = false;
+  function wireGlobalEvents() {
+    if (eventsWired) return;
+    eventsWired = true;
+
+    const searchInput = $("#mailSearch");
+    const clearSearchBtn = $("#searchClearBtn");
+    let searchTimer = null;
+    searchInput.addEventListener("input", () => {
+      clearSearchBtn.classList.toggle("hidden", !searchInput.value);
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        state.searchTerm = searchInput.value.trim();
+        closeThreadView(false);
+        loadMessages();
+      }, 280);
+    });
+    searchInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        clearTimeout(searchTimer);
+        state.searchTerm = searchInput.value.trim();
+        closeThreadView(false);
+        loadMessages();
+      }
+    });
+    clearSearchBtn.addEventListener("click", () => {
+      searchInput.value = "";
+      clearSearchBtn.classList.add("hidden");
+      state.searchTerm = "";
+      loadMessages();
+    });
+
+    $("#brandHome").addEventListener("click", (e) => {
+      e.preventDefault();
+      setFolder("inbox");
+    });
+
+    $("#composeBtn").addEventListener("click", () => openCompose({ mode: "new" }));
+    $("#mobileComposeBtn").addEventListener("click", () => openCompose({ mode: "new" }));
+
+    $("#refreshBtn").addEventListener("click", () => loadMessages());
+    $("#loadMoreBtn").addEventListener("click", () => loadMessages(true));
+    $("#threadBackBtn").addEventListener("click", () => closeThreadView(true));
+
+    $("#selectAllCheckbox").addEventListener("change", (e) => {
+      if (e.target.checked) {
+        state.threads.forEach((t) => state.selectedIds.add(t.id));
+      } else {
+        state.selectedIds.clear();
+      }
+      renderList();
+    });
+
+    $$("[data-folder]").forEach((link) => {
+      link.addEventListener("click", (e) => {
+        e.preventDefault();
+        setFolder(link.dataset.folder);
+        if (window.innerWidth < 768) closeMobileDrawer();
+      });
+    });
+
+    const menuBtn = $("#menuBtn");
+    const sidebar = $("#sidebar");
+    const overlay = $("#overlay");
+    const closeMobileDrawer = () => {
+      sidebar.classList.remove("mobile-open");
+      overlay.classList.add("hidden");
+    };
+    menuBtn.addEventListener("click", () => {
+      if (window.innerWidth >= 768) {
+        sidebar.classList.toggle("collapsed");
+      } else {
+        const opening = !sidebar.classList.contains("mobile-open");
+        sidebar.classList.toggle("mobile-open", opening);
+        overlay.classList.toggle("hidden", !opening);
+      }
+    });
+    overlay.addEventListener("click", closeMobileDrawer);
+
+    $("#accountBtn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      renderAccountPopover();
+      $("#hpsaAccountPopover").classList.toggle("hidden");
+    });
+    document.addEventListener("click", (e) => {
+      const pop = $("#hpsaAccountPopover");
+      if (pop && !pop.classList.contains("hidden") && !pop.contains(e.target) && !$("#accountBtn").contains(e.target)) {
+        pop.classList.add("hidden");
+      }
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        $("#hpsaAccountPopover")?.classList.add("hidden");
+        if ($("#hpsaCompose")?.classList.contains("open")) {
+          closeCompose();
+        } else if (!$("#threadView")?.classList.contains("hidden")) {
+          closeThreadView(true);
+        }
+      } else if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "") && !document.activeElement?.isContentEditable) {
+        e.preventDefault();
+        searchInput.focus();
+      }
+    });
+  }
+
+  async function initialise() {
+    const [user, boxes] = await Promise.all([request("/me"), request("/mailboxes")]);
+    state.user = user;
+    state.mailboxes = Array.isArray(boxes) ? boxes : [];
+    if (!state.mailboxes.length) throw new Error("No mailboxes are configured for this account.");
+    state.mailboxId = "";
+    state.preferredSendMailboxId =
+      state.mailboxes.find((b) => Number(b.is_primary))?.id || state.mailboxes[0].id;
+    document.body.dataset.mailUser = user.email || "";
+
+    renderAccountUI();
+    wireGlobalEvents();
+    await loadMessages();
+    startBackgroundSync();
+  }
+
+  function startBackgroundSync() {
+    clearInterval(state.syncTimer);
+    state.lastSyncAt = new Date().toISOString();
+    state.syncTimer = setInterval(async () => {
+      if (!state.token || document.hidden) return;
+      try {
+        const res = await request("/sync?since=" + encodeURIComponent(state.lastSyncAt) + "&mailboxId=" + encodeURIComponent(state.mailboxId));
+        if (res.serverTime) state.lastSyncAt = res.serverTime;
+        if (Array.isArray(res.changes) && res.changes.length > 0) {
+          if (!$("#threadView").classList.contains("hidden") && state.activeThreadId) {
+            if (res.changes.some((c) => c.id === state.activeThreadId)) {
+              await openThread(state.activeThreadId, { silent: true });
+            }
+          }
+          await loadMessages(false, { preserveSelection: true });
+        }
+      } catch {
+        // Sync failures already update the Worker status indicator inside request().
+      }
+    }, 30000);
+  }
+
+  function setFolder(next) {
+    state.folder = next;
+    state.selectedIds.clear();
+    $$("[data-folder]").forEach((link) => {
+      link.classList.toggle("active", link.dataset.folder === state.folder);
+    });
+    $("#folderHeading").textContent = state.folder.toUpperCase();
+    closeThreadView(false);
+    loadMessages();
+  }
+
+  async function loadMessages(append = false, options = {}) {
+    try {
+      if (!options.preserveSelection) state.selectedIds.clear();
+      if (state.folder === "drafts") {
+        const drafts = await request("/drafts?mailboxId=" + encodeURIComponent(state.mailboxId));
+        state.threads = (Array.isArray(drafts) ? drafts : []).map((d) => ({
+          id: d.id,
+          isDraft: true,
+          rawDraft: d,
+          subject: d.subject || "(no subject)",
+          snippet: d.body_text || "Draft",
+          last_message_at: d.updated_at,
+          is_read: 1,
+          is_starred: 0,
+          is_important: 0,
+          message_count: 1,
+          participants: parseJson(d.to_json, []).join(", ") || "Draft"
+        }));
+        state.nextBefore = null;
+        renderList();
+        return;
+      }
+
+      const params = new URLSearchParams({
+        folder: state.folder,
+        mailboxId: state.mailboxId,
+        limit: "50"
+      });
+      if (state.searchTerm) params.set("q", state.searchTerm);
+      if (append && state.nextBefore) params.set("before", state.nextBefore);
+
+      const result = await request("/threads?" + params.toString());
+      const rows = result.threads || [];
+      state.threads = append ? [...state.threads, ...rows] : rows;
+      state.nextBefore = result.nextBefore || null;
+      renderList();
+    } catch (error) {
+      notify(error.message, true);
+      if (/Authentication required|token/i.test(error.message)) {
+        signOut();
+      }
+    }
+  }
+
+  function renderBulkActions() {
+    const host = $("#bulkActions");
+    const count = state.selectedIds.size;
+    $("#folderHeading").classList.toggle("hidden", count > 0);
+    host.classList.toggle("hidden", count === 0);
+    if (!count) {
+      host.replaceChildren();
+      return;
+    }
+
+    const actions = [];
+    if (state.folder === "drafts") {
+      actions.push({ label: "Delete drafts", icon: "trash", fn: () => bulkDeleteDrafts() });
+    } else {
+      if (state.folder === "archive") {
+        actions.push({ label: "Move to inbox", icon: "inbox", fn: () => bulkPatch({ isArchived: false, folderKey: "inbox" }) });
+      } else {
+        actions.push({ label: "Archive", icon: "archive", fn: () => bulkPatch({ isArchived: true }) });
+      }
+      actions.push({ label: "Mark read", icon: "read", fn: () => bulkPatch({ isRead: true }) });
+      actions.push({ label: "Mark unread", icon: "unread", fn: () => bulkPatch({ isRead: false }) });
+      if (state.folder === "spam") {
+        actions.push({ label: "Not spam", icon: "inbox", fn: () => bulkPatch({ folderKey: "inbox" }) });
+      } else {
+        actions.push({ label: "Report spam", icon: "spam", fn: () => bulkPatch({ folderKey: "spam" }) });
+      }
+      if (state.folder === "trash") {
+        actions.push({ label: "Restore", icon: "inbox", fn: () => bulkPatch({ isTrashed: false }) });
+      } else {
+        actions.push({ label: "Delete", icon: "trash", fn: () => bulkPatch({ isTrashed: true }) });
+      }
+    }
+
+    host.replaceChildren();
+    actions.forEach((act) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "icon-btn";
+      btn.title = act.label;
+      btn.setAttribute("aria-label", act.label);
+      btn.innerHTML = svgIcon(act.icon);
+      btn.addEventListener("click", act.fn);
+      host.append(btn);
+    });
+    const countLabel = document.createElement("span");
+    countLabel.style.cssText = "font-size:12px;color:var(--accent);font-weight:600;margin-left:4px";
+    countLabel.textContent = count + " selected";
+    host.append(countLabel);
+  }
+
+  async function bulkPatch(change) {
+    const ids = [...state.selectedIds];
+    if (!ids.length) return;
+    try {
+      await Promise.all(
+        ids.map((id) => request("/threads/" + encodeURIComponent(id), { method: "PATCH", body: JSON.stringify(change) }))
+      );
+      state.selectedIds.clear();
+      await loadMessages();
+    } catch (error) {
+      notify(error.message, true);
+    }
+  }
+
+  async function bulkDeleteDrafts() {
+    const ids = [...state.selectedIds];
+    if (!ids.length) return;
+    try {
+      await Promise.all(ids.map((id) => request("/drafts/" + encodeURIComponent(id), { method: "DELETE" })));
+      state.selectedIds.clear();
+      await loadMessages();
+    } catch (error) {
+      notify(error.message, true);
+    }
+  }
+
+  function renderList() {
+    const host = $("#hpsaThreadList");
+    host.replaceChildren();
+    renderBulkActions();
+
+    const selectAll = $("#selectAllCheckbox");
+    selectAll.checked = state.threads.length > 0 && state.selectedIds.size === state.threads.length;
+    selectAll.indeterminate = state.selectedIds.size > 0 && state.selectedIds.size < state.threads.length;
+
+    $("#loadMoreWrap").classList.toggle("hidden", !state.nextBefore);
+
+    if (!state.threads.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.innerHTML = `
+        ${svgIcon(state.folder === "spam" ? "spam" : "inbox")}
+        <h3>${state.searchTerm ? "No matching emails" : "Nothing in " + esc(state.folder)}</h3>
+        <p>${state.searchTerm ? "Try a different keyword or clear your search." : "Messages in this folder will appear here."}</p>
+      `;
+      host.append(empty);
+      $("#messageRange").textContent = "";
+      return;
+    }
+
+    state.threads.forEach((t) => {
+      const isSelected = state.selectedIds.has(t.id);
+      const isUnread = !Number(t.is_read);
+      const row = document.createElement("div");
+      row.className = "hpsa-row" + (isUnread ? " unread" : "") + (isSelected ? " selected" : "");
+      row.dataset.threadId = t.id;
+
+      const checkLabel = document.createElement("label");
+      checkLabel.className = "checkbox-wrap";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = isSelected;
+      checkbox.setAttribute("aria-label", "Select thread");
+      checkbox.addEventListener("click", (e) => e.stopPropagation());
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) state.selectedIds.add(t.id);
+        else state.selectedIds.delete(t.id);
+        row.classList.toggle("selected", checkbox.checked);
+        renderBulkActions();
+        selectAll.checked = state.selectedIds.size === state.threads.length;
+        selectAll.indeterminate = state.selectedIds.size > 0 && state.selectedIds.size < state.threads.length;
+      });
+      checkLabel.append(checkbox);
+
+      const starBtn = document.createElement("button");
+      starBtn.type = "button";
+      starBtn.className = "star-btn" + (Number(t.is_starred) ? " active" : "");
+      starBtn.title = Number(t.is_starred) ? "Unstar" : "Star";
+      starBtn.innerHTML = svgIcon("star");
+      if (t.isDraft) starBtn.disabled = true;
+      starBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const next = !Number(t.is_starred);
+        try {
+          await request("/threads/" + encodeURIComponent(t.id), {
+            method: "PATCH",
+            body: JSON.stringify({ isStarred: next })
+          });
+          t.is_starred = next ? 1 : 0;
+          starBtn.classList.toggle("active", next);
+        } catch (error) {
+          notify(error.message, true);
+        }
+      });
+
+      const impBtn = document.createElement("button");
+      impBtn.type = "button";
+      impBtn.className = "imp-btn" + (Number(t.is_important) ? " active" : "");
+      impBtn.title = Number(t.is_important) ? "Remove important" : "Mark important";
+      impBtn.innerHTML = svgIcon("important");
+      if (t.isDraft) impBtn.disabled = true;
+      impBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const next = !Number(t.is_important);
+        try {
+          await request("/threads/" + encodeURIComponent(t.id), {
+            method: "PATCH",
+            body: JSON.stringify({ isImportant: next })
+          });
+          t.is_important = next ? 1 : 0;
+          impBtn.classList.toggle("active", next);
+        } catch (error) {
+          notify(error.message, true);
+        }
+      });
+
+      const avatar = document.createElement("div");
+      avatar.className = "row-avatar";
+      const displaySender = t.isDraft ? "Draft" : (t.participants || "Unknown");
+      avatar.textContent = initials(displaySender);
+
+      const main = document.createElement("div");
+      main.className = "row-main";
+
+      const sender = document.createElement("div");
+      sender.className = "row-sender";
+      sender.textContent = displaySender;
+      if (Number(t.message_count) > 1) {
+        const badge = document.createElement("span");
+        badge.className = "row-count";
+        badge.textContent = String(t.message_count);
+        sender.append(badge);
+      }
+
+      const summary = document.createElement("div");
+      summary.className = "row-summary";
+      const subj = document.createElement("span");
+      subj.className = "row-subject";
+      subj.textContent = t.subject || "(no subject)";
+      const snip = document.createElement("span");
+      snip.className = "row-snippet";
+      snip.textContent = t.snippet ? " — " + t.snippet : "";
+      summary.append(subj, snip);
+
+      main.append(sender, summary);
+
+      const when = document.createElement("span");
+      when.className = "row-when";
+      when.textContent = formatDate(t.last_message_at);
+
+      row.append(checkLabel, starBtn, impBtn, avatar, main, when);
+      row.addEventListener("click", () => {
+        if (t.isDraft) {
+          openCompose({ mode: "draft", draft: t.rawDraft });
+        } else {
+          openThread(t.id);
+        }
+      });
+      host.append(row);
+    });
+
+    $("#messageRange").textContent = "1–" + state.threads.length;
+  }
+
+  function closeThreadView(reload = false) {
+    $("#threadView").classList.add("hidden");
+    $("#listView").classList.remove("hidden");
+    state.activeThreadId = "";
+    state.currentThread = null;
+    if (reload) loadMessages(false, { preserveSelection: true });
+  }
+
+  async function openThread(id, options = {}) {
+    state.activeThreadId = id;
+    try {
+      const data = await request("/threads/" + encodeURIComponent(id) + "?mailboxId=" + encodeURIComponent(state.mailboxId));
+      state.currentThread = data;
+
+      const messages = data.messages || [];
+      const ownEmails = new Set(state.mailboxes.map((m) => m.email.toLowerCase()));
+      const lastOwnIdx = messages.reduce((acc, m, idx) => (ownEmails.has((m.from_email || "").toLowerCase()) ? idx : acc), -1);
+      const defaultIdx = lastOwnIdx >= 0 ? lastOwnIdx : Math.max(0, messages.length - 1);
+      state.expandedMessageIndexes = new Set(messages.length ? [defaultIdx] : []);
+
+      renderThread(data);
+      $("#listView").classList.add("hidden");
+      $("#threadView").classList.remove("hidden");
+
+      if (!options.silent && !Number(data.thread.is_read)) {
+        await request("/threads/" + encodeURIComponent(id), {
+          method: "PATCH",
+          body: JSON.stringify({ isRead: true })
+        });
+        data.thread.is_read = 1;
+        const row = state.threads.find((t) => t.id === id);
+        if (row) row.is_read = 1;
+      }
+    } catch (error) {
+      notify(error.message, true);
+    }
+  }
+
+  async function patchActiveThread(change, closeAfter = true) {
+    if (!state.activeThreadId) return;
+    try {
+      await request("/threads/" + encodeURIComponent(state.activeThreadId), {
+        method: "PATCH",
+        body: JSON.stringify(change)
+      });
+      if (closeAfter) {
+        closeThreadView(true);
+      } else {
+        await openThread(state.activeThreadId, { silent: true });
+      }
+    } catch (error) {
+      notify(error.message, true);
+    }
+  }
+
+  function splitQuotedPlainText(text) {
+    const source = String(text || "");
+    const match = source.match(/\n(?:On .+ wrote:\r?\n|---+\s*Original Message\s*---+|>)/);
+    if (!match || match.index === undefined) return { main: source, quoted: "" };
+    return {
+      main: source.slice(0, match.index).trimEnd(),
+      quoted: source.slice(match.index).trimStart()
+    };
+  }
+
+  function safeEmailDocument(html) {
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;color:#1f1f1f;background:#ffffff;overflow-wrap:anywhere;margin:16px}img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}a{color:#0b57d0}</style></head><body>${html}</body></html>`;
+  }
+
+  function renderThread(data) {
+    const thread = data.thread || {};
+    const messages = data.messages || [];
+
+    // Top toolbar actions
+    const toolbar = $("#threadToolbarActions");
+    toolbar.replaceChildren();
+    const isSpam = thread.folder_key === "spam";
+    const isTrashed = !!Number(thread.is_trashed);
+    const isArchived = !!Number(thread.is_archived);
+    const isImportant = !!Number(thread.is_important);
+    const isStarred = !!Number(thread.is_starred);
+
+    const toolbarItems = [
+      {
+        label: isImportant ? "Remove important" : "Mark important",
+        icon: "important",
+        active: isImportant,
+        fn: () => patchActiveThread({ isImportant: !isImportant }, false)
+      },
+      {
+        label: isArchived ? "Move to inbox" : "Archive",
+        icon: isArchived ? "inbox" : "archive",
+        fn: () => patchActiveThread({ isArchived: !isArchived, ...(isArchived ? { folderKey: "inbox" } : {}) }, true)
+      },
+      {
+        label: "Mark unread",
+        icon: "unread",
+        fn: () => patchActiveThread({ isRead: false }, true)
+      },
+      {
+        label: isSpam ? "Not spam" : "Report spam",
+        icon: isSpam ? "inbox" : "spam",
+        fn: () => patchActiveThread({ folderKey: isSpam ? "inbox" : "spam" }, true)
+      },
+      {
+        label: isTrashed ? "Restore from trash" : "Delete",
+        icon: isTrashed ? "inbox" : "trash",
+        fn: () => patchActiveThread({ isTrashed: !isTrashed }, true)
+      }
+    ];
+
+    toolbarItems.forEach((item) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "icon-btn" + (item.active ? " accent-active" : "");
+      btn.title = item.label;
+      btn.setAttribute("aria-label", item.label);
+      btn.innerHTML = svgIcon(item.icon);
+      btn.addEventListener("click", item.fn);
+      toolbar.append(btn);
+    });
+
+    const expandAllBtn = $("#threadExpandAllBtn");
+    if (messages.length > 1) {
+      expandAllBtn.classList.remove("hidden");
+      const allExpanded = state.expandedMessageIndexes.size === messages.length;
+      expandAllBtn.textContent = allExpanded ? "Collapse all" : "Expand all (" + messages.length + ")";
+      expandAllBtn.onclick = () => {
+        if (state.expandedMessageIndexes.size === messages.length) {
+          state.expandedMessageIndexes = new Set([messages.length - 1]);
+        } else {
+          state.expandedMessageIndexes = new Set(messages.map((_, idx) => idx));
+        }
+        renderThread(data);
+      };
+    } else {
+      expandAllBtn.classList.add("hidden");
+    }
+
+    const host = $("#threadContent");
+    host.replaceChildren();
+
+    // Thread subject header + star + labels
+    const headerRow = document.createElement("div");
+    headerRow.className = "thread-header-row";
+    const subjectWrap = document.createElement("div");
+    subjectWrap.style.minWidth = "0";
+    const subjectEl = document.createElement("h2");
+    subjectEl.className = "thread-subject";
+    subjectEl.textContent = thread.subject || "(no subject)";
+    subjectWrap.append(subjectEl);
+
+    const labels = document.createElement("div");
+    labels.className = "thread-labels";
+    const box = state.mailboxes.find((b) => b.id === thread.mailbox_id);
+    if (box) {
+      const boxTag = document.createElement("span");
+      boxTag.className = "pill-tag accent";
+      boxTag.textContent = box.email;
+      labels.append(boxTag);
+    }
+    const folderTag = document.createElement("span");
+    folderTag.className = "pill-tag";
+    folderTag.textContent = isTrashed ? "Trash" : isArchived ? "Archived" : (thread.folder_key || "inbox").toUpperCase();
+    labels.append(folderTag);
+    if (messages.length > 1) {
+      const countTag = document.createElement("span");
+      countTag.className = "pill-tag";
+      countTag.textContent = messages.length + " messages";
+      labels.append(countTag);
+    }
+    subjectWrap.append(labels);
+
+    const starBtn = document.createElement("button");
+    starBtn.type = "button";
+    starBtn.className = "star-btn" + (isStarred ? " active" : "");
+    starBtn.title = isStarred ? "Unstar thread" : "Star thread";
+    starBtn.innerHTML = svgIcon("star");
+    starBtn.addEventListener("click", () => patchActiveThread({ isStarred: !isStarred }, false));
+
+    headerRow.append(subjectWrap, starBtn);
+    host.append(headerRow);
+
+    // Stacked Gmail-style message cards
+    const stack = document.createElement("div");
+    stack.className = "thread-messages";
+
+    messages.forEach((msg, index) => {
+      const expanded = state.expandedMessageIndexes.has(index);
+      const card = document.createElement("article");
+      card.className = "msg-card" + (expanded ? "" : " collapsed");
+
+      const senderLabel = msg.from_name || msg.from_email || "Unknown sender";
+      const toList = parseJson(msg.to_json, []);
+      const ccList = parseJson(msg.cc_json, []);
+      const bccList = parseJson(msg.bcc_json, []);
+      const msgHeaders = parseJson(msg.headers_json, {});
+      const plainParts = splitQuotedPlainText(msg.body_text || "");
+      const snippetPreview = (msg.body_text || "").replace(/\s+/g, " ").trim().slice(0, 120) || "Click to expand message";
+
+      const msgHeader = document.createElement("div");
+      msgHeader.className = "msg-header";
+      msgHeader.innerHTML = `
+        <div class="msg-avatar">${esc(initials(senderLabel))}</div>
+        <div class="msg-meta">
+          <div class="msg-meta-top">
+            <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+              <span class="msg-sender-name">${esc(senderLabel)}</span>
+              ${expanded && msg.from_email ? `<span class="msg-sender-email">&lt;${esc(msg.from_email)}&gt;</span>` : ""}
+            </div>
+            <span class="msg-time">${esc(formatDate(msg.sent_at || msg.received_at))}</span>
+          </div>
+          <div class="msg-meta-sub">
+            ${expanded ? esc("to " + (toList.join(", ") || "you")) : esc(snippetPreview)}
+          </div>
+        </div>
+      `;
+      msgHeader.addEventListener("click", () => {
+        if (state.expandedMessageIndexes.has(index)) state.expandedMessageIndexes.delete(index);
+        else state.expandedMessageIndexes.add(index);
+        renderThread(data);
+      });
+      card.append(msgHeader);
+
+      if (expanded) {
+        const bodyWrap = document.createElement("div");
+        bodyWrap.className = "msg-body-wrap";
+
+        // Collapsible details toggle
+        const detailsToggle = document.createElement("button");
+        detailsToggle.type = "button";
+        detailsToggle.className = "btn-ghost";
+        detailsToggle.style.cssText = "padding:2px 8px;font-size:12px;margin-bottom:8px";
+        detailsToggle.textContent = "Details ▾";
+        const detailsBox = document.createElement("div");
+        detailsBox.className = "msg-details-box hidden";
+        detailsBox.innerHTML = `
+          <div><strong>From:</strong> ${esc(senderLabel)} &lt;${esc(msg.from_email || "")}&gt;</div>
+          <div><strong>To:</strong> ${esc(toList.join(", ") || "—")}</div>
+          ${ccList.length ? `<div><strong>Cc:</strong> ${esc(ccList.join(", "))}</div>` : ""}
+          ${bccList.length ? `<div><strong>Bcc:</strong> ${esc(bccList.join(", "))}</div>` : ""}
+          <div><strong>Date:</strong> ${esc(formatFullDate(msg.sent_at || msg.received_at))}</div>
+          ${msgHeaders?.spamFilter ? `<div><strong>Spam check:</strong> ${esc(msgHeaders.spamFilter.decision)} (score ${esc(msgHeaders.spamFilter.score)})</div>` : ""}
+        `;
+        detailsToggle.addEventListener("click", () => detailsBox.classList.toggle("hidden"));
+        bodyWrap.append(detailsToggle, detailsBox);
+
+        if (msg.body_html) {
+          const frame = document.createElement("iframe");
+          frame.className = "email-html";
+          frame.setAttribute("sandbox", "");
+          frame.title = "Email HTML content";
+          const estHeight = Math.min(540, Math.max(220, Math.round(msg.body_html.length / 18)));
+          frame.style.height = estHeight + "px";
+          frame.style.resize = "vertical";
+          frame.srcdoc = safeEmailDocument(msg.body_html);
+          bodyWrap.append(frame);
+        } else {
+          const plainEl = document.createElement("div");
+          plainEl.className = "msg-plain";
+          plainEl.textContent = plainParts.main || "(empty message)";
+          bodyWrap.append(plainEl);
+
+          if (plainParts.quoted) {
+            const qToggle = document.createElement("button");
+            qToggle.type = "button";
+            qToggle.className = "quote-toggle";
+            qToggle.textContent = "Show quoted text";
+            const qBlock = document.createElement("div");
+            qBlock.className = "quoted-block hidden";
+            qBlock.textContent = plainParts.quoted;
+            qToggle.addEventListener("click", () => {
+              const hidden = qBlock.classList.toggle("hidden");
+              qToggle.textContent = hidden ? "Show quoted text" : "Hide quoted text";
+            });
+            bodyWrap.append(qToggle, qBlock);
+          }
+        }
+
+        const files = parseJson(msg.attachment_json, []);
+        if (Array.isArray(files) && files.length) {
+          const attWrap = document.createElement("div");
+          attWrap.className = "msg-attachments";
+          files.forEach((file) => {
+            const link = document.createElement("a");
+            link.href = "#";
+            link.className = "attachment-chip";
+            link.innerHTML = `${svgIcon("paperclip")}<span>${esc(file.name || "Attachment")}</span><small>${esc(formatBytes(file.size))}</small>${svgIcon("download")}`;
+            link.addEventListener("click", (e) => downloadAttachment(e, file));
+            attWrap.append(link);
+          });
+          bodyWrap.append(attWrap);
+        }
+
+        const msgActions = document.createElement("div");
+        msgActions.className = "msg-actions";
+        [
+          { label: "Reply", icon: "reply", mode: "reply" },
+          { label: "Reply all", icon: "replyAll", mode: "replyAll" },
+          { label: "Forward", icon: "forward", mode: "forward" }
+        ].forEach((act) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn-outline";
+          btn.innerHTML = `${svgIcon(act.icon)}<span>${act.label}</span>`;
+          btn.addEventListener("click", () => openCompose({ mode: act.mode, message: msg, thread }));
+          msgActions.append(btn);
+        });
+        bodyWrap.append(msgActions);
+
+        card.append(bodyWrap);
+      }
+
+      stack.append(card);
+    });
+
+    host.append(stack);
+
+    // Sticky bottom action bar
+    if (messages.length) {
+      const latest = messages[messages.length - 1];
+      const bottomBar = document.createElement("div");
+      bottomBar.className = "thread-bottom-bar";
+      [
+        { label: "Reply", icon: "reply", mode: "reply", primary: true },
+        { label: "Reply all", icon: "replyAll", mode: "replyAll", primary: false },
+        { label: "Forward", icon: "forward", mode: "forward", primary: false }
+      ].forEach((act) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = act.primary ? "btn-primary" : "btn-outline";
+        btn.innerHTML = `${svgIcon(act.icon)}<span>${act.label}</span>`;
+        btn.addEventListener("click", () => openCompose({ mode: act.mode, message: latest, thread }));
+        bottomBar.append(btn);
+      });
+      host.append(bottomBar);
+    }
+  }
+
+  function openCompose({ mode = "new", message = null, thread = null, draft = null } = {}) {
+    const dock = $("#hpsaCompose");
+    const form = $("#composeForm");
+    form.reset();
+    $("#composeError").textContent = "";
+    $("#composeEditor").innerHTML = "";
+    $("#composeCcRow").classList.add("hidden");
+    $("#composeBccRow").classList.add("hidden");
+
+    state.compose = {
+      draftId: "",
+      threadId: "",
+      attachments: [],
+      mode
+    };
+
+    const ownEmails = new Set(state.mailboxes.map((m) => m.email.toLowerCase()));
+    const defaultBoxId =
+      thread?.mailbox_id ||
+      draft?.mailbox_id ||
+      state.preferredSendMailboxId ||
+      state.mailboxId ||
+      state.mailboxes.find((b) => Number(b.is_primary))?.id ||
+      state.mailboxes[0]?.id ||
+      "";
+    if (defaultBoxId) $("#composeFrom").value = defaultBoxId;
+
+    if (mode === "draft" && draft) {
+      $("#composeTitle").textContent = "Edit draft";
+      state.compose.draftId = draft.id || "";
+      state.compose.threadId = draft.thread_id || "";
+      const to = parseJson(draft.to_json, []);
+      const cc = parseJson(draft.cc_json, []);
+      const bcc = parseJson(draft.bcc_json, []);
+      $("#composeTo").value = to.join(", ");
+      $("#composeCc").value = cc.join(", ");
+      $("#composeBcc").value = bcc.join(", ");
+      if (cc.length || bcc.length) {
+        $("#composeCcRow").classList.remove("hidden");
+        $("#composeBccRow").classList.remove("hidden");
+      }
+      $("#composeSubject").value = draft.subject || "";
+      if (draft.body_html) $("#composeEditor").innerHTML = draft.body_html;
+      else $("#composeEditor").innerText = draft.body_text || "";
+
+      const attRows = parseJson(draft.attachments_json, []);
+      state.compose.attachments = Array.isArray(attRows)
+        ? attRows.filter((a) => a && a.id).map((a) => ({ id: a.id, name: a.name || a.id, size: a.size || 0 }))
+        : [];
+    } else if ((mode === "reply" || mode === "replyAll") && message && thread) {
+      $("#composeTitle").textContent = mode === "replyAll" ? "Reply all" : "Reply";
+      state.compose.threadId = thread.id || "";
+
+      const origTo = parseJson(message.to_json, []);
+      const origCc = parseJson(message.cc_json, []);
+      if (mode === "replyAll") {
+        const toSet = new Set([message.from_email, ...origTo].filter((e) => e && !ownEmails.has(e.toLowerCase())));
+        if (!toSet.size && message.from_email) toSet.add(message.from_email);
+        const ccSet = new Set(origCc.filter((e) => e && !ownEmails.has(e.toLowerCase()) && !toSet.has(e)));
+        $("#composeTo").value = [...toSet].join(", ");
+        if (ccSet.size) {
+          $("#composeCc").value = [...ccSet].join(", ");
+          $("#composeCcRow").classList.remove("hidden");
+        }
+      } else {
+        $("#composeTo").value = message.from_email || "";
+      }
+
+      const rawSubj = thread.subject || "";
+      $("#composeSubject").value = /^re:/i.test(rawSubj) ? rawSubj : "Re: " + rawSubj;
+      const quoted = `<div><br></div><blockquote style="margin:8px 0 0 0;padding-left:12px;border-left:2px solid #756d18;color:#a4a49b"><div>On ${esc(formatFullDate(message.sent_at || message.received_at))}, ${esc(message.from_name || message.from_email || "")} wrote:</div><div style="margin-top:6px">${message.body_html || esc(message.body_text || "").replace(/\n/g, "<br>")}</div></blockquote>`;
+      $("#composeEditor").innerHTML = quoted;
+    } else if (mode === "forward" && message && thread) {
+      $("#composeTitle").textContent = "Forward";
+      const rawSubj = thread.subject || "";
+      $("#composeSubject").value = /^fwd:/i.test(rawSubj) ? rawSubj : "Fwd: " + rawSubj;
+      const fwdHeader = `<div><br></div><div style="padding-top:8px;border-top:1px solid #333;color:#a4a49b;font-size:13px">---------- Forwarded message ---------<br>From: ${esc(message.from_name || "")} &lt;${esc(message.from_email || "")}&gt;<br>Date: ${esc(formatFullDate(message.sent_at || message.received_at))}<br>Subject: ${esc(rawSubj)}</div><div style="margin-top:10px">${message.body_html || esc(message.body_text || "").replace(/\n/g, "<br>")}</div>`;
+      $("#composeEditor").innerHTML = fwdHeader;
+    } else {
+      $("#composeTitle").textContent = "New message";
+    }
+
+    renderComposeAttachments();
+    dock.classList.add("open");
+    if (mode === "new" || mode === "forward") $("#composeTo").focus();
+    else $("#composeEditor").focus();
+  }
+
+  function closeCompose() {
+    const dock = $("#hpsaCompose");
+    dock.classList.remove("open", "expanded");
+  }
+
+  function renderComposeAttachments() {
+    const wrap = $("#composeAttachments");
+    const items = state.compose.attachments;
+    wrap.classList.toggle("hidden", !items.length);
+    wrap.replaceChildren();
+    items.forEach((att) => {
+      const chip = document.createElement("span");
+      chip.className = "compose-att-chip";
+      chip.innerHTML = `${svgIcon("paperclip")}<span>${esc(att.name)}</span><small style="color:var(--text-secondary)">${esc(formatBytes(att.size))}</small>`;
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "icon-btn";
+      rm.style.cssText = "width:20px;height:20px";
+      rm.setAttribute("aria-label", "Remove attachment");
+      rm.innerHTML = svgIcon("close");
+      rm.addEventListener("click", async () => {
+        try {
+          if (!state.compose.draftId) {
+            await request("/attachments/" + encodeURIComponent(att.id), { method: "DELETE" }).catch(() => {});
+          }
+          state.compose.attachments = state.compose.attachments.filter((item) => item.id !== att.id);
+          renderComposeAttachments();
+        } catch (error) {
+          notify(error.message, true);
+        }
+      });
+      chip.append(rm);
+      wrap.append(chip);
+    });
+  }
+
+  async function handleAttachmentSelect(e) {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (!files.length) return;
+
+    const currentBytes = state.compose.attachments.reduce((sum, a) => sum + Number(a.size || 0), 0);
+    let runningBytes = currentBytes;
+
+    for (const file of files) {
+      if (state.compose.attachments.length >= 20) {
+        notify("Maximum of 20 attachments per message.", true);
+        break;
+      }
+      if (file.size > MAX_ATTACHMENT_SIZE) {
+        notify(`${file.name} exceeds the 5 MB per-file limit.`, true);
+        continue;
+      }
+      if (runningBytes + file.size > MAX_TOTAL_ATTACHMENTS) {
+        notify("Combined attachments exceed the 20 MB limit.", true);
+        break;
+      }
+      try {
+        const formData = new FormData();
+        formData.append("file", file);
+        const uploaded = await request("/attachments", { method: "POST", body: formData });
+        state.compose.attachments.push(uploaded);
+        runningBytes += Number(uploaded.size || file.size);
+        renderComposeAttachments();
+      } catch (error) {
+        notify(error.message, true);
+      }
+    }
+  }
+
+  function getComposePayload() {
+    const editor = $("#composeEditor");
+    const bodyText = (editor.innerText || "").trimEnd();
+    const bodyHtml = editor.innerHTML.trim();
+    return {
+      mailboxId: $("#composeFrom").value || state.preferredSendMailboxId || state.mailboxes[0]?.id,
+      to: splitAddresses($("#composeTo").value),
+      cc: splitAddresses($("#composeCc").value),
+      bcc: splitAddresses($("#composeBcc").value),
+      subject: $("#composeSubject").value.trim(),
+      bodyText,
+      bodyHtml,
+      ...(state.compose.threadId ? { threadId: state.compose.threadId } : {}),
+      ...(state.compose.draftId ? { id: state.compose.draftId } : {})
+    };
+  }
+
+  async function saveDraft(silent = false) {
+    const base = getComposePayload();
+    try {
+      const result = await request("/drafts", {
+        method: "POST",
+        body: JSON.stringify({
+          ...base,
+          attachments: state.compose.attachments.map((a) => a.id)
+        })
+      });
+      state.compose.draftId = result.id;
+      if (!silent) notify("Draft saved.");
+      if (state.folder === "drafts") await loadMessages();
+    } catch (error) {
+      $("#composeError").textContent = error.message;
+    }
+  }
+
+  async function discardCompose() {
+    const draftId = state.compose.draftId;
+    const tempAttachments = state.compose.attachments;
+    try {
+      if (draftId) {
+        await request("/drafts/" + encodeURIComponent(draftId), { method: "DELETE" });
+      } else {
+        await Promise.all(
+          tempAttachments.map((a) => request("/attachments/" + encodeURIComponent(a.id), { method: "DELETE" }).catch(() => {}))
+        );
+      }
+      closeCompose();
+      notify("Draft discarded.");
+      if (state.folder === "drafts") await loadMessages();
+    } catch (error) {
+      notify(error.message, true);
+    }
+  }
+
+  async function handleSend(e) {
+    e.preventDefault();
+    const btn = $("#composeSendBtn");
+    const payload = getComposePayload();
+    if (!payload.to.length) {
+      $("#composeError").textContent = "Add at least one recipient.";
+      return;
+    }
+    if (!payload.subject && !payload.bodyText) {
+      $("#composeError").textContent = "Add a subject or message body.";
+      return;
+    }
+
+    btn.disabled = true;
+    btn.textContent = "Sending…";
+    $("#composeError").textContent = "";
+    try {
+      const sendBody = {
+        mailboxId: payload.mailboxId,
+        to: payload.to,
+        cc: payload.cc,
+        bcc: payload.bcc,
+        subject: payload.subject,
+        bodyText: payload.bodyText || "(see HTML body)",
+        bodyHtml: payload.bodyHtml,
+        ...(payload.threadId ? { threadId: payload.threadId } : {}),
+        ...(state.compose.draftId ? { draftId: state.compose.draftId } : {}),
+        ...(state.compose.attachments.length ? { attachmentIds: state.compose.attachments.map((a) => a.id) } : {})
+      };
+      await request("/send", { method: "POST", body: JSON.stringify(sendBody) });
+      closeCompose();
+      notify("Message accepted for delivery.");
+      if (state.activeThreadId && payload.threadId === state.activeThreadId) {
+        await openThread(state.activeThreadId, { silent: true });
+      }
+      if (state.folder === "sent" || state.folder === "drafts") {
+        await loadMessages();
+      }
+    } catch (error) {
+      $("#composeError").textContent = error.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Send";
+    }
+  }
+
+  async function downloadAttachment(event, file) {
+    event.preventDefault();
+    try {
+      const response = await fetch(API + "/attachments/" + encodeURIComponent(file.id), {
+        headers: { Authorization: "Bearer " + state.token }
+      });
+      if (!response.ok) throw new Error("Attachment could not be downloaded.");
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file.name || "attachment";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      notify(error.message, true);
+    }
+  }
+
+  async function boot() {
+    buildDialogs();
+    if (!state.token) {
+      $("#hpsaAuth").classList.add("open");
+      return;
+    }
+    try {
+      await initialise();
+    } catch (error) {
+      localStorage.removeItem(TOKEN_KEY);
+      state.token = "";
+      $("#hpsaAuth").classList.add("open");
+      $("#hpsaLoginError").textContent = error.message;
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", boot);
 })();
