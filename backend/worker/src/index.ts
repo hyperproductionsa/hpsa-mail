@@ -106,7 +106,7 @@ async function assessWithWorkersAI(
   const content = (bodyText || cleanHtml).slice(0, 7000);
   if (!content.trim() && !subject.trim()) return null;
   try {
-    const result = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
+    const result = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", {
       messages: [
         {
           role: "system",
@@ -1103,7 +1103,9 @@ export default {
       .bind(mailbox.user_id, mailbox.id, fromEmail)
       .first<{feedback:string}>();
     const authentication = cloudflareMailAuthResults(raw);
-    const aiAssessment = await assessWithWorkersAI(env, subject, fromEmail, bodyText, bodyHtml);
+    const aiAssessment = senderFeedbackRow?.feedback
+      ? null
+      : await assessWithWorkersAI(env, subject, fromEmail, bodyText, bodyHtml);
     const spamAssessment = assessInboundSpam(
       email, fromEmail, subject, bodyText, bodyHtml,
       senderFeedbackRow?.feedback || null, authentication, aiAssessment
