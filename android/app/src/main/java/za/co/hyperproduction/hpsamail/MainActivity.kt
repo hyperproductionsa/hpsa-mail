@@ -375,10 +375,12 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
         val from = row.optString("from_email")
         val sender = row.optString("from_name").ifBlank { from.ifBlank { "Unknown sender" } }
         val bodyText = row.optString("body_text")
-        val body = if (bodyText.isNotBlank()) {
-            bodyText.replace(Regex("""^[\s\u00a0\u200B\uFEFF]+"""), "").trimEnd()
+        val bodyHtml = row.optString("body_html")
+        val body = if (bodyHtml.isNotBlank()) {
+            // HTML contains the structure needed to identify and remove preview blocks.
+            htmlToPlainText(bodyHtml)
         } else {
-            htmlToPlainText(row.optString("body_html"))
+            bodyText.replace(Regex("""^[\s\u00a0\u200B\uFEFF]+"""), "").trimEnd()
         }
         val toRecipients = jsonArrayStrings(row.optString("to_json", "[]"))
         val ccRecipients = jsonArrayStrings(row.optString("cc_json", "[]"))
