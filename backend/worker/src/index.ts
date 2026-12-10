@@ -72,7 +72,10 @@ function assessInboundSpam(
   const headerValues = (name: string) => email.headers.filter(header => header.key === name).map(header => header.value);
   const replyTo = email.replyTo?.map(address => address.address.toLowerCase()).filter(Boolean) || [];
   const replyDomains = [...new Set(replyTo.map(address => address.split("@")[1] || ""))];
-  const links = [...bodyHtml.matchAll(/href\s*=\s*["']([^"']+)["']/gi)].map(match => match[1]);
+  const links = [
+    ...[...bodyHtml.matchAll(/href\\s*=\\s*["']([^"']+)["']/gi)].map(match => match[1]),
+    ...(bodyText.match(/https?:\\/\\/[^\\s<>()"']+/gi) || [])
+  ];
   const suspiciousExtensions = /\.(?:exe|scr|js|jse|vbs|vbe|cmd|bat|com|ps1|hta)(?:$|[?#])/i;
   let score = 0;
 
@@ -700,7 +703,11 @@ async function api(request: Request, env: Env): Promise<Response> {
           CASE WHEN json_valid(headers_json) THEN headers_json ELSE '{}' END,
           '$.spamFeedback', ?, '$.spamFeedbackAt', ?
         )
-        WHERE thread_id=? AND user_id=?`)
+        WHERE id=(
+          SELECT id FROM messages
+          WHERE thread_id=? AND user_id=? AND received_at IS NOT NULL
+          ORDER BY received_at DESC LIMIT 1
+        )`)
         .bind(spamFeedback, new Date().toISOString(), threadId, userId).run();
     }
     const fields: string[] = []; const values: unknown[] = [];
