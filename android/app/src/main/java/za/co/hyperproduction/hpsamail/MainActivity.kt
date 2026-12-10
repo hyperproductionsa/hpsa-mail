@@ -1280,7 +1280,7 @@ private fun InboxScreen(
                                 var moveMenuOpen by remember { mutableStateOf(false) }
                                 DropdownMenuItem(
                                     text = { Text("Move to") },
-                                    leadingIcon = { Icon(Icons.Default.DriveFileMove, contentDescription = null) },
+                                    leadingIcon = { Icon(Icons.Default.Archive, contentDescription = null) },
                                     trailingIcon = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
                                     onClick = { moveMenuOpen = true }
                                 )
@@ -1295,7 +1295,7 @@ private fun InboxScreen(
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Mark as not important") },
-                                    leadingIcon = { Icon(Icons.Default.LabelImportantOutline, contentDescription = null) },
+                                    leadingIcon = { Icon(Icons.Default.LabelImportant, contentDescription = null) },
                                     onClick = {
                                         onBulkNotImportant(selectedIds)
                                         selected = emptySet()
