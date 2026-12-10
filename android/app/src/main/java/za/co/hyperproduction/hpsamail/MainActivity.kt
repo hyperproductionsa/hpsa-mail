@@ -508,7 +508,7 @@ private fun quoteAsHtml(node: QuoteNode): String {
     val attribution = "On ${node.message.time}, ${sender} wrote:"
     val body = node.message.bodyHtml?.let(::sanitizeEmailFragment)
         ?: plainTextAsLinkedHtml(node.message.body.trim())
-    return """<div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">${escapeMailHtml(attribution)}<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:9px;border-left:1px solid #9aa0a6;color:inherit"><div>${body}</div></blockquote></div>"""
+    return """<br><div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">${escapeMailHtml(attribution)}<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:9px;border-left:1px solid #9aa0a6;color:inherit"><div>${body}</div></blockquote></div>"""
 }
 
 private fun splitQuotedPlainText(value: String): Pair<String, String> {
@@ -1381,11 +1381,11 @@ private fun HpsaMailApp(
                         }
                     },
                     onReply = { target ->
-                        composeReplyTarget = target ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull { it.email.isNotBlank() && it.email.lowercase() !in mailboxes.map { box -> box.email.lowercase() }.toSet() }
+                        composeReplyTarget = target ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
                         composeHeaderScrolled = false; composeMode = ComposeMode.Reply; screen = MailScreen.Compose
                     },
                     onReplyAll = { target ->
-                        composeReplyTarget = target ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull { it.email.isNotBlank() && it.email.lowercase() !in mailboxes.map { box -> box.email.lowercase() }.toSet() }
+                        composeReplyTarget = target ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
                         composeHeaderScrolled = false; composeMode = ComposeMode.ReplyAll; screen = MailScreen.Compose
                     },
                     onForward = { composeHeaderScrolled = false; composeMode = ComposeMode.Forward; screen = MailScreen.Compose },
@@ -1479,20 +1479,23 @@ private fun HpsaMailApp(
                     onMailboxChange = { selectedMailboxId = it },
                     initialTo = if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll) {
                         val own = mailboxes.map { it.email.lowercase() }.toSet()
-                        val target = composeReplyTarget ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull { it.email.isNotBlank() && it.email.lowercase() !in own }
-                            ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
+                        val target = composeReplyTarget ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
                         target?.let { message ->
-                            (message.replyToRecipients.ifEmpty { listOf(message.email) })
-                                .filterNot { it.lowercase() in own }.ifEmpty { listOf(message.email) }
+                            (message.replyToRecipients.ifEmpty {
+                                if (message.email.lowercase() in own) message.toRecipients else listOf(message.email)
+                            })
+                                .filterNot { it.lowercase() in own }
                                 .joinToString(", ")
                         }.orEmpty()
                     } else "",
                     initialCc = if (composeMode == ComposeMode.ReplyAll) {
                         val own = mailboxes.map { it.email.lowercase() }.toSet()
-                        val target = composeReplyTarget ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull { it.email.isNotBlank() && it.email.lowercase() !in own }
-                            ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
+                        val target = composeReplyTarget ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
                         target?.let { message ->
-                            val toAddresses = (message.replyToRecipients.ifEmpty { listOf(message.email) } + message.toRecipients)
+                            val replyTargets = message.replyToRecipients.ifEmpty {
+                                if (message.email.lowercase() in own) message.toRecipients else listOf(message.email)
+                            }
+                            val toAddresses = (replyTargets + message.toRecipients)
                                 .map { it.lowercase() }.toSet()
                             (message.toRecipients + message.ccRecipients).filterNot { address ->
                                 address.lowercase() in own || address.lowercase() in toAddresses
@@ -1501,9 +1504,7 @@ private fun HpsaMailApp(
                     } else emptyList(),
                     initialSubject = if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.subject.orEmpty() else "",
                     quote = if (composeMode != ComposeMode.New) {
-                        val own = mailboxes.map { it.email.lowercase() }.toSet()
-                        val target = composeReplyTarget ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull { it.email.isNotBlank() && it.email.lowercase() !in own }
-                            ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
+                        val target = composeReplyTarget ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
                         target?.let { QuoteNode(it) }
                     } else null,
                     onModeChange = { composeMode = it },
@@ -3022,7 +3023,7 @@ private fun NestedQuote(node: QuoteNode, depth: Int = 0, compose: Boolean = fals
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        val showQuoteRule = !(compose && depth == 0)
+        val showQuoteRule = true
         Row(
             Modifier.fillMaxWidth().height(IntrinsicSize.Min)
                 .padding(top = 5.dp)

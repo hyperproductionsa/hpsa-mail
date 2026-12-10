@@ -1794,7 +1794,7 @@
 
       const rawSubj = thread.subject || "";
       $("#composeSubject").value = /^re:/i.test(rawSubj) ? rawSubj : "Re: " + rawSubj;
-      const quoted = `<div><br></div><details data-hpsa-trimmed-quote="true"><summary aria-label="Show quoted text">…</summary><div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">On ${esc(formatFullDate(message.sent_at || message.received_at))}, ${esc(message.from_name || message.from_email || "")} wrote:<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:9px;border-left:1px solid #9aa0a6;color:#a4a49b">${sanitizeEmailHtml(message.body_html || plainTextAsEmailHtml(message.body_text || ""), false, false)}</blockquote></div></details>`;
+      const quoted = `<br><details data-hpsa-trimmed-quote="true"><summary aria-label="Show quoted text">…</summary><div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">On ${esc(formatFullDate(message.sent_at || message.received_at))}, ${esc(message.from_name || message.from_email || "")} wrote:<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:9px;border-left:1px solid #9aa0a6;color:#a4a49b">${sanitizeEmailHtml(message.body_html || plainTextAsEmailHtml(message.body_text || ""), false, false)}</blockquote></div></details>`;
       $("#composeEditor").innerHTML = quoted;
     } else if (mode === "forward" && message && thread) {
       $("#composeTitle").textContent = "Forward";
