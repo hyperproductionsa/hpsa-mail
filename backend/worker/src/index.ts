@@ -951,10 +951,10 @@ async function api(request: Request, env: Env): Promise<Response> {
 
     const input = await body<{action?:string;limit?:number}>(request);
     if (input.action === "start" || input.action === "retry_failed") {
-      const condition = input.action === "retry_failed" ? "ingestion_status='failed'" : "ingestion_status<>'complete'";
+      const condition = input.action === "retry_failed" ? "ingestion_status='failed'" : "1=1";
       await env.DB.prepare("UPDATE messages SET ingestion_status='pending' WHERE user_id=? AND raw_object_key IS NOT NULL AND " + condition)
         .bind(userId).run();
-      await env.DB.prepare("UPDATE ingestion_jobs SET status='pending',next_attempt_at=NULL,last_error=NULL,updated_at=? WHERE user_id=? AND status IN ('retry','failed')")
+      await env.DB.prepare("UPDATE ingestion_jobs SET status='pending',next_attempt_at=NULL,last_error=NULL,updated_at=? WHERE user_id=? AND " + (input.action === "retry_failed" ? "status='failed'" : "1=1"))
         .bind(new Date().toISOString(), userId).run();
       return json({ ...(await archiveRebuildStatus(env, userId)), started: true });
     }
