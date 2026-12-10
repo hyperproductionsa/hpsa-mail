@@ -855,6 +855,50 @@ private fun HpsaMailApp() {
                                 .onFailure { authError = it.message ?: "Unable to mark selected messages unread" }
                         }
                     },
+                    onBulkStar = { ids ->
+                        scope.launch {
+                            runCatching { withContext(Dispatchers.IO) { ids.forEach { MailApi.updateThread(context, it, isStarred = true) } } }
+                                .onSuccess { threads = threads.map { if (it.id in ids) it.copy(starred = true) else it } }
+                                .onFailure { authError = it.message ?: "Unable to star selected messages" }
+                        }
+                    },
+                    onBulkNotImportant = { ids ->
+                        scope.launch {
+                            runCatching { withContext(Dispatchers.IO) { ids.forEach { MailApi.updateThread(context, it, isImportant = false) } } }
+                                .onSuccess { threads = threads.map { if (it.id in ids) it.copy(important = false) else it } }
+                                .onFailure { authError = it.message ?: "Unable to update importance" }
+                        }
+                    },
+                    onBulkMove = { ids, destination ->
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    ids.forEach { id ->
+                                        when (destination) {
+                                            "inbox" -> MailApi.updateThread(context, id, isArchived = false, folderKey = "inbox")
+                                            "archive" -> MailApi.updateThread(context, id, isArchived = true)
+                                            "spam" -> MailApi.updateThread(context, id, folderKey = "spam")
+                                            "trash" -> MailApi.updateThread(context, id, isTrashed = true)
+                                        }
+                                    }
+                                }
+                            }.onSuccess {
+                                threads = when (destination) {
+                                    "inbox" -> threads.map { if (it.id in ids) it.copy(archived = false) else it }
+                                    "archive", "spam", "trash" -> threads.filterNot { it.id in ids }
+                                    else -> threads
+                                }
+                                if (destination == "inbox") selectedFolder = "Inbox"
+                            }.onFailure { authError = it.message ?: "Unable to move selected messages" }
+                        }
+                    },
+                    onBulkReportSpam = { ids ->
+                        scope.launch {
+                            runCatching { withContext(Dispatchers.IO) { ids.forEach { MailApi.updateThread(context, it, folderKey = "spam") } } }
+                                .onSuccess { threads = threads.filterNot { it.id in ids } }
+                                .onFailure { authError = it.message ?: "Unable to report spam" }
+                        }
+                    },
                     onSignOut = {
                         MailApi.clearSession(context)
                         authenticated = false
@@ -1102,6 +1146,10 @@ private fun InboxScreen(
     onBulkArchive: (List<String>) -> Unit,
     onBulkDelete: (List<String>) -> Unit,
     onBulkMarkUnread: (List<String>) -> Unit,
+    onBulkStar: (List<String>) -> Unit,
+    onBulkNotImportant: (List<String>) -> Unit,
+    onBulkMove: (List<String>, String) -> Unit,
+    onBulkReportSpam: (List<String>) -> Unit,
     onSignOut: () -> Unit,
     onChangePassword: (String, String) -> Unit
 ) {
@@ -1229,20 +1277,56 @@ private fun InboxScreen(
                                 expanded = selectionMoreOpen,
                                 onDismissRequest = { selectionMoreOpen = false }
                             ) {
+                                var moveMenuOpen by remember { mutableStateOf(false) }
                                 DropdownMenuItem(
-                                    text = { Text("Select all") },
-                                    onClick = {
-                                        selected = visibleThreads.map { it.first }.toSet()
-                                        selectionMoreOpen = false
-                                    }
+                                    text = { Text("Move to") },
+                                    leadingIcon = { Icon(Icons.Default.DriveFileMove, contentDescription = null) },
+                                    trailingIcon = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
+                                    onClick = { moveMenuOpen = true }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Clear selection") },
+                                    text = { Text("Add star") },
+                                    leadingIcon = { Icon(Icons.Default.StarBorder, contentDescription = null) },
                                     onClick = {
+                                        onBulkStar(selectedIds)
                                         selected = emptySet()
                                         selectionMoreOpen = false
                                     }
                                 )
+                                DropdownMenuItem(
+                                    text = { Text("Mark as not important") },
+                                    leadingIcon = { Icon(Icons.Default.LabelImportantOutline, contentDescription = null) },
+                                    onClick = {
+                                        onBulkNotImportant(selectedIds)
+                                        selected = emptySet()
+                                        selectionMoreOpen = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Report spam") },
+                                    leadingIcon = { Icon(Icons.Default.Report, contentDescription = null) },
+                                    onClick = {
+                                        onBulkReportSpam(selectedIds)
+                                        selected = emptySet()
+                                        selectionMoreOpen = false
+                                    }
+                                )
+                                DropdownMenu(
+                                    expanded = moveMenuOpen,
+                                    onDismissRequest = { moveMenuOpen = false }
+                                ) {
+                                    listOf("Inbox" to "inbox", "Archive" to "archive", "Spam" to "spam", "Trash" to "trash").forEach { (label, key) ->
+                                        DropdownMenuItem(
+                                            text = { Text(label) },
+                                            onClick = {
+                                                onBulkMove(selectedIds, key)
+                                                selected = emptySet()
+                                                moveMenuOpen = false
+                                                selectionMoreOpen = false
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     } else {
