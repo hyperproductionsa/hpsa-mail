@@ -39,11 +39,6 @@ android {
     }
 
     buildTypes {
-        getByName("debug") {
-            if (hasReleaseSigning) {
-                signingConfig = signingConfigs.getByName("permanent")
-            }
-        }
         getByName("release") {
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("permanent")
@@ -62,6 +57,33 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+    }
+}
+
+// Release artifacts must never be published with an implicit/debug signing key.
+// Keep debug builds usable on developer machines without release secrets.
+val validateReleaseSigning = tasks.register("validateReleaseSigning") {
+    group = "verification"
+    description = "Verifies that permanent release signing is configured."
+    doLast {
+        val missing = buildList {
+            if (signingStoreFile.isNullOrBlank()) add("KEYSTORE_PATH")
+            if (signingStorePassword.isNullOrBlank()) add("KEYSTORE_PASSWORD")
+            if (signingKeyAlias.isNullOrBlank()) add("KEY_ALIAS")
+            if (signingKeyPassword.isNullOrBlank()) add("KEY_PASSWORD")
+        }
+        if (missing.isNotEmpty()) {
+            throw GradleException("Release signing is not configured. Missing: ${missing.joinToString()}")
+        }
+        if (!file(signingStoreFile!!).isFile) {
+            throw GradleException("KEYSTORE_PATH does not point to an existing keystore file.")
+        }
+    }
+}
+
+tasks.configureEach {
+    if ((name.startsWith("assemble") || name.startsWith("bundle")) && name.contains("Release", ignoreCase = true)) {
+        dependsOn(validateReleaseSigning)
     }
 }
 
