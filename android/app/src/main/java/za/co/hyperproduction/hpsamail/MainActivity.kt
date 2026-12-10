@@ -450,9 +450,11 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean): Strin
               contents.forEach(function(child) { fragment.appendChild(child); });
               parent.replaceChild(fragment, details);
             });
-            rootEl.querySelectorAll('.gmail_quote_container,.hpsa-quote-container,.gmail_quote,blockquote').forEach(function(quote) {
+            var quoteSelector = '.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote';
+            Array.prototype.filter.call(rootEl.querySelectorAll(quoteSelector), function(quote) {
+              return !(quote.parentElement && quote.parentElement.closest(quoteSelector));
+            }).forEach(function(quote) {
               if (quote.dataset.hpsaToggleBound) return;
-              if (quote.tagName === 'BLOCKQUOTE' && quote.parentElement && quote.parentElement.matches('.gmail_quote,.gmail_quote_container,.hpsa-quote-container')) return;
               quote.dataset.hpsaToggleBound = 'true';
               var button = document.createElement('button');
               button.type = 'button';

@@ -1319,9 +1319,11 @@
       details.replaceWith(...contents);
     });
 
-    rootEl.querySelectorAll('.gmail_quote_container,.hpsa-quote-container,.gmail_quote,blockquote').forEach((quote) => {
+    const quoteSelector = '.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote';
+    Array.from(rootEl.querySelectorAll(quoteSelector))
+      .filter((quote) => !quote.parentElement?.closest(quoteSelector))
+      .forEach((quote) => {
       if (quote.dataset.hpsaToggleBound) return;
-      if (quote.tagName === 'BLOCKQUOTE' && quote.parentElement?.matches('.gmail_quote,.gmail_quote_container,.hpsa-quote-container')) return;
       quote.dataset.hpsaToggleBound = 'true';
       const button = doc.createElement('button');
       button.type = 'button';
