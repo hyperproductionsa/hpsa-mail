@@ -2546,13 +2546,30 @@ private fun ComposeScreen(
         selectedRecipients.clear()
         recipientQuery = ""
         recipientPicking = false
+        val original = quote?.message
+        val own = mailboxes.map { it.email.lowercase() }.toSet()
         when (next) {
-            ComposeMode.Reply, ComposeMode.ReplyAll -> {
-                if (initialTo.isNotBlank()) selectedRecipients.add(initialTo to initialTo)
-                cc = if (next == ComposeMode.ReplyAll) initialCc.joinToString(", ") else ""
-                showCc = next == ComposeMode.ReplyAll && initialCc.isNotEmpty()
-                bcc = ""
-                showBcc = false
+            ComposeMode.Reply -> {
+                val targets = original?.replyToRecipients?.ifEmpty { listOf(original.email) }.orEmpty()
+                targets.filter { it.isNotBlank() }.distinctBy { it.lowercase() }
+                    .forEach { selectedRecipients.add(it to it) }
+                cc = ""; bcc = ""; showCc = false; showBcc = false
+                subject = if (initialSubject.startsWith("Re:", true)) initialSubject else "Re: $initialSubject"
+            }
+            ComposeMode.ReplyAll -> {
+                val targets = original?.replyToRecipients?.ifEmpty { listOf(original.email) }.orEmpty()
+                val toMap = linkedMapOf<String, String>()
+                (targets + original?.toRecipients.orEmpty()).filter { it.isNotBlank() && it.lowercase() !in own }
+                    .forEach { toMap.putIfAbsent(it.lowercase(), it) }
+                if (toMap.isEmpty() && !original?.email.isNullOrBlank()) {
+                    toMap[original!!.email.lowercase()] = original.email
+                }
+                toMap.values.forEach { selectedRecipients.add(it to it) }
+                val toKeys = toMap.keys
+                cc = original?.ccRecipients.orEmpty()
+                    .filter { it.isNotBlank() && it.lowercase() !in own && it.lowercase() !in toKeys }
+                    .distinctBy { it.lowercase() }.joinToString(", ")
+                bcc = ""; showCc = cc.isNotBlank(); showBcc = false
                 subject = if (initialSubject.startsWith("Re:", true)) initialSubject else "Re: $initialSubject"
             }
             ComposeMode.Forward -> {
