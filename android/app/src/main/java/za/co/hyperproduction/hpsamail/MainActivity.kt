@@ -513,7 +513,7 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
                   parts.forEach(function(part) { part.hidden = !expanded; });
                   button.setAttribute('aria-expanded', String(expanded));
                   button.setAttribute('aria-label', expanded ? 'Hide quoted text' : 'Show quoted text');
-                  button.textContent = expanded ? 'Hide quoted text' : 'Show quoted text';
+                  button.title = expanded ? 'Hide quoted text' : 'Show quoted text';
                 });
                 parts[0].parentNode.insertBefore(button, parts[0]);
               }
