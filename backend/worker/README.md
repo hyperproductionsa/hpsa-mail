@@ -29,7 +29,13 @@ Create a D1 database named `hpsa-mail` and an R2 bucket named `hpsa-mail-attachm
 
 Set `FIREBASE_PROJECT_ID` to the Firebase project ID (a Worker variable is sufficient). The Worker uses the service account to mint short-lived OAuth access tokens and calls FCM HTTP v1. If these values are absent, inbound mail continues normally and push alerts are skipped. See [`docs/firebase-setup.md`](../../docs/firebase-setup.md) for Android and Worker configuration steps.
 
-The database schema is intentionally provisioned separately in the Cloudflare D1 console rather than committed as a SQL migration. The Worker expects the provisioned HPSA Mail D1 schema. Outbound mail is sent directly from the Worker to `smtp-relay.brevo.com:587` using STARTTLS; no SMTP server or mail credentials are placed in the Android app.
+The database schema is intentionally provisioned separately in the Cloudflare D1 console. The Worker expects the provisioned HPSA Mail D1 schema. Inbound and outbound messages write RFC threading data to the dedicated `message_id`, `in_reply_to`, `references_json`, and `parent_message_id` columns as well as `headers_json`. To backfill those columns for existing messages, run this once from `backend/worker`:
+
+```sh
+npx wrangler d1 execute hpsa-mail --remote --file=./migrations/0001_backfill_message_threading.sql
+```
+
+Outbound mail is sent directly from the Worker to `smtp-relay.brevo.com:587` using STARTTLS; no SMTP server or mail credentials are placed in the Android app.
 
 ## HPSA primary account and sender aliases
 
