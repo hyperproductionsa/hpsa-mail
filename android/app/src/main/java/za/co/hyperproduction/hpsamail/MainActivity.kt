@@ -578,7 +578,7 @@ private fun stripLeadingEmailNoise(value: String): String {
         ).containsMatchIn(attributes)
         if (!markedAsPreview && !hiddenByStyle) return source
 
-        val closingTag = Regex("""(?is)</\${Regex.escape(tagName)}\s*>""")
+        val closingTag = Regex("(?is)</" + Regex.escape(tagName) + "\\s*>")
             .find(source, openingTag.range.last + 1)
             ?: return source
         return source.removeRange(0, closingTag.range.last + 1)
