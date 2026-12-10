@@ -73,8 +73,8 @@ function assessInboundSpam(
   const replyTo = email.replyTo?.map(address => address.address.toLowerCase()).filter(Boolean) || [];
   const replyDomains = [...new Set(replyTo.map(address => address.split("@")[1] || ""))];
   const links = [
-    ...[...bodyHtml.matchAll(/href\\s*=\\s*["']([^"']+)["']/gi)].map(match => match[1]),
-    ...(bodyText.match(/https?:\\/\\/[^\\s<>()"']+/gi) || [])
+    ...[...bodyHtml.matchAll(/href\s*=\s*["']([^"']+)["']/gi)].map(match => match[1]),
+    ...(bodyText.match(/https?:\/\/[^\s<>()"']+/gi) || [])
   ];
   const suspiciousExtensions = /\.(?:exe|scr|js|jse|vbs|vbe|cmd|bat|com|ps1|hta)(?:$|[?#])/i;
   let score = 0;
