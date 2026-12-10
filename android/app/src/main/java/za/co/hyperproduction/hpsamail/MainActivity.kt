@@ -439,6 +439,36 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
             });
           }
           function attachGmailQuoteToggles(rootEl, compose, dark) {
+            // Match webmail's DOM-based quote detection. Regex-wrapping blockquotes
+            // breaks on nested markup and can leave the full history exposed.
+            var doc = rootEl.ownerDocument;
+            var quoteBlocks = Array.prototype.slice.call(rootEl.querySelectorAll('blockquote'));
+            function quoteDepth(el) {
+              var count = 0, parent = el.parentElement;
+              while (parent && parent !== rootEl) {
+                if (parent.tagName === 'BLOCKQUOTE') count++;
+                parent = parent.parentElement;
+              }
+              return count;
+            }
+            quoteBlocks.sort(function(a, b) { return quoteDepth(b) - quoteDepth(a); }).forEach(function(quote) {
+              if (!quote.isConnected || (quote.parentElement && quote.parentElement.tagName === 'DETAILS')) return;
+              var attribution = quote.previousElementSibling;
+              var hideAttribution = attribution && (
+                attribution.classList.contains('gmail_attr') ||
+                attribution.classList.contains('hpsa-quote-attribution') ||
+                /On .{1,240} wrote:/i.test(attribution.textContent || '')
+              );
+              var details = doc.createElement('details');
+              details.setAttribute('data-hpsa-trimmed-quote', 'true');
+              var summary = doc.createElement('summary');
+              summary.textContent = '…';
+              summary.setAttribute('aria-label', 'Show quoted text');
+              (hideAttribution ? attribution : quote).replaceWith(details);
+              details.appendChild(summary);
+              if (hideAttribution) details.appendChild(attribution);
+              details.appendChild(quote);
+            });
             var quoteDetails = Array.prototype.slice.call(rootEl.querySelectorAll('details[data-hpsa-trimmed-quote],details.hpsa-trimmed-quote'));
             function depth(el) {
               var count = 0, parent = el.parentElement;
@@ -476,7 +506,7 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
                 button.setAttribute('data-compose', String(compose));
                 button.setAttribute('aria-expanded', 'false');
                 button.setAttribute('aria-label', 'Show quoted text');
-                button.textContent = 'Show quoted text';
+                button.textContent = '…';
                 parts.forEach(function(part) { part.hidden = true; });
                 button.addEventListener('click', function() {
                   var expanded = parts.some(function(part) { return part.hidden; });
@@ -2156,51 +2186,15 @@ private fun emailHtmlDocument(source: String, dark: Boolean, compose: Boolean = 
     val emailDark = dark && !compose
     val foreground = if (emailDark) "#e3e3e3" else "#202124"
     val colorScheme = if (emailDark) "dark" else "light"
-    val quotesCollapsed = collapseDeepEmailQuotes(body)
+    val quotesCollapsed = body
     val enhancementScript = emailViewerEnhancementScript(emailDark, compose, quoteControls)
     val scriptNonce = java.util.UUID.randomUUID().toString().replace("-", "")
     val contentSecurityPolicy = "default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; script-src 'nonce-$scriptNonce'"
     return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="$colorScheme"><meta http-equiv="Content-Security-Policy" content="$contentSecurityPolicy"><style>
         html,body{min-height:100%;margin:0;background:transparent!important;color:$foreground;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;color-scheme:$colorScheme}
         body{padding:12px;overflow-x:auto}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere;word-break:break-word}pre{white-space:pre-wrap;overflow-wrap:anywhere}
-        a{overflow-wrap:anywhere}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}blockquote{max-width:100%;margin-left:0!important;padding-left:9px!important;border-left:1px solid #9aa0a6!important;overflow-wrap:anywhere}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 4px;border:0;border-radius:3px;background:transparent;color:${if (emailDark) "#8ab4f8" else "#1a73e8"};font:inherit;font-size:${if (compose) "16px" else "13px"};line-height:1.4;vertical-align:baseline;cursor:pointer}.hpsa-quote-toggle[data-compose="true"]{padding:1px 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px}.hpsa-quoted-content[hidden]{display:none!important}
+        a{overflow-wrap:anywhere}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}blockquote{max-width:100%;margin-left:0!important;padding-left:9px!important;border-left:1px solid #9aa0a6!important;overflow-wrap:anywhere}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:${if (emailDark) "#c4c7c5" else "#444746"};font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}.hpsa-quote-toggle[data-compose="true"]{padding:1px 8px}.hpsa-quoted-content[hidden]{display:none!important}
     </style></head><body><div id="hpsa-email-root">$quotesCollapsed</div><script nonce="$scriptNonce">$enhancementScript</script></body></html>"""
-}
-
-private fun collapseDeepEmailQuotes(source: String): String {
-    val styles = mutableListOf<String>()
-    val withPlaceholders = Regex("(?is)<style\\b[^>]*>.*?</style\\s*>").replace(source) { match ->
-        val index = styles.size
-        styles += match.value
-        "<!--HPSA_EMAIL_STYLE_$index-->"
-    }
-    val quoteTag = Regex("(?is)<\\s*(/?)blockquote\\b[^>]*>")
-    val result = StringBuilder()
-    val wrappedLevels = ArrayDeque<Boolean>()
-    var cursor = 0
-    quoteTag.findAll(withPlaceholders).forEach { match ->
-        result.append(withPlaceholders, cursor, match.range.first)
-        val closing = match.groupValues[1].isNotEmpty()
-        if (!closing) {
-            val attribution = Regex("(?is)<div\\b(?=[^>]*class\\s*=\\s*['\"][^'\"]*(?:gmail_attr|hpsa-quote-attribution)[^'\"]*['\"])[^>]*>.*?wrote:.*?</div>\\s*$")
-                .find(result.toString())
-            if (attribution != null) result.delete(attribution.range.first, result.length)
-            result.append("<details class=\"hpsa-trimmed-quote\" data-hpsa-trimmed-quote=\"true\"><summary>Show quoted text</summary>")
-            if (attribution != null) result.append(attribution.value.trim())
-            wrappedLevels.addLast(true)
-            result.append(match.value)
-        } else {
-            val wrap = if (wrappedLevels.isEmpty()) false else wrappedLevels.removeLast()
-            result.append(match.value)
-            if (wrap) result.append("</details>")
-        }
-        cursor = match.range.last + 1
-    }
-    result.append(withPlaceholders.substring(cursor))
-    repeat(wrappedLevels.size) { result.append("</details>") }
-    return Regex("<!--HPSA_EMAIL_STYLE_(\\d+)-->").replace(result.toString()) { match ->
-        styles.getOrNull(match.groupValues[1].toInt()) ?: ""
-    }
 }
 
 private fun openEmailLink(context: android.content.Context, value: String): Boolean {
