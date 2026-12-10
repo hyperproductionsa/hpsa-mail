@@ -1495,7 +1495,9 @@ private fun HpsaMailApp(
                     draft = selectedDraft,
                     mailboxes = mailboxes,
                     selectedMailboxId = selectedMailboxId,
-                    threadId = if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.id else selectedDraft?.optString("thread_id")?.takeIf { it.isNotBlank() },
+                    threadId = if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll) {
+                        threads.getOrNull(selectedThread)?.id
+                    } else selectedDraft?.optString("thread_id")?.takeIf { it.isNotBlank() },
                     sending = sendBusy,
                     onMailboxChange = { selectedMailboxId = it },
                     initialTo = if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll) {
@@ -1543,7 +1545,9 @@ private fun HpsaMailApp(
                                     val ccRecipients = cc.split(",").map { it.trim() }.filter { it.isNotBlank() }
                                     val bccRecipients = bcc.split(",").map { it.trim() }.filter { it.isNotBlank() }
                                     MailApi.send(context, selectedMailboxId, recipients, subject, body + (quote?.let { "\n\n" + quoteAsPlainText(it, composeMode, threads.getOrNull(selectedThread)?.subject.orEmpty()) } ?: ""),
-                                        if (composeMode != ComposeMode.New) threads.getOrNull(selectedThread)?.id else selectedDraft?.optString("thread_id")?.takeIf { it.isNotBlank() },
+                                        if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll) {
+                                            threads.getOrNull(selectedThread)?.id
+                                        } else selectedDraft?.optString("thread_id")?.takeIf { it.isNotBlank() },
                                         ccRecipients, bccRecipients,
                                         bodyHtml,
                                         attachmentIds, draftId)
