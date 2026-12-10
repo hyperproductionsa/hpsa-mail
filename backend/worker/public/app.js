@@ -1042,10 +1042,8 @@
       state.currentThread = data;
 
       const messages = data.messages || [];
-      const ownEmails = new Set(state.mailboxes.map((m) => m.email.toLowerCase()));
-      const lastOwnIdx = messages.reduce((acc, m, idx) => (ownEmails.has((m.from_email || "").toLowerCase()) ? idx : acc), -1);
-      const defaultIdx = lastOwnIdx >= 0 ? lastOwnIdx : Math.max(0, messages.length - 1);
-      state.expandedMessageIndexes = new Set(messages.length ? [defaultIdx] : []);
+      // Message details are returned oldest-to-newest; expand the newest message.
+      state.expandedMessageIndexes = new Set(messages.length ? [messages.length - 1] : []);
 
       renderThread(data);
       $("#listView").classList.add("hidden");
