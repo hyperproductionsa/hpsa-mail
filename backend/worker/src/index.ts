@@ -16,6 +16,7 @@ export interface Env {
 type AuthedRequest = Request & { userId?: string };
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
 const encoder = new TextEncoder();
+const MAX_ATTACHMENT_SIZE = 5 * 1024 * 1024;
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
@@ -539,6 +540,9 @@ async function api(request: Request, env: Env): Promise<Response> {
           .bind(userId,...attachmentIds,input.draftId || "").all<{id:string;object_key:string;file_name:string;content_type:string;size_bytes:number}>()
       : { results: [] as Array<{id:string;object_key:string;file_name:string;content_type:string;size_bytes:number}> };
     if (attachmentRows.results.length !== attachmentIds.length) return fail("One or more attachments are unavailable",404);
+    if (attachmentRows.results.some(row => row.size_bytes > MAX_ATTACHMENT_SIZE)) {
+      return fail("Each attachment must be 5 MB or smaller",413);
+    }
     const totalAttachmentBytes = attachmentRows.results.reduce((sum,row) => sum + row.size_bytes,0);
     if (totalAttachmentBytes > 20 * 1024 * 1024) return fail("Combined attachments exceed 20 MB",413);
     const outgoingAttachments: Array<{filename:string;content:string;mimeType:string}> = [];
@@ -699,7 +703,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     const file = form.get("file");
     if (!(file instanceof File)) return fail("File field is required");
     if (file.size <= 0) return fail("Attachment is empty",400);
-    if (file.size > 20 * 1024 * 1024) return fail("Attachment exceeds 20 MB",413);
+    if (file.size > MAX_ATTACHMENT_SIZE) return fail("Attachment exceeds the 5 MB limit",413);
     const attachmentId = id();
     const fileName = file.name.replace(/[\r\n"\\]/g,"_").slice(0,255) || "attachment";
     const contentType = /^[A-Za-z0-9.+-]+\/[A-Za-z0-9.+-]+$/.test(file.type) ? file.type : "application/octet-stream";
@@ -784,6 +788,13 @@ export default {
       maxPartCount: 1000,
       maxRfc822NestingDepth: 3
     });
+    const oversizedAttachment = (email.attachments || []).find(
+      attachment => attachment.content.byteLength > MAX_ATTACHMENT_SIZE
+    );
+    if (oversizedAttachment) {
+      message.setReject("An attachment exceeds the 5 MB HPSA Mail limit");
+      return;
+    }
     const inboundMessageId = email.messageId || message.headers.get("message-id") || "";
     const inboundFromEmail = email.from?.address || message.from;
 
