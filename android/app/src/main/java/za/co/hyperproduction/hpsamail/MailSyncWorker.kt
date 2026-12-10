@@ -85,6 +85,8 @@ class MailSyncWorker(
 
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(MainActivity.EXTRA_NOTIFICATION_THREAD_ID, item.optString("id"))
+            putExtra(MainActivity.EXTRA_NOTIFICATION_MAILBOX_ID, item.optString("mailbox_id"))
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
