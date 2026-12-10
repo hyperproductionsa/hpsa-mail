@@ -2240,13 +2240,34 @@ private fun openEmailLink(context: android.content.Context, value: String): Bool
 private fun EmailHtmlBody(html: String, dark: Boolean, compose: Boolean = false, quoteControls: Boolean = true) {
     val document = remember(html, dark, compose, quoteControls) { emailHtmlDocument(html, dark, compose, quoteControls) }
     AndroidView(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 520.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
         factory = { context ->
             WebView(context).apply {
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                layoutParams = android.view.ViewGroup.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    (120 * resources.displayMetrics.density).toInt()
+                )
                 // The only executable script is our nonce-protected viewer helper;
                 // message-provided scripts are removed by sanitizeEmailFragment.
                 settings.javaScriptEnabled = true
+                addJavascriptInterface(object {
+                    @android.webkit.JavascriptInterface
+                    fun onContentHeightChanged(cssHeight: Float) {
+                        post {
+                            val targetHeight = (cssHeight * resources.displayMetrics.density)
+                                .toInt().coerceAtLeast((120 * resources.displayMetrics.density).toInt())
+                            val params = layoutParams ?: android.view.ViewGroup.LayoutParams(
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT, targetHeight
+                            )
+                            if (params.height != targetHeight) {
+                                params.height = targetHeight
+                                layoutParams = params
+                                requestLayout()
+                            }
+                        }
+                    }
+                }, "HpsaEmailSize")
                 settings.domStorageEnabled = false
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
@@ -2259,6 +2280,46 @@ private fun EmailHtmlBody(html: String, dark: Boolean, compose: Boolean = false,
                     settings.forceDark = android.webkit.WebSettings.FORCE_DARK_OFF
                 }
                 webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView, url: String) {
+                        super.onPageFinished(view, url)
+                        view.evaluateJavascript(
+                            """
+                            (function() {
+                              const report = function() {
+                                const root = document.getElementById('hpsa-email-root') || document.body;
+                                const height = Math.max(
+                                  document.documentElement ? document.documentElement.scrollHeight : 0,
+                                  document.body ? document.body.scrollHeight : 0,
+                                  root ? root.scrollHeight : 0,
+                                  root ? root.getBoundingClientRect().height : 0
+                                );
+                                if (window.HpsaEmailSize && height > 0) {
+                                  window.HpsaEmailSize.onContentHeightChanged(height);
+                                }
+                              };
+                              if (window.__hpsaSizeObserver) window.__hpsaSizeObserver.disconnect();
+                              window.__hpsaSizeObserver = new ResizeObserver(report);
+                              window.__hpsaSizeObserver.observe(document.documentElement);
+                              if (document.body) window.__hpsaSizeObserver.observe(document.body);
+                              const root = document.getElementById('hpsa-email-root');
+                              if (root) window.__hpsaSizeObserver.observe(root);
+                              document.querySelectorAll('img, video').forEach(function(el) {
+                                el.addEventListener('load', report);
+                                el.addEventListener('error', report);
+                              });
+                              if (document.fonts && document.fonts.ready) {
+                                document.fonts.ready.then(report);
+                              }
+                              report();
+                              setTimeout(report, 100);
+                              setTimeout(report, 500);
+                              setTimeout(report, 1500);
+                            })();
+                            """.trimIndent(),
+                            null
+                        )
+                    }
+
                     @Suppress("DEPRECATION")
                     override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
                         openEmailLink(context, url)
