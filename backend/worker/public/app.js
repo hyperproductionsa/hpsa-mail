@@ -599,35 +599,41 @@
           ? `${stats.completed}/${stats.total} archived messages rebuilt · ${stats.failed} failed · ${stats.withoutRaw} without raw archive`
           : "No archived messages found";
       }).catch(() => {});
+      let archivePoll = null;
+      const renderArchiveStatus = async () => {
+        const stats = await request("/admin/archive-rebuild");
+        const run = stats.workflow;
+        if (run && ["queued","running"].includes(run.status)) {
+          archiveButton.disabled = true;
+          archiveButton.textContent = "Rebuilding…";
+          archiveStatus.textContent = `${stats.completed}/${stats.total} messages rebuilt · ${stats.remaining} remaining · running in background`;
+          if (!archivePoll) archivePoll = setInterval(() => renderArchiveStatus().catch(() => {}), 2500);
+        } else {
+          if (archivePoll) { clearInterval(archivePoll); archivePoll = null; }
+          archiveButton.disabled = false;
+          archiveButton.textContent = "Rebuild email archive";
+          archiveStatus.textContent = `${stats.completed}/${stats.total} messages rebuilt · ${stats.failed} failed · ${stats.withoutRaw} without raw archive · ${stats.recipientRows} recipients · ${stats.mailboxMembershipRows} mailbox records`;
+          if (run?.status === "completed") notify("Email archive rebuild completed.");
+          else if (run?.status === "completed_with_errors" || run?.status === "failed") {
+            archiveStatus.textContent += " · " + (run.last_error || "Some messages need retry");
+          }
+        }
+        return stats;
+      };
+      renderArchiveStatus().catch(() => {});
       archiveButton.addEventListener("click", async () => {
         archiveButton.disabled = true;
-        archiveButton.textContent = "Rebuilding…";
-        archiveStatus.textContent = "Preparing archive rebuild…";
+        archiveButton.textContent = "Starting…";
+        archiveStatus.textContent = "Starting background archive rebuild…";
         try {
           await request("/admin/archive-rebuild", {
             method: "POST",
             body: JSON.stringify({ action: "start" })
           });
-          let result = await request("/admin/archive-rebuild", {
-            method: "POST",
-            body: JSON.stringify({ action: "run", limit: 4 })
-          });
-          let rounds = 0;
-          while (result.hasMore && rounds < 100) {
-            archiveStatus.textContent = `${result.completed}/${result.total} messages rebuilt · ${result.remaining} remaining`;
-            result = await request("/admin/archive-rebuild", {
-              method: "POST",
-              body: JSON.stringify({ action: "run", limit: 4 })
-            });
-            rounds++;
-          }
-          archiveStatus.textContent = `${result.completed}/${result.total} messages rebuilt · ${result.failed} failed · ${result.withoutRaw} without raw archive · ${result.recipientRows} recipients · ${result.mailboxMembershipRows} mailbox records`;
-          if (result.done) notify("Email archive rebuild completed.");
-          else notify("Archive rebuild stopped with " + result.failed + " failed messages.", true);
+          await renderArchiveStatus();
         } catch (error) {
           archiveStatus.textContent = error.message;
           notify(error.message, true);
-        } finally {
           archiveButton.disabled = false;
           archiveButton.textContent = "Rebuild email archive";
         }
