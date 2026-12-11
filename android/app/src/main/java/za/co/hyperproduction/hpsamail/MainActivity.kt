@@ -468,6 +468,9 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
               details.appendChild(summary);
               if (hideAttribution) details.appendChild(attribution);
               details.appendChild(quote);
+              details.addEventListener('toggle', function() {
+                summary.textContent = details.open ? 'Hide quoted text' : 'Show quoted text';
+              });
             });
             var quoteDetails = Array.prototype.slice.call(rootEl.querySelectorAll('details[data-hpsa-trimmed-quote],details.hpsa-trimmed-quote'));
             function depth(el) {
