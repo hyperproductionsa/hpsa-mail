@@ -480,9 +480,10 @@ async function rebuildArchivedMessage(env: Env, userId: string, messageId: strin
   const existingAttachmentRows = existingAttachments.results || [];
   const parsedAttachments = parsed.attachments || [];
   const storedAttachmentObjects = parsedAttachments.length
-    ? await env.ATTACHMENTS.list({ prefix: attachmentPrefix, limit: 100 })
+    ? await env.ATTACHMENTS.list({ prefix: attachmentPrefix, limit: 1000 })
     : null;
   const existingR2Objects = storedAttachmentObjects?.objects || [];
+  const existingR2ObjectKeys = new Set(existingR2Objects.map(object => object.key));
   const usedAttachmentIds = new Set<string>();
   const usedObjectKeys = new Set<string>();
   const attachmentStatements: D1PreparedStatement[] = [];
@@ -511,11 +512,12 @@ async function rebuildArchivedMessage(env: Env, userId: string, messageId: strin
       objectKey = archivedObject?.key || attachmentPrefix + "rebuild-" + stableIdHash.slice(0, 32);
     }
     usedObjectKeys.add(objectKey);
-    if (!await env.ATTACHMENTS.head(objectKey)) {
+    if (!existingR2ObjectKeys.has(objectKey)) {
       await env.ATTACHMENTS.put(objectKey, bytes, {
         httpMetadata: { contentType },
         customMetadata: { userId, fileName, rebuiltFrom: row.raw_object_key }
       });
+      existingR2ObjectKeys.add(objectKey);
     }
     const disposition = attachment.disposition || "";
     const isInline = Boolean(attachment.related || disposition.toLowerCase() === "inline");
@@ -573,11 +575,17 @@ async function rebuildArchivedMessage(env: Env, userId: string, messageId: strin
   let parentMessageRowId = row.parent_message_id;
   if (!parentMessageRowId) {
     const candidates = [...new Set([inReplyTo, ...references.slice().reverse()].filter(Boolean))];
-    for (const candidate of candidates) {
-      const parent = await env.DB.prepare(
-        "SELECT id FROM messages WHERE user_id=? AND mailbox_id=? AND thread_id=? AND message_id=? AND id<>? LIMIT 1"
-      ).bind(userId, row.mailbox_id, row.thread_id, candidate, row.id).first<{id:string}>();
-      if (parent) { parentMessageRowId = parent.id; break; }
+    if (candidates.length) {
+      const parentMatches = await env.DB.prepare(
+        "SELECT id,message_id FROM messages WHERE user_id=? AND mailbox_id=? AND thread_id=? AND id<>? " +
+        "AND message_id IN (SELECT value FROM json_each(?))"
+      ).bind(userId, row.mailbox_id, row.thread_id, row.id, JSON.stringify(candidates))
+        .all<{id:string;message_id:string}>();
+      const parentByMessageId = new Map((parentMatches.results || []).map(match => [match.message_id, match.id]));
+      for (const candidate of candidates) {
+        const match = parentByMessageId.get(candidate);
+        if (match) { parentMessageRowId = match; break; }
+      }
     }
   }
 
@@ -1468,6 +1476,7 @@ export class ArchiveRebuildWorkflow extends WorkflowEntrypoint<Env, ArchiveWorkf
     let batchNumber = 0;
     const env = this.env;
 
+    try {
     await step.do("mark-archive-run-running", async () => {
       await env.DB.prepare("UPDATE archive_rebuild_runs SET status='running',updated_at=? WHERE id=? AND user_id=?")
         .bind(new Date().toISOString(),runId,userId).run();
@@ -1497,16 +1506,15 @@ export class ArchiveRebuildWorkflow extends WorkflowEntrypoint<Env, ArchiveWorkf
           failed++;
           const now = new Date().toISOString();
           const message = (error instanceof Error ? error.message : "Archive rebuild failed").slice(0,1000);
-          const row = await env.DB.prepare("SELECT mailbox_id,raw_object_key,message_id FROM messages WHERE id=? AND user_id=?")
-            .bind(messageId,userId).first<{mailbox_id:string;raw_object_key:string|null;message_id:string|null}>();
-          await env.DB.prepare("UPDATE messages SET ingestion_status='failed' WHERE id=? AND user_id=?")
-            .bind(messageId,userId).run();
-          if (row?.mailbox_id && row.raw_object_key) {
-            await env.DB.prepare(
+          await env.DB.batch([
+            env.DB.prepare("UPDATE messages SET ingestion_status='failed' WHERE id=? AND user_id=?")
+              .bind(messageId,userId),
+            env.DB.prepare(
               "INSERT INTO ingestion_jobs (id,user_id,mailbox_id,raw_object_key,rfc_message_id,status,attempt_count,last_error,created_at,updated_at) " +
-              "VALUES (?,?,?,?,?,'failed',1,?,?,?) ON CONFLICT(id) DO UPDATE SET status='failed',attempt_count=ingestion_jobs.attempt_count+1,last_error=excluded.last_error,updated_at=excluded.updated_at"
-            ).bind(messageId,userId,row.mailbox_id,row.raw_object_key,row.message_id,message,now,now).run();
-          }
+              "SELECT id,user_id,mailbox_id,raw_object_key,message_id,'failed',1,?,?,? FROM messages WHERE id=? AND user_id=? AND raw_object_key IS NOT NULL " +
+              "ON CONFLICT(id) DO UPDATE SET status='failed',attempt_count=ingestion_jobs.attempt_count+1,last_error=excluded.last_error,updated_at=excluded.updated_at"
+            ).bind(message,now,now,messageId,userId)
+          ]);
           console.error(JSON.stringify({event:"archive_rebuild_message_failed",messageId,error:message,runId}));
         }
       }
@@ -1521,6 +1529,21 @@ export class ArchiveRebuildWorkflow extends WorkflowEntrypoint<Env, ArchiveWorkf
       return { finalStatus };
     });
     return { processed, failed };
+    } catch (error) {
+      const message = (error instanceof Error ? error.message : "Archive rebuild workflow failed").slice(0,1000);
+      try {
+        await step.do("mark-archive-run-failed", async () => {
+          const now = new Date().toISOString();
+          await env.DB.prepare(
+            "UPDATE archive_rebuild_runs SET status='failed',finished_at=?,last_error=?,updated_at=? WHERE id=? AND user_id=?"
+          ).bind(now,message,now,runId,userId).run();
+          return { status:"failed" };
+        });
+      } catch (statusError) {
+        console.error("Could not persist archive workflow failure", statusError);
+      }
+      throw error;
+    }
   }
 }
 
