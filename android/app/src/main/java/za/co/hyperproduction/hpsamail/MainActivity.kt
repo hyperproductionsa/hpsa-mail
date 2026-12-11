@@ -247,7 +247,7 @@ private fun mailThreadFromSummary(row: JSONObject): MailThread {
     val sender = row.optString("participants").split(",").firstOrNull()?.trim().orEmpty().ifBlank { "Unknown sender" }
     val subject = row.optString("subject").ifBlank { "(no subject)" }
     val snippet = row.optString("snippet")
-    val time = formatMailDate(row.optString("last_message_at"))
+    val time = formatMailDate(jsonText(row, "last_message_at"))
     val preview = MailMessage(sender, "", "you", time, snippet, snippet, Color(0xFF756D18))
     return MailThread(subject, sender, time, snippet, Color(0xFF756D18),
         unread = row.optInt("is_read") == 0,
@@ -310,7 +310,7 @@ private fun composeBodyHtml(body: String, bold: Boolean, italic: Boolean, underl
 private fun mailThreadFromDraft(row: JSONObject): MailThread {
     val subject = row.optString("subject").ifBlank { "(no subject)" }
     val snippet = row.optString("body_text").replace("\\s+".toRegex(), " ").take(180).ifBlank { "Draft" }
-    val time = formatMailDate(row.optString("updated_at"))
+    val time = formatMailDate(jsonText(row, "updated_at"))
     val preview = MailMessage("Draft", "", "you", time, snippet, snippet, Color(0xFF756D18))
     return MailThread(subject, "Draft", time, snippet, Color(0xFF756D18),
         unread = false, starred = false, important = false,
@@ -585,7 +585,8 @@ private fun parseMailInstant(raw: String): Instant? {
 }
 
 private fun formatMailDate(raw: String): String {
-    val instant = parseMailInstant(raw) ?: return raw
+    val value = raw.trim().takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) } ?: return ""
+    val instant = parseMailInstant(value) ?: return ""
     val zone = ZoneId.systemDefault()
     val date = instant.atZone(zone)
     val today = java.time.LocalDate.now(zone)
@@ -600,7 +601,8 @@ private fun formatMailDate(raw: String): String {
 }
 
 private fun formatAttributionDate(raw: String): String {
-    val instant = parseMailInstant(raw) ?: return raw
+    val value = raw.trim().takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) } ?: return ""
+    val instant = parseMailInstant(value) ?: return ""
     return instant.atZone(ZoneId.systemDefault())
         .format(DateTimeFormatter.ofPattern("EEE, dd MMM yyyy, HH:mm", Locale.ENGLISH))
 }
