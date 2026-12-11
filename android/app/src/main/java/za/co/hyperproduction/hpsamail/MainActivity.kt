@@ -462,7 +462,7 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
               var details = doc.createElement('details');
               details.setAttribute('data-hpsa-trimmed-quote', 'true');
               var summary = doc.createElement('summary');
-              summary.textContent = '…';
+              summary.textContent = 'Show quoted text';
               summary.setAttribute('aria-label', 'Show quoted text');
               (hideAttribution ? attribution : quote).replaceWith(details);
               details.appendChild(summary);
