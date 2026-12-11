@@ -25,3 +25,8 @@ run_worker_first = ["/api/*", "/health"]
 
 [ai]
 binding = "AI"
+
+[[workflows]]
+name = "hpsa-mail-archive-rebuild"
+binding = "ARCHIVE_REBUILD"
+class_name = "ArchiveRebuildWorkflow"
