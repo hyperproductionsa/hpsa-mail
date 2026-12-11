@@ -384,8 +384,8 @@ function optimizeArchivedHtml(html: string): string {
     'td,th{max-width:100%!important;overflow-wrap:anywhere;word-break:break-word}' +
     'pre{max-width:100%!important;white-space:pre-wrap!important;overflow-wrap:anywhere}' +
     '</style>';
-  if (/<head(?:\\s[^>]*)?>/i.test(html)) {
-    return html.replace(/<head(?:\\s[^>]*)?>/i, match => match + responsiveStyles);
+  if (/<head(?:\s[^>]*)?>/i.test(html)) {
+    return html.replace(/<head(?:\s[^>]*)?>/i, match => match + responsiveStyles);
   }
   return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' + responsiveStyles + '</head><body>' + html + '</body></html>';
 }
