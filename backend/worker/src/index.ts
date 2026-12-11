@@ -374,6 +374,21 @@ function attachmentBytes(content: string | ArrayBuffer | Uint8Array, encoding?: 
   return new Uint8Array(content.buffer, content.byteOffset, content.byteLength);
 }
 
+function optimizeArchivedHtml(html: string): string {
+  if (!html) return "";
+  const responsiveStyles = '<style id="hpsa-responsive-email">' +
+    'html,body{max-width:100%!important;min-width:0!important;margin:0!important;overflow-x:hidden!important}' +
+    'body{overflow-wrap:anywhere;word-break:normal}' +
+    'img,video,svg{max-width:100%!important;height:auto!important}' +
+    'table{max-width:100%!important}' +
+    'td,th{max-width:100%!important;overflow-wrap:anywhere;word-break:break-word}' +
+    'pre{max-width:100%!important;white-space:pre-wrap!important;overflow-wrap:anywhere}' +
+    '</style>';
+  if (/<head(?:\\s[^>]*)?>/i.test(html)) {
+    return html.replace(/<head(?:\\s[^>]*)?>/i, match => match + responsiveStyles);
+  }
+  return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' + responsiveStyles + '</head><body>' + html + '</body></html>';
+}
 type ArchiveMessageRow = {
   id: string; user_id: string; mailbox_id: string; thread_id: string; raw_object_key: string;
   message_id: string | null; in_reply_to: string | null; references_json: string | null;
@@ -584,13 +599,13 @@ async function rebuildArchivedMessage(env: Env, userId: string, messageId: strin
     .bind(userId, row.folder_key).first<{id:string}>();
 
   const messageUpdate = env.DB.prepare(
-    "UPDATE messages SET from_name=?,from_email=?,to_json=?,cc_json=?,bcc_json=?,subject=?,body_text=?,body_html=?," +
+    "UPDATE messages SET from_name=?,from_email=?,to_json=?,cc_json=?,bcc_json=?,subject=?,body_text=?,body_html=?,html_body_optimized=?," +
     "received_at=COALESCE(received_at,?),headers_json=?,attachment_json=?,raw_object_key=?," +
     "message_id=COALESCE(message_id,?),in_reply_to=COALESCE(in_reply_to,?),references_json=?," +
     "parent_message_id=COALESCE(parent_message_id,?),raw_headers=?,mime_version=?,fingerprint=?,ingestion_status='complete' " +
     "WHERE id=? AND user_id=?"
   ).bind(fromName, fromEmail, JSON.stringify(to), JSON.stringify(cc), JSON.stringify(bcc), subject,
-    bodyText, bodyHtml, receivedAt, JSON.stringify(headers), JSON.stringify(attachmentMetadata), row.raw_object_key,
+    bodyText, bodyHtml, optimizeArchivedHtml(bodyHtml), receivedAt, JSON.stringify(headers), JSON.stringify(attachmentMetadata), row.raw_object_key,
     messageRfcId || null, inReplyTo || null, JSON.stringify(references), parentMessageRowId,
     rawHeaders, headerValue("mime-version") || null, fingerprint, row.id, userId);
 
@@ -1048,10 +1063,11 @@ async function api(request: Request, env: Env): Promise<Response> {
     const mailboxId = url.searchParams.get("mailboxId") || "";
     const thread = await env.DB.prepare("SELECT * FROM threads WHERE id=? AND user_id=? AND (?='' OR mailbox_id=?)").bind(threadId, userId, mailboxId, mailboxId).first();
     if (!thread) return fail("Thread not found", 404);
-    const messages = await env.DB.prepare("SELECT id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,received_at,sent_at,is_read,headers_json,attachment_json,provider_message_id,message_id,in_reply_to,references_json,parent_message_id FROM messages WHERE thread_id=? AND user_id=? ORDER BY COALESCE(sent_at,received_at)")
+    const messages = await env.DB.prepare("SELECT id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,html_body_optimized,received_at,sent_at,is_read,headers_json,attachment_json,provider_message_id,message_id,in_reply_to,references_json,parent_message_id FROM messages WHERE thread_id=? AND user_id=? ORDER BY COALESCE(sent_at,received_at)")
       .bind(threadId, userId).all<Record<string, unknown> & {headers_json: string | null}>();
     return json({ thread, messages: messages.results.map(message => ({
       ...message,
+      body_html: (message as Record<string,unknown>).html_body_optimized || message.body_html,
       reply_to_json: JSON.stringify(storedReplyTo(message.headers_json))
     })) });
   }
