@@ -456,8 +456,8 @@ async function rebuildArchivedMessage(env: Env, userId: string, messageId: strin
 
   const attachmentPrefix = row.raw_object_key.replace(/\.eml$/i, "") + "/";
   const existingAttachments = await env.DB.prepare(
-    "SELECT id,object_key,file_name,content_type,size_bytes FROM attachments WHERE user_id=? AND object_key LIKE ? ORDER BY created_at,id"
-  ).bind(userId, attachmentPrefix + "%").all<{
+    "SELECT id,object_key,file_name,content_type,size_bytes FROM attachments WHERE user_id=? AND substr(object_key,1,length(?))=? ORDER BY created_at,id"
+  ).bind(userId, attachmentPrefix, attachmentPrefix).all<{
     id: string; object_key: string; file_name: string; content_type: string; size_bytes: number;
   }>();
   const existingAttachmentRows = existingAttachments.results || [];
