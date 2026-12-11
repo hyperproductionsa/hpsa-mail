@@ -1321,6 +1321,9 @@
     summary.textContent = 'Show quoted text';
     parts[0].before(details);
     details.append(summary, ...parts);
+    details.addEventListener('toggle', () => {
+      summary.textContent = details.open ? 'Hide quoted text' : 'Show quoted text';
+    });
   }
 
   function safeEmailDocument(html) {
