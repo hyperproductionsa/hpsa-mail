@@ -712,7 +712,7 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
             bodyText.replace(Regex("""^[\s\u00a0\u200B\uFEFF]+"""), "").trimEnd()
         }
         val bodyIncludesQuote = if (bodyHtml.isNotBlank()) {
-            Regex("(?is)<blockquote\\b|gmail_quote").containsMatchIn(bodyHtml) || splitQuotedPlainText(body).second.isNotBlank()
+            Regex("(?is)<blockquote\\b|gmail_quote|yahoo_quoted|protonmail_quote|hpsa-quote-container").containsMatchIn(bodyHtml) || splitQuotedPlainText(body).second.isNotBlank()
         } else splitQuotedPlainText(bodyText).second.isNotBlank()
         val toRecipients = jsonArrayStrings(jsonText(row, "to_json"))
         val ccRecipients = jsonArrayStrings(jsonText(row, "cc_json"))
