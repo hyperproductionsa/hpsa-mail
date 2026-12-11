@@ -606,8 +606,11 @@ private fun formatAttributionDate(raw: String): String {
 }
 
 private fun messageKey(row: JSONObject, index: Int): String {
-    val headers = runCatching { JSONObject(row.optString("headers_json", "{}")) }.getOrDefault(JSONObject())
-    return headers.optString("messageId").ifBlank { row.optString("provider_message_id").ifBlank { row.optString("id").ifBlank { "message-$index" } } }
+    val headers = runCatching { JSONObject(jsonText(row, "headers_json").ifBlank { "{}" }) }.getOrDefault(JSONObject())
+    return jsonText(row, "message_id")
+        .ifBlank { jsonText(row, "provider_message_id") }
+        .ifBlank { jsonText(headers, "messageId") }
+        .ifBlank { jsonText(row, "id").ifBlank { "message-$index" } }
 }
 
 /**
@@ -678,16 +681,28 @@ private fun htmlToPlainText(value: String): String {
     }
     return linked.toString().replace('\u00a0', ' ').replace(Regex("""^[\s\u200B\uFEFF]+"""), "").trimEnd()
 }
+private fun jsonText(json: JSONObject, key: String): String {
+    val value = json.opt(key)
+    if (value == null || value == JSONObject.NULL) return ""
+    return value.toString().takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+}
+
 private fun mailThreadFromDetail(data: JSONObject): MailThread {
     val thread = data.optJSONObject("thread") ?: JSONObject()
     val rows = data.optJSONArray("messages") ?: JSONArray()
     val parsedRows = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
-    val messagesById = linkedMapOf<String, MailMessage>()
+    val messagesByRowId = linkedMapOf<String, MailMessage>()
+    val rowByDbId = linkedMapOf<String, JSONObject>()
+    val rowByRfcId = linkedMapOf<String, JSONObject>()
+
+    fun canonicalMessageId(value: String): String =
+        value.trim().removePrefix("<").removeSuffix(">").trim().lowercase()
+
     parsedRows.forEachIndexed { index, row ->
-        val from = row.optString("from_email")
-        val sender = row.optString("from_name").ifBlank { from.ifBlank { "Unknown sender" } }
-        val bodyText = row.optString("body_text")
-        val bodyHtml = row.optString("body_html")
+        val from = jsonText(row, "from_email")
+        val sender = jsonText(row, "from_name").ifBlank { from.ifBlank { "Unknown sender" } }
+        val bodyText = jsonText(row, "body_text")
+        val bodyHtml = jsonText(row, "body_html")
         val body = if (bodyHtml.isNotBlank()) {
             // HTML contains the structure needed to identify and remove preview blocks.
             htmlToPlainText(bodyHtml)
@@ -697,63 +712,86 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
         val bodyIncludesQuote = if (bodyHtml.isNotBlank()) {
             Regex("(?is)<blockquote\\b|gmail_quote").containsMatchIn(bodyHtml) || splitQuotedPlainText(body).second.isNotBlank()
         } else splitQuotedPlainText(bodyText).second.isNotBlank()
-        val toRecipients = jsonArrayStrings(row.optString("to_json", "[]"))
-        val ccRecipients = jsonArrayStrings(row.optString("cc_json", "[]"))
+        val toRecipients = jsonArrayStrings(jsonText(row, "to_json"))
+        val ccRecipients = jsonArrayStrings(jsonText(row, "cc_json"))
         val to = toRecipients.firstOrNull() ?: "you"
-        val rawDate = row.optString("received_at").ifBlank { row.optString("sent_at") }
-        val headers = runCatching { JSONObject(row.optString("headers_json", "{}")) }.getOrDefault(JSONObject())
-        val replyToRecipients = replyToAddresses(headers, row.optString("reply_to_json", "[]"))
-        val messageId = messageKey(row, index)
-        val attachmentRows = runCatching { JSONArray(row.optString("attachment_json", "[]")) }.getOrDefault(JSONArray())
+
+        // Match Webmail's sent_at || received_at fallback. JSONObject.optString()
+        // turns SQL NULL into the literal string "null", so never use it for nullable dates.
+        val rawDate = jsonText(row, "sent_at").ifBlank { jsonText(row, "received_at") }
+        val headers = runCatching { JSONObject(jsonText(row, "headers_json").ifBlank { "{}" }) }.getOrDefault(JSONObject())
+        val replyToRecipients = replyToAddresses(headers, jsonText(row, "reply_to_json"))
+        val messageId = jsonText(row, "message_id")
+            .ifBlank { jsonText(row, "provider_message_id") }
+            .ifBlank { jsonText(headers, "messageId") }
+            .ifBlank { jsonText(row, "id").ifBlank { "message-$index" } }
+        val dbId = jsonText(row, "id")
+        val attachmentRows = runCatching { JSONArray(jsonText(row, "attachment_json").ifBlank { "[]" }) }.getOrDefault(JSONArray())
         val attachments = buildList {
             for (i in 0 until attachmentRows.length()) {
                 val item = attachmentRows.optJSONObject(i) ?: continue
-                add(MailAttachment(item.optString("id"), item.optString("name"), item.optString("contentType"), item.optLong("size")))
+                add(MailAttachment(jsonText(item, "id"), jsonText(item, "name"), jsonText(item, "contentType"), item.optLong("size")))
             }
         }
         val previewText = body.replace(Regex("""\s+"""), " ").trim().take(180)
-        messagesById[messageId] = MailMessage(sender, from, to, formatMailDate(rawDate),
+        val message = MailMessage(sender, from, to, formatMailDate(rawDate),
             previewText, body, Color(0xFF756D18),
             rfcMessageId = messageId.takeIf { it.isNotBlank() }, attachments = attachments,
             toRecipients = toRecipients, ccRecipients = ccRecipients,
             bodyHtml = bodyHtml.takeIf { it.isNotBlank() }, replyToRecipients = replyToRecipients,
             bodyIncludesQuote = bodyIncludesQuote, attributionDate = formatAttributionDate(rawDate))
-    }
-    val rowByMessageId = parsedRows.mapIndexed { index, row -> messageKey(row, index) to row }.toMap()
-    fun buildQuote(messageId: String, visited: Set<String> = emptySet(), depth: Int = 0): QuoteNode? {
-        if (messageId.isBlank() || messageId in visited || depth >= 8) return null
-        val message = messagesById[messageId] ?: return null
-        val row = rowByMessageId[messageId] ?: return null
-        val headers = runCatching { JSONObject(row.optString("headers_json", "{}")) }.getOrDefault(JSONObject())
-        val references = headers.optJSONArray("references") ?: JSONArray()
-        val parentId = headers.optString("inReplyTo").ifBlank {
-            if (references.length() > 0) references.optString(references.length() - 1) else ""
+        if (dbId.isNotBlank()) {
+            messagesByRowId[dbId] = message
+            rowByDbId[dbId] = row
         }
-        val previous = buildQuote(parentId, visited + messageId, depth + 1)
+        if (messageId.isNotBlank()) rowByRfcId[canonicalMessageId(messageId)] = row
+    }
+
+    fun parentRow(row: JSONObject): JSONObject? {
+        val directParentId = jsonText(row, "parent_message_id")
+        if (directParentId.isNotBlank()) rowByDbId[directParentId]?.let { return it }
+
+        val headers = runCatching { JSONObject(jsonText(row, "headers_json").ifBlank { "{}" }) }.getOrDefault(JSONObject())
+        val inReplyTo = jsonText(row, "in_reply_to").ifBlank { jsonText(headers, "inReplyTo") }
+        if (inReplyTo.isNotBlank()) {
+            rowByRfcId[canonicalMessageId(inReplyTo)]?.let { return it }
+        }
+
+        val references = jsonArrayStrings(jsonText(row, "references_json"))
+            .ifEmpty { jsonArrayStrings(jsonText(headers, "references")) }
+        return references.asReversed().firstNotNullOfOrNull { reference ->
+            rowByRfcId[canonicalMessageId(reference)]
+        }
+    }
+
+    fun buildQuote(row: JSONObject, visited: Set<String> = emptySet(), depth: Int = 0): QuoteNode? {
+        val dbId = jsonText(row, "id")
+        if (dbId.isBlank() || dbId in visited || depth >= 8) return null
+        val message = messagesByRowId[dbId] ?: return null
+        val previous = parentRow(row)?.let { buildQuote(it, visited + dbId, depth + 1) }
         return QuoteNode(message, previous)
     }
-    val messages = parsedRows.mapIndexedNotNull { index, row ->
-        val headers = runCatching { JSONObject(row.optString("headers_json", "{}")) }.getOrDefault(JSONObject())
-        val messageId = messageKey(row, index)
-        val references = headers.optJSONArray("references") ?: JSONArray()
-        val parentId = headers.optString("inReplyTo").ifBlank {
-            if (references.length() > 0) references.optString(references.length() - 1) else ""
-        }
-        messagesById[messageId]?.copy(quoted = buildQuote(parentId))
+
+    val messages = parsedRows.mapNotNull { row ->
+        val dbId = jsonText(row, "id")
+        val message = messagesByRowId[dbId] ?: return@mapNotNull null
+        message.copy(quoted = parentRow(row)?.let { buildQuote(it) })
     }
     val first = messages.firstOrNull()
     val latest = messages.lastOrNull()
+    val threadDate = jsonText(thread, "last_message_at")
+        .ifBlank { parsedRows.lastOrNull()?.let { jsonText(it, "sent_at").ifBlank { jsonText(it, "received_at") } }.orEmpty() }
     return MailThread(
-        thread.optString("subject").ifBlank { "(no subject)" },
+        jsonText(thread, "subject").ifBlank { "(no subject)" },
         latest?.sender ?: first?.sender ?: "Unknown sender",
-        formatMailDate(thread.optString("last_message_at")),
-        thread.optString("snippet"),
+        formatMailDate(threadDate),
+        jsonText(thread, "snippet"),
         Color(0xFF756D18),
         unread = thread.optInt("is_read") == 0,
         starred = thread.optInt("is_starred") == 1,
         important = thread.optInt("is_important") == 1,
         messages = messages,
-        id = thread.optString("id"),
+        id = jsonText(thread, "id"),
         archived = thread.optInt("is_archived") == 1
     )
 }
