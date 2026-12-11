@@ -1051,7 +1051,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     const mailboxId = url.searchParams.get("mailboxId") || "";
     const thread = await env.DB.prepare("SELECT * FROM threads WHERE id=? AND user_id=? AND (?='' OR mailbox_id=?)").bind(threadId, userId, mailboxId, mailboxId).first();
     if (!thread) return fail("Thread not found", 404);
-    const messages = await env.DB.prepare("SELECT id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,received_at,sent_at,is_read,headers_json,attachment_json,provider_message_id FROM messages WHERE thread_id=? AND user_id=? ORDER BY COALESCE(sent_at,received_at)")
+    const messages = await env.DB.prepare("SELECT id,from_name,from_email,to_json,cc_json,bcc_json,subject,body_text,body_html,received_at,sent_at,is_read,headers_json,attachment_json,provider_message_id,message_id,in_reply_to,references_json,parent_message_id FROM messages WHERE thread_id=? AND user_id=? ORDER BY COALESCE(sent_at,received_at)")
       .bind(threadId, userId).all<Record<string, unknown> & {headers_json: string | null}>();
     return json({ thread, messages: messages.results.map(message => ({
       ...message,
