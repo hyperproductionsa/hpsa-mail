@@ -3238,7 +3238,7 @@ private fun NestedQuote(node: QuoteNode, depth: Int = 0, compose: Boolean = fals
                 if (!node.message.bodyHtml.isNullOrBlank()) {
                     EmailHtmlBody(node.message.bodyHtml, MaterialTheme.colorScheme.background == Color.Black, compose, quoteControls = false)
                 } else {
-                    PlainMessageBody(node.message.body, MaterialTheme.colorScheme.onSurfaceVariant, compose, quoteControls = false)
+                    PlainMessageBody(node.message.body, MaterialTheme.colorScheme.onSurface, compose, quoteControls = false)
                 }
                 if (!node.message.bodyIncludesQuote) node.previous?.let { NestedQuote(it, depth + 1, compose) }
             }
