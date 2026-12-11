@@ -1318,7 +1318,7 @@
     details.setAttribute('data-hpsa-trimmed-quote', 'true');
     const summary = root.ownerDocument.createElement('summary');
     summary.setAttribute('aria-label', 'Show quoted text');
-    summary.textContent = '…';
+    summary.textContent = 'Show quoted text';
     parts[0].before(details);
     details.append(summary, ...parts);
   }
@@ -1844,7 +1844,7 @@
       const fromEmail = message.from_email
         ? `${fromName ? ", " : ""}&lt;<a href="mailto:${esc(message.from_email)}">${esc(message.from_email)}</a>&gt;`
         : "";
-      const quoted = `<br><details data-hpsa-trimmed-quote="true"><summary aria-label="Show quoted text">…</summary><div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">On ${esc(formatFullDate(message.sent_at || message.received_at))} ${esc(fromName)}${fromEmail} wrote:<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:9px;border-left:1px solid #9aa0a6;color:#a4a49b">${sanitizeEmailHtml(message.body_html || plainTextAsEmailHtml(message.body_text || ""), false, false)}</blockquote></div></details>`;
+      const quoted = `<br><details data-hpsa-trimmed-quote="true"><summary aria-label="Show quoted text">Show quoted text</summary><div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">On ${esc(formatFullDate(message.sent_at || message.received_at))} ${esc(fromName)}${fromEmail} wrote:<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:9px;border-left:1px solid #9aa0a6;color:#a4a49b">${sanitizeEmailHtml(message.body_html || plainTextAsEmailHtml(message.body_text || ""), false, false)}</blockquote></div></details>`;
       $("#composeEditor").innerHTML = quoted;
     } else if (mode === "forward" && message && thread) {
       $("#composeTitle").textContent = "Forward";
