@@ -2264,8 +2264,8 @@ private fun emailHtmlDocument(source: String, dark: Boolean, compose: Boolean = 
     val scriptNonce = java.util.UUID.randomUUID().toString().replace("-", "")
     val contentSecurityPolicy = "default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; script-src 'nonce-$scriptNonce'"
     return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="$colorScheme"><meta http-equiv="Content-Security-Policy" content="$contentSecurityPolicy"><style>
-        html,body{min-height:100%;margin:0;background:transparent!important;color:$foreground;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;color-scheme:$colorScheme}
-        body{padding:12px;overflow-x:auto}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere;word-break:break-word}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+        html,body{width:100%;min-width:0;min-height:100%;margin:0;background:transparent!important;color:$foreground;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;color-scheme:$colorScheme;overflow-x:hidden}
+        body{width:100%;min-width:0;padding:12px;overflow-x:hidden}#hpsa-email-root{display:block;width:100%;min-width:0;max-width:100%;overflow-wrap:anywhere}*,*::before,*::after{box-sizing:border-box;max-width:100%;min-width:0}img,video,svg{max-width:100%!important;height:auto!important}table{width:100%!important;max-width:100%!important;min-width:0!important;table-layout:fixed!important;border-collapse:collapse}td,th{min-width:0!important;max-width:100%!important;overflow-wrap:anywhere;word-break:break-word}pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}[width]{max-width:100%!important}
         a{overflow-wrap:anywhere}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}blockquote{max-width:100%;margin-left:0!important;padding-left:9px!important;border-left:1px solid #9aa0a6!important;overflow-wrap:anywhere}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:${if (emailDark) "#c4c7c5" else "#444746"};font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}.hpsa-quote-toggle[data-compose="true"]{padding:1px 8px}.hpsa-quoted-content[hidden]{display:none!important}
     </style></head><body><div id="hpsa-email-root">$quotesCollapsed</div><script nonce="$scriptNonce">$enhancementScript</script></body></html>"""
 }
@@ -2298,6 +2298,9 @@ private fun EmailHtmlBody(html: String, dark: Boolean, compose: Boolean = false,
                 // The only executable script is our nonce-protected viewer helper;
                 // message-provided scripts are removed by sanitizeEmailFragment.
                 settings.javaScriptEnabled = true
+                settings.useWideViewPort = true
+                settings.loadWithOverviewMode = false
+                settings.textZoom = 100
                 addJavascriptInterface(object {
                     @android.webkit.JavascriptInterface
                     fun onContentHeightChanged(cssHeight: Float) {
