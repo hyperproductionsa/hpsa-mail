@@ -2283,8 +2283,11 @@ private fun openEmailLink(context: android.content.Context, value: String): Bool
 @Composable
 private fun EmailHtmlBody(html: String, dark: Boolean, compose: Boolean = false, quoteControls: Boolean = true) {
     val document = remember(html, dark, compose, quoteControls) { emailHtmlDocument(html, dark, compose, quoteControls) }
+    // Compose must own the WebView's measured height. Updating only the native
+    // LayoutParams can leave AndroidView measured at its original 120dp height.
+    val contentHeightDp = remember(document) { mutableIntStateOf(120) }
     AndroidView(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
+        modifier = Modifier.fillMaxWidth().height(contentHeightDp.intValue.dp),
         factory = { context ->
             WebView(context).apply {
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
@@ -2299,15 +2302,12 @@ private fun EmailHtmlBody(html: String, dark: Boolean, compose: Boolean = false,
                     @android.webkit.JavascriptInterface
                     fun onContentHeightChanged(cssHeight: Float) {
                         post {
-                            val targetHeight = (cssHeight * resources.displayMetrics.density)
-                                .toInt().coerceAtLeast((120 * resources.displayMetrics.density).toInt())
-                            val params = layoutParams ?: android.view.ViewGroup.LayoutParams(
-                                android.view.ViewGroup.LayoutParams.MATCH_PARENT, targetHeight
-                            )
-                            if (params.height != targetHeight) {
-                                params.height = targetHeight
-                                layoutParams = params
-                                requestLayout()
+                            if (!cssHeight.isFinite() || cssHeight <= 0f) return@post
+                            // With the device-width viewport, WebView CSS pixels map to dp.
+                            // Updating Compose state forces AndroidView to be remeasured.
+                            val targetHeightDp = cssHeight.toInt().coerceIn(120, 100000)
+                            if (contentHeightDp.intValue != targetHeightDp) {
+                                contentHeightDp.intValue = targetHeightDp
                             }
                         }
                     }
