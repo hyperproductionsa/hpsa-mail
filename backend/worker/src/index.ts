@@ -1,5 +1,6 @@
 import PostalMime from "postal-mime";
 import { WorkerMailer } from "@workermailer/smtp";
+import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 
 export interface Env {
   DB: D1Database;
@@ -12,6 +13,7 @@ export interface Env {
   APP_ORIGIN?: string;
   ASSETS: Fetcher;
   AI: Ai;
+  ARCHIVE_REBUILD: Workflow<ArchiveWorkflowParams>;
   FIREBASE_PROJECT_ID?: string;
   FIREBASE_CLIENT_EMAIL?: string;
   FIREBASE_PRIVATE_KEY?: string;
@@ -950,53 +952,48 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (owner?.email?.toLowerCase() !== "contact@hyperproduction.co.za") {
       return fail("Archive rebuild is restricted to the primary account", 403);
     }
-    if (method === "GET") return json(await archiveRebuildStatus(env, userId));
-
-    const input = await body<{action?:string;limit?:number}>(request);
-    if (input.action === "start" || input.action === "retry_failed") {
-      const condition = input.action === "retry_failed" ? "ingestion_status='failed'" : "1=1";
-      await env.DB.prepare("UPDATE messages SET ingestion_status='pending' WHERE user_id=? AND raw_object_key IS NOT NULL AND " + condition)
-        .bind(userId).run();
-      await env.DB.prepare("UPDATE ingestion_jobs SET status='pending',next_attempt_at=NULL,last_error=NULL,updated_at=? WHERE user_id=? AND " + (input.action === "retry_failed" ? "status='failed'" : "1=1"))
-        .bind(new Date().toISOString(), userId).run();
-      return json({ ...(await archiveRebuildStatus(env, userId)), started: true });
+    if (method === "GET") {
+      const stats = await archiveRebuildStatus(env, userId);
+      const run = await env.DB.prepare(
+        "SELECT id,workflow_instance_id,status,started_at,finished_at,last_error FROM archive_rebuild_runs WHERE user_id=? ORDER BY created_at DESC LIMIT 1"
+      ).bind(userId).first<{id:string;workflow_instance_id:string|null;status:string;started_at:string;finished_at:string|null;last_error:string|null}>();
+      return json({ ...stats, workflow: run || null });
     }
-    if (input.action !== "run") return fail("Use start, run or retry_failed", 400);
 
-    const limit = Math.min(Math.max(Number(input.limit || 4), 1), 6);
-    const pending = await env.DB.prepare(
-      "SELECT id FROM messages WHERE user_id=? AND raw_object_key IS NOT NULL " +
-      "AND ingestion_status IN ('stored','pending','retry','processing') " +
-      "ORDER BY COALESCE(received_at,sent_at,created_at),id LIMIT ?"
-    ).bind(userId, limit).all<{id:string}>();
-    let processed = 0;
-    let failedThisBatch = 0;
-    for (const item of pending.results || []) {
-      const now = new Date().toISOString();
-      await env.DB.prepare("UPDATE messages SET ingestion_status='processing' WHERE id=? AND user_id=?")
-        .bind(item.id, userId).run();
-      try {
-        await rebuildArchivedMessage(env, userId, item.id);
-        processed++;
-      } catch (error) {
-        failedThisBatch++;
-        const message = (error instanceof Error ? error.message : "Archive rebuild failed").slice(0, 1000);
-        const row = await env.DB.prepare("SELECT mailbox_id,raw_object_key,message_id FROM messages WHERE id=? AND user_id=?")
-          .bind(item.id, userId).first<{mailbox_id:string;raw_object_key:string|null;message_id:string|null}>();
-        await env.DB.prepare("UPDATE messages SET ingestion_status='failed' WHERE id=? AND user_id=?")
-          .bind(item.id, userId).run();
-        if (row?.mailbox_id && row.raw_object_key) {
-          await env.DB.prepare(
-            "INSERT INTO ingestion_jobs (id,user_id,mailbox_id,raw_object_key,rfc_message_id,status,attempt_count,last_error,created_at,updated_at) " +
-            "VALUES (?,?,?,?,?,'failed',1,?,?,?) ON CONFLICT(id) DO UPDATE SET status='failed'," +
-            "attempt_count=ingestion_jobs.attempt_count+1,last_error=excluded.last_error,updated_at=excluded.updated_at"
-          ).bind(item.id,userId,row.mailbox_id,row.raw_object_key,row.message_id,message,now,now).run();
-        }
-        console.error(JSON.stringify({event:"archive_rebuild_message_failed",messageId:item.id,error:message}));
-      }
+    const input = await body<{action?:string}>(request);
+    if (input.action !== "start" && input.action !== "retry_failed") {
+      return fail("Use start or retry_failed", 400);
     }
-    const status = await archiveRebuildStatus(env, userId);
-    return json({ ...status, processed, failedThisBatch, hasMore: status.remaining > 0 });
+    const active = await env.DB.prepare(
+      "SELECT id,workflow_instance_id,status FROM archive_rebuild_runs WHERE user_id=? AND status IN ('queued','running') ORDER BY created_at DESC LIMIT 1"
+    ).bind(userId).first<{id:string;workflow_instance_id:string|null;status:string}>();
+    if (active) return json({ ...(await archiveRebuildStatus(env,userId)), workflow:active, alreadyRunning:true });
+
+    const condition = input.action === "retry_failed" ? "ingestion_status='failed'" : "1=1";
+    await env.DB.prepare(
+      "UPDATE messages SET ingestion_status='pending' WHERE user_id=? AND raw_object_key IS NOT NULL AND " + condition
+    ).bind(userId).run();
+    await env.DB.prepare(
+      "UPDATE ingestion_jobs SET status='pending',next_attempt_at=NULL,last_error=NULL,updated_at=? WHERE user_id=? AND " +
+      (input.action === "retry_failed" ? "status='failed'" : "1=1")
+    ).bind(new Date().toISOString(), userId).run();
+
+    const runId = "archive-" + id();
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      "INSERT INTO archive_rebuild_runs (id,user_id,workflow_instance_id,status,started_at,created_at,updated_at) VALUES (?,?,?,'queued',?,?,?)"
+    ).bind(runId,userId,runId,now,now,now).run();
+    try {
+      await env.ARCHIVE_REBUILD.create({ id:runId, params:{ userId, runId } });
+      await env.DB.prepare("UPDATE archive_rebuild_runs SET status='running',updated_at=? WHERE id=? AND user_id=?")
+        .bind(new Date().toISOString(),runId,userId).run();
+    } catch (error) {
+      const message = (error instanceof Error ? error.message : "Could not start archive workflow").slice(0,1000);
+      await env.DB.prepare("UPDATE archive_rebuild_runs SET status='failed',last_error=?,finished_at=?,updated_at=? WHERE id=? AND user_id=?")
+        .bind(message,new Date().toISOString(),new Date().toISOString(),runId,userId).run();
+      throw error;
+    }
+    return json({ ...(await archiveRebuildStatus(env,userId)), workflow:{id:runId,workflow_instance_id:runId,status:"running"}, started:true },202);
   }
 
   if (method === "GET" && path === "/api/me") {
@@ -1442,6 +1439,73 @@ function extractEmailAddresses(value: unknown): string[] {
   return list
     .map((item: any) => typeof item === "string" ? item : item?.address)
     .filter((address: unknown): address is string => typeof address === "string" && address.length > 0);
+}
+
+
+type ArchiveWorkflowParams = { userId: string; runId: string };
+
+export class ArchiveRebuildWorkflow extends WorkflowEntrypoint<Env, ArchiveWorkflowParams> {
+  async run(event: WorkflowEvent<ArchiveWorkflowParams>, step: WorkflowStep): Promise<{processed:number;failed:number}> {
+    const { userId, runId } = event.payload;
+    let processed = 0;
+    let failed = 0;
+    let batchNumber = 0;
+    const env = this.env;
+
+    await step.do("mark-archive-run-running", async () => {
+      await env.DB.prepare("UPDATE archive_rebuild_runs SET status='running',updated_at=? WHERE id=? AND user_id=?")
+        .bind(new Date().toISOString(),runId,userId).run();
+      return { runId };
+    });
+
+    while (true) {
+      const pending = await step.do("load-archive-batch-" + batchNumber, async () => {
+        const rows = await env.DB.prepare(
+          "SELECT id FROM messages WHERE user_id=? AND raw_object_key IS NOT NULL AND ingestion_status IN ('stored','pending','retry','processing') " +
+          "ORDER BY COALESCE(received_at,sent_at,created_at),id LIMIT 8"
+        ).bind(userId).all<{id:string}>();
+        return (rows.results || []).map(row => row.id);
+      });
+      if (!pending.length) break;
+
+      for (const messageId of pending) {
+        try {
+          await step.do("rebuild-message-" + messageId, { retries:{limit:4,delay:"10 seconds",backoff:"exponential"}, timeout:"10 minutes" }, async () => {
+            await env.DB.prepare("UPDATE messages SET ingestion_status='processing' WHERE id=? AND user_id=?")
+              .bind(messageId,userId).run();
+            await rebuildArchivedMessage(env,userId,messageId);
+            return { messageId, status:"complete" };
+          });
+          processed++;
+        } catch (error) {
+          failed++;
+          const now = new Date().toISOString();
+          const message = (error instanceof Error ? error.message : "Archive rebuild failed").slice(0,1000);
+          const row = await env.DB.prepare("SELECT mailbox_id,raw_object_key,message_id FROM messages WHERE id=? AND user_id=?")
+            .bind(messageId,userId).first<{mailbox_id:string;raw_object_key:string|null;message_id:string|null}>();
+          await env.DB.prepare("UPDATE messages SET ingestion_status='failed' WHERE id=? AND user_id=?")
+            .bind(messageId,userId).run();
+          if (row?.mailbox_id && row.raw_object_key) {
+            await env.DB.prepare(
+              "INSERT INTO ingestion_jobs (id,user_id,mailbox_id,raw_object_key,rfc_message_id,status,attempt_count,last_error,created_at,updated_at) " +
+              "VALUES (?,?,?,?,?,'failed',1,?,?,?) ON CONFLICT(id) DO UPDATE SET status='failed',attempt_count=ingestion_jobs.attempt_count+1,last_error=excluded.last_error,updated_at=excluded.updated_at"
+            ).bind(messageId,userId,row.mailbox_id,row.raw_object_key,row.message_id,message,now,now).run();
+          }
+          console.error(JSON.stringify({event:"archive_rebuild_message_failed",messageId,error:message,runId}));
+        }
+      }
+      batchNumber++;
+    }
+
+    const stats = await archiveRebuildStatus(env,userId);
+    const finalStatus = stats.failed > 0 ? "completed_with_errors" : "completed";
+    await step.do("finalize-archive-run", async () => {
+      await env.DB.prepare("UPDATE archive_rebuild_runs SET status=?,finished_at=?,last_error=?,updated_at=? WHERE id=? AND user_id=?")
+        .bind(finalStatus,new Date().toISOString(),stats.failed ? String(stats.failed)+" message(s) failed" : null,new Date().toISOString(),runId,userId).run();
+      return { finalStatus };
+    });
+    return { processed, failed };
+  }
 }
 
 export default {
