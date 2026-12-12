@@ -747,6 +747,7 @@ input[type="checkbox"] {
   border-radius: 12px;
   overflow: hidden;
   visibility: hidden;
+  background: var(--surface);
 }
 
 .hpsa-row-wrap[data-swipe="right"] .row-swipe-bg,
