@@ -573,7 +573,7 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
               }
               darkModeApplied = shouldDarken;
             };
-            if (dark && !compose) window.hpsaSetEmailDarkMode(true);
+            if (dark) window.hpsaSetEmailDarkMode(true);
           }
           var rootEl = document.getElementById('hpsa-email-root') || document.body;
           attachGmailQuoteToggles(rootEl, $compose, $darkMode);
