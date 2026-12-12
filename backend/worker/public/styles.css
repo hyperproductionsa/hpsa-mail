@@ -749,7 +749,8 @@ input[type="checkbox"] {
   visibility: hidden;
 }
 
-.hpsa-row-wrap[data-swipe] .row-swipe-bg,
+.hpsa-row-wrap[data-swipe="right"] .row-swipe-bg,
+.hpsa-row-wrap[data-swipe="left"] .row-swipe-bg,
 .hpsa-row-wrap.swipe-active .row-swipe-bg {
   visibility: visible;
 }

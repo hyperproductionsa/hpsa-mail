@@ -1035,7 +1035,7 @@
   function closeSwipeWrap(wrap) {
     const row = wrap.querySelector(".hpsa-row");
     if (row) row.style.transform = "";
-    wrap.dataset.swipe = "";
+    delete wrap.dataset.swipe;
     wrap.classList.remove("swipe-active");
   }
 
@@ -1418,7 +1418,9 @@
           else if (off < -SWIPE_MAX) off = -SWIPE_MAX + (off + SWIPE_MAX) * 0.35;
           off = Math.max(-SWIPE_MAX, Math.min(SWIPE_MAX, off));
           row.style.transform = off ? "translateX(" + off + "px)" : "";
-          wrap.dataset.swipe = off > 24 ? "right" : off < -24 ? "left" : "";
+          if (off > 24) wrap.dataset.swipe = "right";
+          else if (off < -24) wrap.dataset.swipe = "left";
+          else delete wrap.dataset.swipe;
         }, { passive: true });
 
         const endSwipe = () => {
@@ -1432,7 +1434,9 @@
           if (off > SWIPE_MAX / 2) target = SWIPE_MAX;
           else if (off < -SWIPE_MAX / 2) target = -SWIPE_MAX;
           row.style.transform = target ? "translateX(" + target + "px)" : "";
-          wrap.dataset.swipe = target === SWIPE_MAX ? "right" : target === -SWIPE_MAX ? "left" : "";
+          if (target === SWIPE_MAX) wrap.dataset.swipe = "right";
+          else if (target === -SWIPE_MAX) wrap.dataset.swipe = "left";
+          else delete wrap.dataset.swipe;
           if (target !== 0) {
             $$(".hpsa-row-wrap", host).forEach((other) => {
               if (other !== wrap) closeSwipeWrap(other);
