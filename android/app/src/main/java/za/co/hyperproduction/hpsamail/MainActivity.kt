@@ -410,10 +410,30 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
               var r = Number(match[1]), g = Number(match[2]), b = Number(match[3]);
               return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 >= 0.8;
             };
+            var textLuminance = function(color) {
+              var match = color && color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+              if (!match) return 1;
+              var r = Number(match[1]), g = Number(match[2]), b = Number(match[3]);
+              return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+            };
+            var hasBackground = function(el) {
+              var node = el;
+              while (node && node !== rootEl.ownerDocument.body) {
+                var bg = getComputedStyle(node).backgroundColor;
+                if (bg && bg !== 'transparent' && !/rgba\([^)]*,\s*0(?:\.0+)?\)$/.test(bg)) return true;
+                node = node.parentElement;
+              }
+              return false;
+            };
             Array.prototype.forEach.call(rootEl.querySelectorAll('*'), function(el) {
               var style = getComputedStyle(el), parent = el.parentElement;
               if (!parent || !isLightSurface(style.backgroundColor) || el.style.getPropertyValue('color')) return;
               if (style.color === getComputedStyle(parent).color) el.classList.add('hpsa-light-bg-default-text');
+            });
+            Array.prototype.forEach.call(rootEl.querySelectorAll('*'), function(el) {
+              if (el.tagName === 'A' || el.classList.contains('hpsa-light-bg-default-text')) return;
+              if (textLuminance(getComputedStyle(el).color) >= 0.5) return;
+              if (!hasBackground(el)) el.classList.add('hpsa-no-bg-light-text');
             });
             Array.prototype.forEach.call(rootEl.querySelectorAll('img'), function(image) {
               var source = (image.getAttribute('src') || image.getAttribute('data-src') || '').toLowerCase();
@@ -537,6 +557,7 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
               else {
                 Array.prototype.forEach.call(rootEl.querySelectorAll('img.email-dark-logo'), function(image) { image.classList.remove('email-dark-logo'); });
                 Array.prototype.forEach.call(rootEl.querySelectorAll('.hpsa-light-bg-default-text'), function(el) { el.classList.remove('hpsa-light-bg-default-text'); });
+                Array.prototype.forEach.call(rootEl.querySelectorAll('.hpsa-no-bg-light-text'), function(el) { el.classList.remove('hpsa-no-bg-light-text'); });
               }
               darkModeApplied = shouldDarken;
             };
@@ -2313,8 +2334,8 @@ private fun emailHtmlDocument(source: String, dark: Boolean, compose: Boolean = 
     val contentSecurityPolicy = "default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; script-src 'nonce-$scriptNonce'"
     return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="$colorScheme"><meta http-equiv="Content-Security-Policy" content="$contentSecurityPolicy"><style>
         html,body{width:100%;min-width:0;min-height:100%;margin:0;background:transparent!important;color:$foreground;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;color-scheme:$colorScheme;overflow-x:hidden}
-        body{width:100%;min-width:0;padding:12px;overflow-x:hidden}#hpsa-email-root{display:block;width:100%;min-width:0;max-width:100%;overflow-wrap:anywhere}*,*::before,*::after{box-sizing:border-box;max-width:100%;min-width:0}img,video,svg{max-width:100%!important;height:auto!important}table{width:100%!important;max-width:100%!important;min-width:0!important;table-layout:fixed!important;border-collapse:collapse}td,th{min-width:0!important;max-width:100%!important;overflow-wrap:anywhere;word-break:break-word}pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}[width]{max-width:100%!important}
-        a{overflow-wrap:anywhere}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}blockquote{max-width:100%;margin-left:0!important;padding-left:9px!important;border-left:1px solid #9aa0a6!important;overflow-wrap:anywhere}.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote,.gmail_quote_container *,.hpsa-quote-container *,.gmail_quote *,.yahoo_quoted *,.protonmail_quote *,blockquote *{font-size:inherit!important}.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote,.gmail_quote_container *,.hpsa-quote-container *,.gmail_quote *,.yahoo_quoted *,.protonmail_quote *,blockquote *{color:inherit!important}.gmail_quote_container a,.hpsa-quote-container a,.gmail_quote a,.yahoo_quoted a,.protonmail_quote a,blockquote a{color:${if (emailDark) "#8ab4f8" else "#1a73e8"}!important}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:${if (emailDark) "#c4c7c5" else "#444746"};font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}.hpsa-quote-toggle[data-compose="true"]{padding:1px 8px}.hpsa-quote-toggle[data-compose="false"]{display:block;width:100%;margin:4px 0;padding:0;border:0;border-radius:0;background:transparent;color:${if (emailDark) "#8ab4f8" else "#1a73e8"};font-size:13px;line-height:1.5;text-align:left;cursor:pointer}.hpsa-quoted-content[hidden],[hidden]{display:none!important}${if (compose) "#hpsa-email-root{font-size:16px!important}#hpsa-email-root *{font-size:inherit!important}" else ""}
+        body{width:100%;min-width:0;padding:12px;overflow-x:hidden}#hpsa-email-root{display:block;width:100%;min-width:0;max-width:100%;overflow-wrap:anywhere}*,*::before,*::after{box-sizing:border-box;max-width:100%;min-width:0}img,video,svg{max-width:100%!important;height:auto!important}table{max-width:100%!important;min-width:0!important;border-collapse:collapse}td,th{min-width:0!important;max-width:100%!important;overflow-wrap:anywhere;word-break:break-word}pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}[width]{max-width:100%!important}
+        a{overflow-wrap:anywhere}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}#hpsa-email-root[data-theme="dark"] .hpsa-no-bg-light-text{color:#e3e3e3!important}blockquote{max-width:100%;margin-left:0!important;padding-left:9px!important;border-left:1px solid #9aa0a6!important;overflow-wrap:anywhere}.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote,.gmail_quote_container *,.hpsa-quote-container *,.gmail_quote *,.yahoo_quoted *,.protonmail_quote *,blockquote *{font-size:inherit!important}.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote,.gmail_quote_container *,.hpsa-quote-container *,.gmail_quote *,.yahoo_quoted *,.protonmail_quote *,blockquote *{color:inherit!important}.gmail_quote_container a,.hpsa-quote-container a,.gmail_quote a,.yahoo_quoted a,.protonmail_quote a,blockquote a{color:${if (emailDark) "#8ab4f8" else "#1a73e8"}!important}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:${if (emailDark) "#c4c7c5" else "#444746"};font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}.hpsa-quote-toggle[data-compose="true"]{padding:1px 8px}.hpsa-quote-toggle[data-compose="false"]{display:block;width:100%;margin:4px 0;padding:0;border:0;border-radius:0;background:transparent;color:${if (emailDark) "#8ab4f8" else "#1a73e8"};font-size:13px;line-height:1.5;text-align:left;cursor:pointer}.hpsa-quoted-content[hidden],[hidden]{display:none!important}${if (compose) "#hpsa-email-root{font-size:16px!important}#hpsa-email-root *{font-size:inherit!important}" else ""}
     </style></head><body><div id="hpsa-email-root">$quotesCollapsed</div><script nonce="$scriptNonce">$enhancementScript</script></body></html>"""
 }
 
