@@ -145,7 +145,8 @@
       expand: '<svg viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
       delete: '<svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
       markunread: '<svg viewBox="0 0 24 24"><path d="M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z"/><path d="m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10"/></svg>',
-      snooze: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>'
+      snooze: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
+      reaction: '<svg viewBox="0 0 24 24"><path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm3.5-9c.83 0 1.5-.67 1.5-1.5S16.33 8 15.5 8 14 8.67 14 9.5s.67 1.5 1.5 1.5zm-7 0c.83 0 1.5-.67 1.5-1.5S9.33 8 8.5 8 7 8.67 7 9.5 7.67 11 8.5 11zm3.5 6.5c2.33 0 4.31-1.46 5.11-3.5H6.89c.8 2.04 2.78 3.5 5.11 3.5z"/></svg>'
     };
     return icons[name] || "";
   };
@@ -1731,7 +1732,13 @@
       const bccList = parseJson(msg.bcc_json, []);
       const msgHeaders = parseJson(msg.headers_json, {});
       const plainParts = splitQuotedPlainText(msg.body_text || "");
-      const snippetPreview = (msg.body_text || "").replace(/\s+/g, " ").trim().slice(0, 120) || "Click to expand message";
+      const snippetPreview = (() => {
+        let text = (msg.body_text || "").replace(/\s+/g, " ").trim();
+        // Remove quoted content for cleaner preview
+        const quoteIndex = text.indexOf(">");
+        if (quoteIndex > 0) text = text.substring(0, quoteIndex);
+        return text.slice(0, 120) || "Click to expand message";
+      })();
 
       const msgHeader = document.createElement("div");
       msgHeader.className = "msg-header";
@@ -1755,7 +1762,82 @@
         else state.expandedMessageIndexes.add(index);
         renderThread(data);
       });
-      card.append(msgHeader);
+
+      // Per-message action buttons (Gmail-style)
+      const msgActionsHeader = document.createElement("div");
+      msgActionsHeader.className = "msg-actions-header";
+      
+      const reactionBtn = document.createElement("button");
+      reactionBtn.type = "button";
+      reactionBtn.className = "msg-action-btn";
+      reactionBtn.title = "Add reaction";
+      reactionBtn.innerHTML = svgIcon("reaction");
+      reactionBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        // Reaction functionality - for now just toggle a simple reaction
+        const reactions = msg.reactions || [];
+        const hasThumbsUp = reactions.includes("👍");
+        if (hasThumbsUp) {
+          msg.reactions = reactions.filter(r => r !== "👍");
+        } else {
+          msg.reactions = [...reactions, "👍"];
+        }
+        renderThread(data);
+      });
+      
+      const replyBtn = document.createElement("button");
+      replyBtn.type = "button";
+      replyBtn.className = "msg-action-btn";
+      replyBtn.title = "Reply";
+      replyBtn.innerHTML = svgIcon("reply");
+      replyBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openCompose({ mode: "reply", message: msg, thread });
+      });
+      
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "msg-action-btn";
+      moreBtn.title = "More";
+      moreBtn.innerHTML = svgIcon("more");
+      moreBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        // Show context menu with more options
+        const menu = document.createElement("div");
+        menu.className = "msg-context-menu";
+        const options = [
+          { label: "Forward", icon: "forward", action: () => openCompose({ mode: "forward", message: msg, thread }) },
+          { label: "Mark as unread", icon: "unread", action: () => patchMessageRead(msg.id, false) },
+          { label: "Star", icon: "star", action: () => patchMessageStar(msg.id, !msg.is_starred) }
+        ];
+        options.forEach(opt => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "msg-context-item";
+          btn.innerHTML = `${svgIcon(opt.icon)}<span>${opt.label}</span>`;
+          btn.addEventListener("click", () => {
+            document.body.removeChild(menu);
+            opt.action();
+          });
+          menu.append(btn);
+        });
+        document.body.append(menu);
+        const rect = moreBtn.getBoundingClientRect();
+        menu.style.top = rect.bottom + "px";
+        menu.style.left = rect.left + "px";
+        // Close menu when clicking outside
+        setTimeout(() => {
+          document.addEventListener("click", function closeMenu(e) {
+            if (!menu.contains(e.target)) {
+              document.body.removeChild(menu);
+              document.removeEventListener("click", closeMenu);
+            }
+          });
+        }, 0);
+      });
+      
+      msgActionsHeader.append(reactionBtn, replyBtn, moreBtn);
+      card.append(msgHeader, msgActionsHeader);
 
       if (expanded) {
         const bodyWrap = document.createElement("div");
@@ -1847,6 +1929,26 @@
           bodyWrap.append(attWrap);
         }
 
+        // "To" line below message content (Gmail-style)
+        const toLine = document.createElement("div");
+        toLine.className = "msg-to-line";
+        toLine.textContent = "to " + (toList.join(", ") || "you");
+        bodyWrap.append(toLine);
+
+        // Reactions display
+        const reactions = msg.reactions || [];
+        if (reactions.length) {
+          const reactionsEl = document.createElement("div");
+          reactionsEl.className = "msg-reactions";
+          reactions.forEach(reaction => {
+            const reactionEl = document.createElement("span");
+            reactionEl.className = "msg-reaction";
+            reactionEl.textContent = reaction;
+            reactionsEl.append(reactionEl);
+          });
+          bodyWrap.append(reactionsEl);
+        }
+
         const msgActions = document.createElement("div");
         msgActions.className = "msg-actions";
         [
@@ -1871,23 +1973,45 @@
 
     host.append(stack);
 
-    // Sticky bottom action bar
+    // Sticky bottom action bar (Gmail-style)
     if (messages.length) {
       const latest = messages[messages.length - 1];
       const bottomBar = document.createElement("div");
       bottomBar.className = "thread-bottom-bar";
-      [
-        { label: "Reply", icon: "reply", mode: "reply", primary: true },
-        { label: "Reply all", icon: "replyAll", mode: "replyAll", primary: false },
-        { label: "Forward", icon: "forward", mode: "forward", primary: false }
-      ].forEach((act) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = act.primary ? "btn-primary" : "btn-outline";
-        btn.innerHTML = `${svgIcon(act.icon)}<span>${act.label}</span>`;
-        btn.addEventListener("click", () => openCompose({ mode: act.mode, message: latest, thread }));
-        bottomBar.append(btn);
+      
+      // Reply button
+      const replyBtn = document.createElement("button");
+      replyBtn.type = "button";
+      replyBtn.className = "btn-primary";
+      replyBtn.innerHTML = `${svgIcon("reply")}<span>Reply</span>`;
+      replyBtn.addEventListener("click", () => openCompose({ mode: "reply", message: latest, thread }));
+      bottomBar.append(replyBtn);
+      
+      // Forward button
+      const forwardBtn = document.createElement("button");
+      forwardBtn.type = "button";
+      forwardBtn.className = "btn-outline";
+      forwardBtn.innerHTML = `${svgIcon("forward")}<span>Forward</span>`;
+      forwardBtn.addEventListener("click", () => openCompose({ mode: "forward", message: latest, thread }));
+      bottomBar.append(forwardBtn);
+      
+      // Add reaction button
+      const reactionBtn = document.createElement("button");
+      reactionBtn.type = "button";
+      reactionBtn.className = "btn-outline";
+      reactionBtn.innerHTML = `${svgIcon("reaction")}<span>Add reaction</span>`;
+      reactionBtn.addEventListener("click", () => {
+        const reactions = latest.reactions || [];
+        const hasThumbsUp = reactions.includes("👍");
+        if (hasThumbsUp) {
+          latest.reactions = reactions.filter(r => r !== "👍");
+        } else {
+          latest.reactions = [...reactions, "👍"];
+        }
+        renderThread(data);
       });
+      bottomBar.append(reactionBtn);
+      
       host.append(bottomBar);
     }
   }
