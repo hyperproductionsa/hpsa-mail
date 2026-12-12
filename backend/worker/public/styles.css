@@ -666,11 +666,58 @@ input[type="checkbox"] {
   font-size: 12px;
   color: var(--text-secondary);
   font-weight: 500;
+  transition: opacity var(--transition-fast);
+}
+
+.hpsa-row:hover .row-when {
+  opacity: 0;
+  width: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
 }
 
 .hpsa-row.unread .row-when {
   color: var(--accent);
   font-weight: 600;
+}
+
+/* Hover actions (Gmail-style) */
+.row-hover-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+  margin-left: 8px;
+}
+
+.hpsa-row:hover .row-hover-actions {
+  opacity: 1;
+}
+
+.hover-action-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.hover-action-btn:hover {
+  background: var(--surface-variant);
+  color: var(--text);
+}
+
+.hover-action-btn svg {
+  width: 18px;
+  height: 18px;
 }
 
 .empty-state {
@@ -1731,6 +1778,10 @@ iframe.email-html {
   .hpsa-row .row-when {
     order: 3;
     flex-shrink: 0;
+  }
+
+  .hpsa-row .row-hover-actions {
+    display: none;
   }
 
   .row-sender {

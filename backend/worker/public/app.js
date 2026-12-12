@@ -142,7 +142,9 @@
       download: '<svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
       check: '<svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>',
       close: '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>',
-      expand: '<svg viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>'
+      expand: '<svg viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+      delete: '<svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+      markunread: '<svg viewBox="0 0 24 24"><path d="M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z"/><path d="m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10"/></svg>'
     };
     return icons[name] || "";
   };
@@ -1071,7 +1073,69 @@
       when.className = "row-when";
       when.textContent = formatDate(t.last_message_at);
 
-      row.append(checkLabel, starBtn, impBtn, avatar, main, when);
+      // Hover actions (Gmail-style)
+      const hoverActions = document.createElement("div");
+      hoverActions.className = "row-hover-actions";
+
+      const archiveBtn = document.createElement("button");
+      archiveBtn.type = "button";
+      archiveBtn.className = "hover-action-btn";
+      archiveBtn.title = "Archive";
+      archiveBtn.innerHTML = svgIcon("archive");
+      archiveBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        try {
+          await request("/threads/" + encodeURIComponent(t.id), {
+            method: "PATCH",
+            body: JSON.stringify({ isArchived: state.folder !== "archive" })
+          });
+          t.is_archived = state.folder === "archive" ? 0 : 1;
+          loadMessages(false);
+        } catch (error) {
+          notify(error.message, true);
+        }
+      });
+
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className = "hover-action-btn";
+      deleteBtn.title = "Delete";
+      deleteBtn.innerHTML = svgIcon("delete");
+      deleteBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        try {
+          await request("/threads/" + encodeURIComponent(t.id), {
+            method: "PATCH",
+            body: JSON.stringify({ isDeleted: true })
+          });
+          loadMessages(false);
+        } catch (error) {
+          notify(error.message, true);
+        }
+      });
+
+      const unreadBtn = document.createElement("button");
+      unreadBtn.type = "button";
+      unreadBtn.className = "hover-action-btn";
+      unreadBtn.title = "Mark as unread";
+      unreadBtn.innerHTML = svgIcon("markunread");
+      unreadBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        try {
+          await request("/threads/" + encodeURIComponent(t.id), {
+            method: "PATCH",
+            body: JSON.stringify({ isRead: false })
+          });
+          t.is_read = 0;
+          loadMessages(false);
+        } catch (error) {
+          notify(error.message, true);
+        }
+      });
+
+      hoverActions.append(archiveBtn, deleteBtn, unreadBtn);
+
+      row.append(checkLabel, starBtn, impBtn, avatar, main, when, hoverActions);
       row.addEventListener("click", () => {
         if (t.isDraft) {
           openCompose({ mode: "draft", draft: t.rawDraft });
