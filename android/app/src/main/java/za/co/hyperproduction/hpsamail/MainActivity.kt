@@ -28,7 +28,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 import org.json.JSONArray
 import androidx.compose.foundation.layout.*
@@ -98,6 +101,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -820,15 +824,15 @@ private fun ChangePasswordDialog(
                 Text(email, Modifier.padding(top = 6.dp, bottom = 16.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(setupKey, { setupKey = it }, Modifier.fillMaxWidth(),
-                    label = { Text("Setup API key") }, singleLine = true,
+                    label = { Text(stringResource(R.string.setup_api_key)) }, singleLine = true,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(),
-                    label = { Text("New password") }, singleLine = true,
+                    label = { Text(stringResource(R.string.new_password)) }, singleLine = true,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(confirm, { confirm = it }, Modifier.fillMaxWidth(),
-                    label = { Text("Confirm new password") }, singleLine = true,
+                    label = { Text(stringResource(R.string.confirm_new_password)) }, singleLine = true,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
                 val message = localError.ifBlank { error }
                 if (message.isNotBlank()) {
@@ -836,7 +840,7 @@ private fun ChangePasswordDialog(
                         style = MaterialTheme.typography.bodySmall)
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }
+                    TextButton(onClick = onDismiss, enabled = !busy) { Text(stringResource(R.string.cancel)) }
                     Button(
                         onClick = {
                             if (password.length < 12) localError = "Password must be at least 12 characters."
@@ -875,19 +879,19 @@ private fun LoginScreen(
       ) {
         Text("HPSA Mail", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(28.dp))
-        OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("Email address") }, singleLine = true)
+        OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.email_address)) }, singleLine = true)
         Spacer(Modifier.height(12.dp))
-        OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Password") },
+        OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.password)) },
             singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
         if (registering || resetting) {
             Spacer(Modifier.height(12.dp))
-            OutlinedTextField(setupKey, { setupKey = it }, Modifier.fillMaxWidth(), label = { Text("Setup API key") },
+            OutlinedTextField(setupKey, { setupKey = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.setup_api_key)) },
                 singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
         }
         if (resetting) {
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(confirmPassword, { confirmPassword = it }, Modifier.fillMaxWidth(),
-                label = { Text("Confirm new password") }, singleLine = true,
+                label = { Text(stringResource(R.string.confirm_new_password)) }, singleLine = true,
                 visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
             if (confirmPassword.isNotBlank() && confirmPassword != password) {
                 Text("Passwords do not match.", color = MaterialTheme.colorScheme.error,
@@ -913,7 +917,7 @@ private fun LoginScreen(
         }
         if (resetting) {
             TextButton(onClick = { resetting = false; password = ""; confirmPassword = ""; setupKey = "" },
-                Modifier.align(Alignment.CenterHorizontally)) { Text("Back to sign in") }
+                Modifier.align(Alignment.CenterHorizontally)) { Text(stringResource(R.string.back_to_sign_in)) }
         } else if (setupAvailable) {
             TextButton(onClick = { registering = !registering }, Modifier.align(Alignment.CenterHorizontally)) {
                 Text(if (registering) "Already set up? Sign in" else "Initialise HPSA owner account")
@@ -921,7 +925,7 @@ private fun LoginScreen(
         }
         if (!registering && !resetting) {
             TextButton(onClick = { resetting = true; password = ""; confirmPassword = ""; setupKey = "" },
-                Modifier.align(Alignment.CenterHorizontally)) { Text("Change password using setup API key") }
+                Modifier.align(Alignment.CenterHorizontally)) { Text(stringResource(R.string.change_password_using_setup_api_key)) }
         }
         Text(
             if (resetting) "Enter the owner setup API key to update the existing account password. Mail data and account records are preserved."
@@ -1365,83 +1369,116 @@ private fun HpsaMailApp(
                     onMailboxSelect = { selectedMailboxId = it },
                     onBulkArchive = { ids ->
                         val shouldArchive = selectedFolder != "Archive"
+                        // Optimistic UI update - instant feedback
+                        threads = threads.filterNot { it.id in ids }
+                        if (!shouldArchive) selectedFolder = "Inbox"
+                        // Background sync without blocking
                         scope.launch {
-                            runCatching { withContext(Dispatchers.IO) { ids.forEach { MailApi.updateThread(context, it, isArchived = shouldArchive) } } }
-                                .onSuccess {
-                                    threads = threads.filterNot { it.id in ids }
-                                    if (!shouldArchive) selectedFolder = "Inbox"
+                            withContext(Dispatchers.IO) {
+                                coroutineScope {
+                                    ids.map { id -> async { MailApi.updateThread(context, id, isArchived = shouldArchive) } }.awaitAll()
                                 }
-                                .onFailure { authError = it.message ?: "Unable to update selected messages" }
+                            }
                         }
                     },
                     onBulkDelete = { ids ->
+                        // Optimistic UI update - instant feedback
+                        threads = threads.filterNot { it.id in ids }
+                        // Background sync without blocking
                         scope.launch {
-                            runCatching { withContext(Dispatchers.IO) { ids.forEach { MailApi.updateThread(context, it, isTrashed = true) } } }
-                                .onSuccess { threads = threads.filterNot { it.id in ids } }
-                                .onFailure { authError = it.message ?: "Unable to delete selected messages" }
+                            withContext(Dispatchers.IO) {
+                                coroutineScope {
+                                    ids.map { id -> async { MailApi.updateThread(context, id, isTrashed = true) } }.awaitAll()
+                                }
+                            }
                         }
                     },
                     onBulkMarkUnread = { ids ->
+                        // Optimistic UI update - instant feedback
+                        threads = threads.map { if (it.id in ids) it.copy(unread = true) else it }
+                        // Background sync without blocking
                         scope.launch {
-                            runCatching { withContext(Dispatchers.IO) { ids.forEach { MailApi.updateThread(context, it, isRead = false) } } }
-                                .onSuccess { threads = threads.map { if (it.id in ids) it.copy(unread = true) else it } }
-                                .onFailure { authError = it.message ?: "Unable to mark selected messages unread" }
+                            withContext(Dispatchers.IO) {
+                                coroutineScope {
+                                    ids.map { id -> async { MailApi.updateThread(context, id, isRead = false) } }.awaitAll()
+                                }
+                            }
                         }
                     },
                     onBulkStar = { ids ->
+                        // Optimistic UI update - instant feedback
+                        threads = threads.map { if (it.id in ids) it.copy(starred = true) else it }
+                        // Background sync without blocking
                         scope.launch {
-                            runCatching { withContext(Dispatchers.IO) { ids.forEach { MailApi.updateThread(context, it, isStarred = true) } } }
-                                .onSuccess { threads = threads.map { if (it.id in ids) it.copy(starred = true) else it } }
-                                .onFailure { authError = it.message ?: "Unable to star selected messages" }
+                            withContext(Dispatchers.IO) {
+                                coroutineScope {
+                                    ids.map { id -> async { MailApi.updateThread(context, id, isStarred = true) } }.awaitAll()
+                                }
+                            }
                         }
                     },
                     onBulkNotImportant = { ids ->
+                        // Optimistic UI update - instant feedback
+                        threads = threads.map { if (it.id in ids) it.copy(important = false) else it }
+                        // Background sync without blocking
                         scope.launch {
-                            runCatching { withContext(Dispatchers.IO) { ids.forEach { MailApi.updateThread(context, it, isImportant = false) } } }
-                                .onSuccess { threads = threads.map { if (it.id in ids) it.copy(important = false) else it } }
-                                .onFailure { authError = it.message ?: "Unable to update importance" }
+                            withContext(Dispatchers.IO) {
+                                coroutineScope {
+                                    ids.map { id -> async { MailApi.updateThread(context, id, isImportant = false) } }.awaitAll()
+                                }
+                            }
                         }
                     },
                     onBulkMove = { ids, destination ->
+                        // Optimistic UI update - instant feedback
+                        threads = when (destination) {
+                            "inbox" -> threads.map { if (it.id in ids) it.copy(archived = false) else it }
+                            "archive", "spam", "trash" -> threads.filterNot { it.id in ids }
+                            else -> threads
+                        }
+                        if (destination == "inbox") selectedFolder = "Inbox"
+                        // Background sync without blocking
                         scope.launch {
-                            runCatching {
-                                withContext(Dispatchers.IO) {
-                                    ids.forEach { id ->
-                                        when (destination) {
-                                            "inbox" -> MailApi.updateThread(context, id, isArchived = false, folderKey = "inbox")
-                                            "archive" -> MailApi.updateThread(context, id, isArchived = true)
-                                            "spam" -> MailApi.updateThread(context, id, folderKey = "spam")
-                                            "trash" -> MailApi.updateThread(context, id, isTrashed = true)
+                            withContext(Dispatchers.IO) {
+                                coroutineScope {
+                                    ids.map { id ->
+                                        async {
+                                            when (destination) {
+                                                "inbox" -> MailApi.updateThread(context, id, isArchived = false, folderKey = "inbox")
+                                                "archive" -> MailApi.updateThread(context, id, isArchived = true)
+                                                "spam" -> MailApi.updateThread(context, id, folderKey = "spam")
+                                                "trash" -> MailApi.updateThread(context, id, isTrashed = true)
+                                                else -> null
+                                            }
                                         }
-                                    }
+                                    }.awaitAll()
                                 }
-                            }.onSuccess {
-                                threads = when (destination) {
-                                    "inbox" -> threads.map { if (it.id in ids) it.copy(archived = false) else it }
-                                    "archive", "spam", "trash" -> threads.filterNot { it.id in ids }
-                                    else -> threads
-                                }
-                                if (destination == "inbox") selectedFolder = "Inbox"
-                            }.onFailure { authError = it.message ?: "Unable to move selected messages" }
+                            }
                         }
                     },
                     onBulkReportSpam = { ids ->
+                        // Optimistic UI update - instant feedback
+                        threads = threads.filterNot { it.id in ids }
+                        // Background sync without blocking
                         scope.launch {
-                            runCatching { withContext(Dispatchers.IO) { ids.forEach { MailApi.updateThread(context, it, folderKey = "spam") } } }
-                                .onSuccess { threads = threads.filterNot { it.id in ids } }
-                                .onFailure { authError = it.message ?: "Unable to report spam" }
+                            withContext(Dispatchers.IO) {
+                                coroutineScope {
+                                    ids.map { id -> async { MailApi.updateThread(context, id, folderKey = "spam") } }.awaitAll()
+                                }
+                            }
                         }
                     },
                     onBulkNotSpam = { ids ->
+                        // Optimistic UI update - instant feedback
+                        threads = threads.filterNot { it.id in ids }
+                        selectedFolder = "Inbox"
+                        // Background sync without blocking
                         scope.launch {
-                            runCatching {
-                                withContext(Dispatchers.IO) {
-                                    ids.forEach { MailApi.updateThread(context, it, isArchived = false, folderKey = "inbox") }
+                            withContext(Dispatchers.IO) {
+                                coroutineScope {
+                                    ids.map { id -> async { MailApi.updateThread(context, id, isArchived = false, folderKey = "inbox") } }.awaitAll()
                                 }
-                            }.onSuccess {
-                                threads = threads.filterNot { it.id in ids }
-                                selectedFolder = "Inbox"
-                            }.onFailure { authError = it.message ?: "Unable to restore selected messages" }
+                            }
                         }
                     },
                     onSignOut = {
@@ -1655,13 +1692,21 @@ private fun HpsaMailApp(
                     onBack = { back() },
                     onSend = { to, cc, bcc, subject, body, quote, attachmentIds, draftId, bodyHtml ->
                         if (!sendBusy) {
+                            // Validate email addresses
+                            val recipients = to.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                            val ccRecipients = cc.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                            val bccRecipients = bcc.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                            val allRecipients = recipients + ccRecipients + bccRecipients
+                            val invalidEmails = allRecipients.filter { !android.util.Patterns.EMAIL_ADDRESS.matcher(it).matches() }
+                            if (invalidEmails.isNotEmpty()) {
+                                authError = "Invalid email address(es): ${invalidEmails.joinToString(", ")}"
+                                return@ComposeScreen
+                            }
+                            
                             sendBusy = true
                             scope.launch {
                             runCatching {
                                 withContext(Dispatchers.IO) {
-                                    val recipients = to.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                                    val ccRecipients = cc.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                                    val bccRecipients = bcc.split(",").map { it.trim() }.filter { it.isNotBlank() }
                                     MailApi.send(context, selectedMailboxId, recipients, subject, body + (quote?.let { "\n\n" + quoteAsPlainText(it, composeMode, threads.getOrNull(selectedThread)?.subject.orEmpty()) } ?: ""),
                                         if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll) {
                                             threads.getOrNull(selectedThread)?.id
@@ -1873,13 +1918,13 @@ private fun InboxScreen(
                             ) {
                                 var moveMenuOpen by remember { mutableStateOf(false) }
                                 DropdownMenuItem(
-                                    text = { Text("Move to") },
+                                    text = { Text(stringResource(R.string.move_to)) },
                                     leadingIcon = { Icon(Icons.Default.Archive, contentDescription = null) },
                                     trailingIcon = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
                                     onClick = { moveMenuOpen = true }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Add star") },
+                                    text = { Text(stringResource(R.string.add_star)) },
                                     leadingIcon = { Icon(Icons.Default.StarBorder, contentDescription = null) },
                                     onClick = {
                                         onBulkStar(selectedIds)
@@ -1888,7 +1933,7 @@ private fun InboxScreen(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Mark as not important") },
+                                    text = { Text(stringResource(R.string.mark_as_not_important)) },
                                     leadingIcon = { Icon(Icons.Default.LabelImportant, contentDescription = null) },
                                     onClick = {
                                         onBulkNotImportant(selectedIds)
@@ -1898,7 +1943,7 @@ private fun InboxScreen(
                                 )
                                 if (selectedFolder == "Spam") {
                                     DropdownMenuItem(
-                                        text = { Text("Not spam") },
+                                        text = { Text(stringResource(R.string.not_spam)) },
                                         leadingIcon = { Icon(Icons.Default.Inbox, contentDescription = null) },
                                         onClick = {
                                             onBulkNotSpam(selectedIds)
@@ -1908,7 +1953,7 @@ private fun InboxScreen(
                                     )
                                 } else {
                                     DropdownMenuItem(
-                                        text = { Text("Report spam") },
+                                        text = { Text(stringResource(R.string.report_spam)) },
                                         leadingIcon = { Icon(Icons.Default.Report, contentDescription = null) },
                                         onClick = {
                                             onBulkReportSpam(selectedIds)
@@ -2236,7 +2281,7 @@ private fun InboxScreen(
                     ) {
                         Icon(Icons.Default.Edit, contentDescription = null)
                         Spacer(Modifier.width(10.dp))
-                        Text("Compose")
+                        Text(stringResource(R.string.compose))
                     }
                 } else {
                     FloatingActionButton(
@@ -2490,9 +2535,9 @@ private fun ThreadScreen(
                                     Icon(Icons.Default.MoreVert, contentDescription = "More message actions", modifier = Modifier.size(20.dp))
                                 }
                                 DropdownMenu(expanded = messageMenuExpanded, onDismissRequest = { messageMenuExpanded = false }) {
-                                    DropdownMenuItem(text = { Text("Reply all") }, leadingIcon = { ReplyActionIcon(all = true) },
+                                    DropdownMenuItem(text = { Text(stringResource(R.string.reply_all)) }, leadingIcon = { ReplyActionIcon(all = true) },
                                         onClick = { messageMenuExpanded = false; onReplyAll(message) })
-                                    DropdownMenuItem(text = { Text("Forward") }, leadingIcon = { ReplyActionIcon(all = false, mirrored = true) },
+                                    DropdownMenuItem(text = { Text(stringResource(R.string.forward)) }, leadingIcon = { ReplyActionIcon(all = false, mirrored = true) },
                                         onClick = { messageMenuExpanded = false; onForward(message) })
                                 }
                             }
@@ -2550,13 +2595,13 @@ private fun ThreadScreen(
                 shape = RoundedCornerShape(28.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
                 ReplyActionIcon(all = false)
                 Spacer(Modifier.width(8.dp))
-                Text("Reply")
+                Text(stringResource(R.string.reply))
             }
             OutlinedButton(onClick = { onForward(null) }, modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(28.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
                 ReplyActionIcon(all = false, mirrored = true)
                 Spacer(Modifier.width(8.dp))
-                Text("Forward")
+                Text(stringResource(R.string.forward))
             }
         }
     }
@@ -2634,10 +2679,27 @@ private fun ComposeScreen(
     var body by remember(draft) { mutableStateOf(draft?.optString("body_text").orEmpty()) }
     var uploadedAttachments by remember(draft) { mutableStateOf(draftAttachmentPairs(draft)) }
     var attachmentBusy by remember { mutableStateOf(false) }
+    val maxAttachmentSize = 5 * 1024 * 1024 // 5MB per file
+    val maxTotalAttachments = 20 * 1024 * 1024 // 20MB total
     val attachmentPicker = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            // Check file size before upload
+            val fileSize = context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: 0L
+            if (fileSize > maxAttachmentSize) {
+                android.widget.Toast.makeText(context, "File too large. Maximum size is 5MB.", android.widget.Toast.LENGTH_LONG).show()
+                return@rememberLauncherForActivityResult
+            }
+            val currentTotalSize = uploadedAttachments.sumOf { attachment ->
+                // Estimate size from metadata if available, otherwise assume average
+                attachment.first.toLongOrNull() ?: 1024L // Default 1KB estimate
+            }
+            if (currentTotalSize + fileSize > maxTotalAttachments) {
+                android.widget.Toast.makeText(context, "Total attachment size exceeds 20MB limit.", android.widget.Toast.LENGTH_LONG).show()
+                return@rememberLauncherForActivityResult
+            }
+            
             attachmentBusy = true
             composeScope.launch {
                 runCatching { withContext(Dispatchers.IO) { MailApi.uploadAttachment(context, uri) } }
@@ -2787,7 +2849,7 @@ private fun ComposeScreen(
                 }
                 DropdownMenu(expanded = composeMenu, onDismissRequest = { composeMenu = false }) {
                     DropdownMenuItem(
-                        text = { Text("Discard") },
+                        text = { Text(stringResource(R.string.discard)) },
                         leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
                         onClick = {
                             discarded = true
@@ -2851,17 +2913,17 @@ private fun ComposeScreen(
                         }
                         DropdownMenu(expanded = recipientMenu, onDismissRequest = { recipientMenu = false }) {
                             DropdownMenuItem(
-                                text = { Text("Reply") },
+                                text = { Text(stringResource(R.string.reply)) },
                                 leadingIcon = { ReplyActionIcon(all = false) },
                                 onClick = { recipientMenu = false; changeMode(ComposeMode.Reply) }
                             )
                             DropdownMenuItem(
-                                text = { Text("Reply all") },
+                                text = { Text(stringResource(R.string.reply_all)) },
                                 leadingIcon = { ReplyActionIcon(all = true) },
                                 onClick = { recipientMenu = false; changeMode(ComposeMode.ReplyAll) }
                             )
                             DropdownMenuItem(
-                                text = { Text("Forward") },
+                                text = { Text(stringResource(R.string.forward)) },
                                 leadingIcon = { ReplyActionIcon(all = false, mirrored = true) },
                                 onClick = { recipientMenu = false; changeMode(ComposeMode.Forward) }
                             )

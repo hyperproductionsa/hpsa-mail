@@ -114,6 +114,16 @@
       .map((item) => item.trim())
       .filter(Boolean);
 
+  const isValidEmail = (email) => {
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    return emailRegex.test(email);
+  };
+
+  const validateEmailAddresses = (addresses) => {
+    const invalid = addresses.filter(addr => !isValidEmail(addr));
+    return { valid: invalid.length === 0, invalid };
+  };
+
   const svgIcon = (name) => {
     const icons = {
       star: '<svg viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
@@ -2010,6 +2020,23 @@
     if (!payload.subject && !payload.bodyText) {
       $("#composeError").textContent = "Add a subject or message body.";
       return;
+    }
+
+    // Validate email addresses
+    const allRecipients = [...payload.to, ...payload.cc, ...payload.bcc];
+    const emailValidation = validateEmailAddresses(allRecipients);
+    if (!emailValidation.valid) {
+      $("#composeError").textContent = `Invalid email address(es): ${emailValidation.invalid.join(", ")}`;
+      return;
+    }
+
+    // Validate attachment sizes
+    if (state.compose.attachments.length > 0) {
+      const totalSize = state.compose.attachments.reduce((sum, a) => sum + (a.size || 0), 0);
+      if (totalSize > MAX_TOTAL_ATTACHMENTS) {
+        $("#composeError").textContent = "Total attachment size exceeds 20MB limit.";
+        return;
+      }
     }
 
     btn.disabled = true;

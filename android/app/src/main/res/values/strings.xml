@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HPSA Mail</string>
+    <string name="setup_api_key">Setup API key</string>
+    <string name="new_password">New password</string>
+    <string name="confirm_new_password">Confirm new password</string>
+    <string name="cancel">Cancel</string>
+    <string name="email_address">Email address</string>
+    <string name="password">Password</string>
+    <string name="back_to_sign_in">Back to sign in</string>
+    <string name="change_password_using_setup_api_key">Change password using setup API key</string>
+    <string name="move_to">Move to</string>
+    <string name="add_star">Add star</string>
+    <string name="mark_as_not_important">Mark as not important</string>
+    <string name="not_spam">Not spam</string>
+    <string name="report_spam">Report spam</string>
+    <string name="compose">Compose</string>
+    <string name="reply_all">Reply all</string>
+    <string name="forward">Forward</string>
+    <string name="reply">Reply</string>
+    <string name="discard">Discard</string>
+</resources>
