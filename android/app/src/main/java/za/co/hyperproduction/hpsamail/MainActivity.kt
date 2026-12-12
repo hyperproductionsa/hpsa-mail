@@ -3248,7 +3248,7 @@ private fun PlainMessageBody(
     val (main, quoted) = remember(value) { splitQuotedPlainText(value) }
     var showQuoted by remember(value) { mutableStateOf(false) }
     MailPlainText(main.ifBlank { if (quoted.isBlank()) value else "" },
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp), 14.sp, color)
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = if (compose) 0.dp else 14.dp), 14.sp, color)
     if (quoted.isNotBlank() && quoteControls) {
         if (!compose) {
             TextButton(
@@ -3308,8 +3308,9 @@ private fun NestedQuote(node: QuoteNode, depth: Int = 0, compose: Boolean = fals
             ?: node.message.email
         Text(
             "On ${node.message.attributionDate} ${senderLabel} wrote:",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            fontWeight = FontWeight.Normal,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         val showQuoteRule = true
@@ -3326,7 +3327,7 @@ private fun NestedQuote(node: QuoteNode, depth: Int = 0, compose: Boolean = fals
                         )
                     }
                 }
-                .padding(start = if (showQuoteRule) 9.dp else 0.dp, top = 5.dp, bottom = 8.dp)
+                .padding(start = if (showQuoteRule) 9.dp else 0.dp, top = 0.dp, bottom = 4.dp)
         ) {
             if (!node.message.bodyHtml.isNullOrBlank()) {
                 EmailHtmlBody(node.message.bodyHtml, MaterialTheme.colorScheme.background == Color.Black, compose, quoteControls = !compose)
