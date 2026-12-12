@@ -88,6 +88,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
@@ -513,7 +515,7 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
                 button.setAttribute('data-compose', String(compose));
                 button.setAttribute('aria-expanded', 'false');
                 button.setAttribute('aria-label', 'Show quoted text');
-                button.textContent = '…';
+                button.textContent = 'Show quoted text';
                 parts.forEach(function(part) { part.hidden = true; });
                 button.addEventListener('click', function() {
                   var expanded = parts.some(function(part) { return part.hidden; });
@@ -521,6 +523,7 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
                   button.setAttribute('aria-expanded', String(expanded));
                   button.setAttribute('aria-label', expanded ? 'Hide quoted text' : 'Show quoted text');
                   button.title = expanded ? 'Hide quoted text' : 'Show quoted text';
+                  button.textContent = expanded ? 'Hide quoted text' : 'Show quoted text';
                 });
                 parts[0].parentNode.insertBefore(button, parts[0]);
               }
@@ -2311,7 +2314,7 @@ private fun emailHtmlDocument(source: String, dark: Boolean, compose: Boolean = 
     return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="$colorScheme"><meta http-equiv="Content-Security-Policy" content="$contentSecurityPolicy"><style>
         html,body{width:100%;min-width:0;min-height:100%;margin:0;background:transparent!important;color:$foreground;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;color-scheme:$colorScheme;overflow-x:hidden}
         body{width:100%;min-width:0;padding:12px;overflow-x:hidden}#hpsa-email-root{display:block;width:100%;min-width:0;max-width:100%;overflow-wrap:anywhere}*,*::before,*::after{box-sizing:border-box;max-width:100%;min-width:0}img,video,svg{max-width:100%!important;height:auto!important}table{width:100%!important;max-width:100%!important;min-width:0!important;table-layout:fixed!important;border-collapse:collapse}td,th{min-width:0!important;max-width:100%!important;overflow-wrap:anywhere;word-break:break-word}pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}[width]{max-width:100%!important}
-        a{overflow-wrap:anywhere}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}blockquote{max-width:100%;margin-left:0!important;padding-left:9px!important;border-left:1px solid #9aa0a6!important;overflow-wrap:anywhere}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:${if (emailDark) "#c4c7c5" else "#444746"};font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}.hpsa-quote-toggle[data-compose="true"]{padding:1px 8px}.hpsa-quoted-content[hidden],[hidden]{display:none!important}${if (compose) "#hpsa-email-root{font-size:16px!important}#hpsa-email-root *{font-size:inherit!important}" else ""}
+        a{overflow-wrap:anywhere}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}blockquote{max-width:100%;margin-left:0!important;padding-left:9px!important;border-left:1px solid #9aa0a6!important;overflow-wrap:anywhere}.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote,.gmail_quote_container *,.hpsa-quote-container *,.gmail_quote *,.yahoo_quoted *,.protonmail_quote *,blockquote *{font-size:inherit!important}.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote,.gmail_quote_container *,.hpsa-quote-container *,.gmail_quote *,.yahoo_quoted *,.protonmail_quote *,blockquote *{color:inherit!important}.gmail_quote_container a,.hpsa-quote-container a,.gmail_quote a,.yahoo_quoted a,.protonmail_quote a,blockquote a{color:${if (emailDark) "#8ab4f8" else "#1a73e8"}!important}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:${if (emailDark) "#c4c7c5" else "#444746"};font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}.hpsa-quote-toggle[data-compose="true"]{padding:1px 8px}.hpsa-quote-toggle[data-compose="false"]{display:block;width:100%;margin:4px 0;padding:0;border:0;border-radius:0;background:transparent;color:${if (emailDark) "#8ab4f8" else "#1a73e8"};font-size:13px;line-height:1.5;text-align:left;cursor:pointer}.hpsa-quoted-content[hidden],[hidden]{display:none!important}${if (compose) "#hpsa-email-root{font-size:16px!important}#hpsa-email-root *{font-size:inherit!important}" else ""}
     </style></head><body><div id="hpsa-email-root">$quotesCollapsed</div><script nonce="$scriptNonce">$enhancementScript</script></body></html>"""
 }
 
@@ -3289,24 +3292,27 @@ private fun NestedQuote(node: QuoteNode, depth: Int = 0, compose: Boolean = fals
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         val showQuoteRule = true
-        Row(
-            Modifier.fillMaxWidth().height(IntrinsicSize.Min)
-                .padding(top = 5.dp)
-        ) {
-            if (showQuoteRule) {
-                Box(
-                    Modifier.width(1.dp).fillMaxHeight()
-                        .background(Color(0xFF9AA0A6))
-                )
-            }
-            Column(Modifier.weight(1f).padding(start = if (showQuoteRule) 8.dp else 0.dp, bottom = 8.dp)) {
-                if (!node.message.bodyHtml.isNullOrBlank()) {
-                    EmailHtmlBody(node.message.bodyHtml, MaterialTheme.colorScheme.background == Color.Black, compose, quoteControls = !compose)
-                } else {
-                    PlainMessageBody(node.message.body, MaterialTheme.colorScheme.onSurface, compose, quoteControls = !compose)
+        Column(
+            Modifier.fillMaxWidth()
+                .drawBehind {
+                    if (showQuoteRule) {
+                        val stroke = 1.dp.toPx()
+                        drawLine(
+                            color = Color(0xFF9AA0A6),
+                            start = Offset(stroke / 2f, 0f),
+                            end = Offset(stroke / 2f, size.height),
+                            strokeWidth = stroke
+                        )
+                    }
                 }
-                if (!node.message.bodyIncludesQuote) node.previous?.let { NestedQuote(it, depth + 1, compose) }
+                .padding(start = if (showQuoteRule) 9.dp else 0.dp, top = 5.dp, bottom = 8.dp)
+        ) {
+            if (!node.message.bodyHtml.isNullOrBlank()) {
+                EmailHtmlBody(node.message.bodyHtml, MaterialTheme.colorScheme.background == Color.Black, compose, quoteControls = !compose)
+            } else {
+                PlainMessageBody(node.message.body, MaterialTheme.colorScheme.onSurface, compose, quoteControls = !compose)
             }
+            if (!node.message.bodyIncludesQuote) node.previous?.let { NestedQuote(it, depth + 1, compose) }
         }
     }
 }
