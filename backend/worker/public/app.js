@@ -2260,6 +2260,15 @@
       $("#composeTitle").textContent = mode === "replyAll" ? "Reply all" : "Reply";
       state.compose.threadId = thread.id || "";
 
+      const fromAddr = (m) => (m && m.from_email ? m.from_email.toLowerCase() : "");
+      if (fromAddr(message) && ownEmails.has(fromAddr(message))) {
+        const msgs = Array.isArray(state.currentThread?.messages) ? state.currentThread.messages : [];
+        const idx = msgs.findIndex((m) => m === message || (message.id && m.id === message.id));
+        const prior = (idx >= 0 ? msgs.slice(0, idx) : msgs).slice().reverse();
+        const target = prior.find((m) => fromAddr(m) && !ownEmails.has(fromAddr(m)));
+        if (target) message = target;
+      }
+
       const origTo = parseJson(message.to_json, []);
       const origCc = parseJson(message.cc_json, []);
       const headers = parseJson(message.headers_json, {});
