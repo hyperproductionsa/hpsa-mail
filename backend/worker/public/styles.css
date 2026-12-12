@@ -533,9 +533,17 @@ input[type="checkbox"] {
   background: var(--tile-read);
   cursor: pointer;
   transition: background-color var(--transition-fast), transform var(--transition-fast), box-shadow var(--transition-fast);
-  border-radius: 12px;
-  margin-bottom: 4px;
   position: relative;
+}
+
+.hpsa-row:first-child {
+  border-top-left-radius: 16px;
+  border-top-right-radius: 16px;
+}
+
+.hpsa-row:last-child {
+  border-bottom-left-radius: 16px;
+  border-bottom-right-radius: 16px;
 }
 
 .hpsa-row:hover {
