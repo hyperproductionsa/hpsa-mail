@@ -1501,8 +1501,7 @@ iframe.email-html {
 }
 
 .compose-mobile-back,
-.compose-mobile-action,
-.compose-mobile-send {
+.compose-mobile-action {
   display: none;
 }
 
@@ -1589,17 +1588,23 @@ iframe.email-html {
 .compose-format-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 16px;
+  justify-content: center;
+  gap: 4px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--surface-variant);
 }
 
 .format-btn {
-  padding: 6px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  height: 34px;
+  padding: 0 10px;
   border-radius: 8px;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--text-secondary);
   transition: background-color var(--transition-fast), color var(--transition-fast);
 }
@@ -2208,11 +2213,11 @@ iframe.email-html {
   .compose-dock {
     right: 0;
     left: 0;
-    bottom: 64px;
+    bottom: 0;
     top: 0;
     width: 100%;
-    max-height: calc(100dvh - 64px);
-    height: calc(100dvh - 64px);
+    max-height: 100dvh;
+    height: 100dvh;
     border-radius: 0;
     border: 0;
     padding-top: env(safe-area-inset-top);
@@ -2223,15 +2228,16 @@ iframe.email-html {
     right: 0;
     left: 0;
     top: 0;
-    bottom: 64px;
+    bottom: 0;
     transform: none;
     width: 100%;
-    height: calc(100dvh - 64px);
+    height: 100dvh;
+    max-height: 100dvh;
     border-radius: 0;
   }
 
   .compose-header {
-    min-height: 64px;
+    min-height: 52px;
     flex: 0 0 auto;
     justify-content: flex-start;
     gap: 8px;
@@ -2242,16 +2248,6 @@ iframe.email-html {
   .compose-mobile-action {
     display: inline-flex;
     flex: 0 0 auto;
-  }
-
-  .compose-mobile-send {
-    display: inline-flex;
-    flex: 0 0 auto;
-    min-height: 38px;
-    align-items: center;
-    justify-content: center;
-    padding: 0 15px;
-    border-radius: 999px;
   }
 
   .compose-header > strong {
@@ -2270,7 +2266,7 @@ iframe.email-html {
   }
 
   .compose-form {
-    height: calc(100dvh - 64px - 64px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    flex: 1 1 auto;
     min-height: 0;
     overflow: hidden;
   }
@@ -2291,7 +2287,7 @@ iframe.email-html {
   }
 
   .compose-format-bar {
-    order: 7;
+    order: 10;
     flex: 0 0 auto;
     overflow-x: auto;
     white-space: nowrap;
@@ -2309,16 +2305,10 @@ iframe.email-html {
   }
 
   .compose-footer {
-    order: 10;
-    flex: 0 0 auto;
-    padding: 8px 12px;
+    display: none;
   }
 
   .compose-footer-left {
     gap: 8px;
-  }
-
-  #composeSaveDraftBtn {
-    min-height: 38px;
   }
 }

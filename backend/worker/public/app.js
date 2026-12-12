@@ -191,7 +191,9 @@
       expand: '<svg viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
       delete: '<svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
       markunread: '<svg viewBox="0 0 24 24"><path d="M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z"/><path d="m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10"/></svg>',
-      snooze: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>'
+      snooze: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
+      send: '<svg viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>',
+      save: '<svg viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>'
     };
     return icons[name] || "";
   };
@@ -320,7 +322,8 @@
         <strong id="composeTitle">New message</strong>
         <div class="compose-header-actions">
           <button id="composeMobileAttachBtn" type="button" class="icon-btn compose-mobile-action" aria-label="Attach files" title="Attach files">${svgIcon("paperclip")}</button>
-          <button id="composeMobileSendBtn" type="button" class="btn-primary compose-mobile-send">Send</button>
+          <button id="composeMobileSendBtn" type="button" class="icon-btn compose-mobile-action" aria-label="Send" title="Send">${svgIcon("send")}</button>
+          <button id="composeMobileMenuBtn" type="button" class="icon-btn compose-mobile-action" aria-label="More options" title="More options">${svgIcon("more")}</button>
           <button id="composeExpandBtn" type="button" class="icon-btn" aria-label="Expand compose" title="Expand">${svgIcon("expand")}</button>
           <button id="composeCloseBtn" type="button" class="icon-btn" aria-label="Close compose" title="Close">${svgIcon("close")}</button>
         </div>
@@ -402,6 +405,46 @@
     $("#composeBackBtn").addEventListener("click", closeCompose);
     $("#composeMobileAttachBtn").addEventListener("click", () => $("#composeFileInput").click());
     $("#composeMobileSendBtn").addEventListener("click", () => $("#composeForm").requestSubmit());
+    $("#composeMobileMenuBtn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeMsgContextMenu();
+      const menu = document.createElement("div");
+      menu.className = "msg-context-menu";
+      [
+        { label: "Save draft", icon: "save", action: () => saveDraft(false) },
+        { label: "Discard draft", icon: "trash", action: () => discardCompose() }
+      ].forEach((opt) => {
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "msg-context-item";
+        item.innerHTML = `${svgIcon(opt.icon)}<span>${opt.label}</span>`;
+        item.addEventListener("click", () => {
+          closeMsgContextMenu();
+          opt.action();
+        });
+        menu.append(item);
+      });
+      document.body.append(menu);
+      const rect = e.currentTarget.getBoundingClientRect();
+      menu.style.top = rect.bottom + 4 + "px";
+      menu.style.left = Math.max(8, rect.right - menu.offsetWidth) + "px";
+      const onOutside = (ev) => {
+        if (!menu.contains(ev.target)) closeMsgContextMenu();
+      };
+      const onScroll = () => closeMsgContextMenu();
+      const onKey = (ev) => {
+        if (ev.key === "Escape") closeMsgContextMenu();
+      };
+      document.addEventListener("pointerdown", onOutside, true);
+      window.addEventListener("scroll", onScroll, true);
+      document.addEventListener("keydown", onKey, true);
+      activeMsgMenuCleanup = () => {
+        menu.remove();
+        document.removeEventListener("pointerdown", onOutside, true);
+        window.removeEventListener("scroll", onScroll, true);
+        document.removeEventListener("keydown", onKey, true);
+      };
+    });
     $("#composeExpandBtn").addEventListener("click", () => {
       composeDock.classList.toggle("expanded");
     });
@@ -415,17 +458,43 @@
     $("#composeDiscardBtn").addEventListener("click", discardCompose);
     $("#composeForm").addEventListener("submit", handleSend);
 
+    const composeEditor = $("#composeEditor");
+    const syncFormatButtons = () => {
+      $$(".format-btn", composeDock).forEach((btn) => {
+        const cmd = btn.dataset.cmd;
+        let active = false;
+        if (cmd !== "createLink") {
+          try { active = !!document.queryCommandState(cmd); } catch (_) { /* unsupported */ }
+        }
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-pressed", String(active));
+      });
+    };
     $$(".format-btn", composeDock).forEach((btn) => {
+      // Keep focus/selection in the editor so execCommand applies to the
+      // highlighted range instead of collapsing to the start.
+      btn.addEventListener("mousedown", (e) => e.preventDefault());
       btn.addEventListener("click", () => {
         const cmd = btn.dataset.cmd;
-        $("#composeEditor").focus();
+        composeEditor.focus();
         if (cmd === "createLink") {
           const url = window.prompt("Enter URL (https://...)");
           if (url) document.execCommand("createLink", false, url);
         } else {
           document.execCommand(cmd, false, null);
         }
+        syncFormatButtons();
       });
+    });
+    ["keyup", "mouseup", "focus", "input"].forEach((evt) =>
+      composeEditor.addEventListener(evt, syncFormatButtons)
+    );
+    document.addEventListener("selectionchange", () => {
+      if (!composeDock.classList.contains("open")) return;
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount && composeEditor.contains(sel.anchorNode)) {
+        syncFormatButtons();
+      }
     });
 
     wireContactAutocomplete($("#composeTo"), $("#composeToSuggestions"));
@@ -2422,6 +2491,7 @@
 
   function closeCompose() {
     const dock = $("#hpsaCompose");
+    closeMsgContextMenu();
     dock.classList.remove("open", "expanded");
     document.body.classList.remove("compose-open");
   }
@@ -2580,10 +2650,7 @@
     btn.disabled = true;
     btn.textContent = "Sending…";
     const mobileSend = $("#composeMobileSendBtn");
-    if (mobileSend) {
-      mobileSend.disabled = true;
-      mobileSend.textContent = "Sending…";
-    }
+    if (mobileSend) mobileSend.disabled = true;
     $("#composeError").textContent = "";
     try {
       const sendBody = {
@@ -2612,10 +2679,7 @@
     } finally {
       btn.disabled = false;
       btn.textContent = "Send";
-      if (mobileSend) {
-        mobileSend.disabled = false;
-        mobileSend.textContent = "Send";
-      }
+      if (mobileSend) mobileSend.disabled = false;
     }
   }
 
