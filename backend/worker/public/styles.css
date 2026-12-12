@@ -518,10 +518,10 @@ input[type="checkbox"] {
 
 /* Thread list (grouped tiles matching Android) */
 .thread-list {
-  padding: 20px 24px 28px;
+  padding: 16px 20px 24px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .hpsa-row {
@@ -533,23 +533,15 @@ input[type="checkbox"] {
   background: var(--tile-read);
   cursor: pointer;
   transition: background-color var(--transition-fast), transform var(--transition-fast), box-shadow var(--transition-fast);
-  position: relative;
-}
-
-.hpsa-row:first-child {
-  border-top-left-radius: 16px;
-  border-top-right-radius: 16px;
-}
-
-.hpsa-row:last-child {
-  border-bottom-left-radius: 16px;
-  border-bottom-right-radius: 16px;
+  border-radius: 12px;
+  border: 1px solid transparent;
 }
 
 .hpsa-row:hover {
   background: var(--tile-hover);
+  border-color: var(--border);
   transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
 }
 
 .hpsa-row.unread {
@@ -559,17 +551,18 @@ input[type="checkbox"] {
 
 .hpsa-row.selected {
   background: var(--tile-selected);
+  border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .row-avatar {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: 999px;
   background: var(--accent-muted);
   color: #ffffff;
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 600;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -614,16 +607,17 @@ input[type="checkbox"] {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
 }
 
 .row-sender {
-  width: 190px;
+  width: 200px;
   flex-shrink: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 14px;
+  font-weight: 500;
   color: var(--text-secondary);
 }
 
@@ -635,11 +629,11 @@ input[type="checkbox"] {
 .row-count {
   display: inline-block;
   margin-left: 6px;
-  padding: 1px 6px;
+  padding: 2px 8px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
-  background: rgba(229, 222, 105, 0.18);
+  background: rgba(229, 222, 105, 0.15);
   color: var(--accent);
 }
 
@@ -654,6 +648,7 @@ input[type="checkbox"] {
 
 .row-subject {
   color: var(--text);
+  font-weight: 500;
 }
 
 .hpsa-row.unread .row-subject {
@@ -670,6 +665,7 @@ input[type="checkbox"] {
   white-space: nowrap;
   font-size: 12px;
   color: var(--text-secondary);
+  font-weight: 500;
 }
 
 .hpsa-row.unread .row-when {
