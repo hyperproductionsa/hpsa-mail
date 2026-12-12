@@ -827,7 +827,9 @@
 
     renderAccountUI();
     wireGlobalEvents();
+    window.addEventListener("popstate", routeFromHash);
     await loadMessages();
+    routeFromHash();
     startBackgroundSync();
   }
 
@@ -853,7 +855,39 @@
     }, 30000);
   }
 
-  function setFolder(next) {
+  const ROUTE_FOLDERS = ["inbox", "sent", "drafts", "starred", "important", "archive", "trash", "spam"];
+
+  function routeHash() {
+    const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+    const folder = ROUTE_FOLDERS.includes(parts[0]) ? parts[0] : "inbox";
+    const threadId = parts[1] === "t" && parts[2] ? decodeURIComponent(parts[2]) : "";
+    return { folder, threadId };
+  }
+
+  function syncHash(replace = false) {
+    const hash = "#/" + state.folder + (state.activeThreadId ? "/t/" + encodeURIComponent(state.activeThreadId) : "");
+    if (location.hash === hash) return;
+    if (replace) history.replaceState(null, "", hash);
+    else history.pushState(null, "", hash);
+  }
+
+  function routeFromHash() {
+    if (!state.token) return;
+    const { folder, threadId } = routeHash();
+    if (threadId) {
+      if (state.folder !== folder) applyFolder(folder);
+      if (state.activeThreadId !== threadId) openThread(threadId);
+      else syncHash(true);
+    } else if (state.activeThreadId || state.folder !== folder) {
+      if (state.folder !== folder) applyFolder(folder);
+      else closeThreadView(false);
+      syncHash(true);
+    } else {
+      syncHash(true);
+    }
+  }
+
+  function applyFolder(next) {
     state.folder = next;
     state.selectedIds.clear();
     state.selectMode = false;
@@ -865,6 +899,11 @@
     updateFolderHeading();
     closeThreadView(false);
     loadMessages();
+  }
+
+  function setFolder(next) {
+    applyFolder(next);
+    syncHash();
   }
 
   function updateFolderHeading() {
@@ -1461,11 +1500,13 @@
     document.body.classList.remove("thread-open");
     state.activeThreadId = "";
     state.currentThread = null;
+    syncHash();
     if (reload) loadMessages(false, { preserveSelection: true });
   }
 
   async function openThread(id, options = {}) {
     state.activeThreadId = id;
+    syncHash();
     try {
       const data = await request("/threads/" + encodeURIComponent(id) + "?mailboxId=" + encodeURIComponent(state.mailboxId));
       state.currentThread = data;
@@ -1489,6 +1530,11 @@
         if (row) row.is_read = 1;
       }
     } catch (error) {
+      if (!options.silent) {
+        state.activeThreadId = "";
+        state.currentThread = null;
+        syncHash(true);
+      }
       notify(error.message, true);
     }
   }
