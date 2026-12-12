@@ -1088,33 +1088,6 @@ iframe.email-html {
   border-top: 1px solid var(--border);
 }
 
-/* Reactions display */
-.msg-reactions {
-  display: flex;
-  gap: 4px;
-  margin-top: 8px;
-  flex-wrap: wrap;
-}
-
-.msg-reaction {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 6px;
-  border-radius: 12px;
-  background: var(--surface-alt);
-  border: 1px solid var(--border);
-  font-size: 14px;
-  cursor: pointer;
-  transition: background-color var(--transition-fast);
-}
-
-.msg-reaction:hover {
-  background: var(--hover-bg);
-}
-
 .thread-bottom-bar {
   display: flex;
   align-items: center;
