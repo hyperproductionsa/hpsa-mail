@@ -707,7 +707,10 @@ input[type="checkbox"] {
   gap: 4px;
   opacity: 0;
   transition: opacity var(--transition-fast);
-  margin-left: 8px;
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
 }
 
 .hpsa-row:hover .row-hover-actions {
