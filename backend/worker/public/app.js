@@ -2003,7 +2003,7 @@
               <span class="msg-sender-name">${esc(senderLabel)}</span>
               ${expanded && msg.from_email ? `<span class="msg-sender-email">&lt;${esc(msg.from_email)}&gt;</span>` : ""}
             </div>
-            <span class="msg-time">${esc(formatDate(msg.sent_at || msg.received_at))}</span>
+            <span class="msg-head-right"><span class="msg-time">${esc(formatDate(msg.sent_at || msg.received_at))}</span><span class="msg-head-actions"></span></span>
           </div>
           <div class="msg-meta-sub">
             ${expanded ? esc("to " + (toList.join(", ") || "you")) : esc(snippetPreview)}
@@ -2016,10 +2016,7 @@
         renderThread(data);
       });
 
-      // Per-message action buttons (Gmail-style)
-      const msgActionsHeader = document.createElement("div");
-      msgActionsHeader.className = "msg-actions-header";
-      
+      // Per-message action buttons (Gmail-style), pinned top-right after the date
       const replyBtn = document.createElement("button");
       replyBtn.type = "button";
       replyBtn.className = "msg-action-btn";
@@ -2071,8 +2068,8 @@
         }, 0);
       });
       
-      msgActionsHeader.append(replyBtn, moreBtn);
-      card.append(msgHeader, msgActionsHeader);
+      msgHeader.querySelector(".msg-head-actions").append(replyBtn, moreBtn);
+      card.append(msgHeader);
 
       if (expanded) {
         const bodyWrap = document.createElement("div");
@@ -2113,7 +2110,7 @@
             attachGmailQuoteToggles(emailRoot);
             const measure = () => {
               const height = Math.max(doc.documentElement?.scrollHeight || 0, doc.body?.scrollHeight || 0);
-              frame.style.height = Math.min(1600, Math.max(180, height + 4)) + "px";
+              frame.style.height = Math.max(180, height + 4) + "px";
             };
             doc.querySelectorAll("img").forEach((image) => image.addEventListener("load", measure));
             if (typeof ResizeObserver !== "undefined" && doc.body) {
@@ -2169,22 +2166,6 @@
         toLine.className = "msg-to-line";
         toLine.textContent = "to " + (toList.join(", ") || "you");
         bodyWrap.append(toLine);
-
-        const msgActions = document.createElement("div");
-        msgActions.className = "msg-actions";
-        [
-          { label: "Reply", icon: "reply", mode: "reply" },
-          { label: "Reply all", icon: "replyAll", mode: "replyAll" },
-          { label: "Forward", icon: "forward", mode: "forward" }
-        ].forEach((act) => {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "btn-outline";
-          btn.innerHTML = `${svgIcon(act.icon)}<span>${act.label}</span>`;
-          btn.addEventListener("click", () => openCompose({ mode: act.mode, message: msg, thread }));
-          msgActions.append(btn);
-        });
-        bodyWrap.append(msgActions);
 
         card.append(bodyWrap);
       }

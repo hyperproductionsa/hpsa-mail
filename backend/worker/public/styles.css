@@ -376,6 +376,7 @@ svg {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .toolbar {
@@ -899,9 +900,20 @@ input[type="checkbox"] {
   border: 1px solid rgba(229, 222, 105, 0.12);
   overflow: hidden;
   transition: background-color var(--transition-fast), transform var(--transition-fast), box-shadow var(--transition-fast);
-  border-radius: 16px;
-  margin-bottom: 12px;
+  border-radius: 0;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+
+.thread-messages > .msg-card:first-child {
+  border-radius: 16px 16px 0 0;
+}
+
+.thread-messages > .msg-card:last-child {
+  border-radius: 0 0 16px 16px;
+}
+
+.thread-messages > .msg-card:only-child {
+  border-radius: 16px;
 }
 
 .msg-card.collapsed {
@@ -943,7 +955,7 @@ input[type="checkbox"] {
 
 .msg-meta-top {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
 }
@@ -1079,13 +1091,17 @@ iframe.email-html {
   margin-top: 12px;
 }
 
-/* Per-message action buttons (Gmail-style) */
-.msg-actions-header {
-  display: flex;
+.msg-head-right {
+  display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-left: auto;
-  padding-top: 4px;
+  flex-shrink: 0;
+}
+
+.msg-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .msg-action-btn {
