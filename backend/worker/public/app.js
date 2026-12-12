@@ -733,6 +733,10 @@
       }).catch(() => {});
       let archivePoll = null;
       const renderArchiveStatus = async () => {
+        if (!pop.isConnected || pop.classList.contains("hidden")) {
+          if (archivePoll) { clearInterval(archivePoll); archivePoll = null; }
+          return null;
+        }
         const stats = await request("/admin/archive-rebuild");
         const run = stats.workflow;
         if (run && ["queued","running"].includes(run.status)) {

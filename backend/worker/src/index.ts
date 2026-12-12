@@ -655,23 +655,24 @@ async function rebuildArchivedMessage(env: Env, userId: string, messageId: strin
 
 async function archiveRebuildStatus(env: Env, userId: string): Promise<Record<string, number | boolean>> {
   const queries = [
-    "SELECT COUNT(*) AS value FROM messages WHERE user_id=? AND raw_object_key IS NOT NULL",
-    "SELECT COUNT(*) AS value FROM messages WHERE user_id=? AND raw_object_key IS NOT NULL AND ingestion_status='complete'",
-    "SELECT COUNT(*) AS value FROM messages WHERE user_id=? AND raw_object_key IS NOT NULL AND ingestion_status='failed'",
-    "SELECT COUNT(*) AS value FROM messages WHERE user_id=? AND raw_object_key IS NULL",
+    "SELECT COUNT(*) FILTER (WHERE raw_object_key IS NOT NULL) AS total, " +
+    "COUNT(*) FILTER (WHERE raw_object_key IS NOT NULL AND ingestion_status='complete') AS completed, " +
+    "COUNT(*) FILTER (WHERE raw_object_key IS NOT NULL AND ingestion_status='failed') AS failed, " +
+    "COUNT(*) FILTER (WHERE raw_object_key IS NULL) AS without_raw FROM messages WHERE user_id=?",
     "SELECT COUNT(*) AS value FROM message_recipients r JOIN messages m ON m.id=r.message_id WHERE m.user_id=?",
     "SELECT COUNT(*) AS value FROM mailbox_messages WHERE user_id=?",
     "SELECT COUNT(*) AS value FROM attachments WHERE user_id=? AND message_id IS NOT NULL"
   ];
-  const results = await Promise.all(queries.map(sql => env.DB.prepare(sql).bind(userId).first<{value:number}>()));
-  const values = results.map(result => Number(result?.value || 0));
-  const total = values[0];
-  const completed = values[1];
-  const failed = values[2];
+  const results = await Promise.all(queries.map(sql => env.DB.prepare(sql).bind(userId).first<Record<string,number>>()));
+  const messageStats = results[0] || {};
+  const total = Number(messageStats.total || 0);
+  const completed = Number(messageStats.completed || 0);
+  const failed = Number(messageStats.failed || 0);
+  const values = results.slice(1).map(result => Number((result as {value?:number})?.value || 0));
   return {
     total, completed, failed, remaining: Math.max(0, total - completed - failed),
-    withoutRaw: values[3], recipientRows: values[4], mailboxMembershipRows: values[5],
-    linkedAttachmentRows: values[6], done: total === completed && failed === 0
+    withoutRaw: Number(messageStats.without_raw || 0), recipientRows: values[0], mailboxMembershipRows: values[1],
+    linkedAttachmentRows: values[2], done: total === completed && failed === 0
   };
 }
 
@@ -1069,12 +1070,21 @@ async function api(request: Request, env: Env): Promise<Response> {
     const limit = Math.min(Math.max(Number(url.searchParams.get("limit") || 40), 1), 100);
     const before = url.searchParams.get("before") || "";
     const rows = await env.DB.prepare(`SELECT t.id,t.mailbox_id,t.subject,t.snippet,t.last_message_at,t.message_count,t.is_read,t.is_starred,t.is_important,t.is_archived,t.is_trashed,
-      (SELECT GROUP_CONCAT(DISTINCT m.from_name) FROM messages m WHERE m.thread_id=t.id) AS participants,
-      (SELECT COUNT(*) FROM attachments a JOIN messages m ON a.message_id=m.id WHERE m.thread_id=t.id AND m.user_id=t.user_id) AS attachment_count,
+      p.participants,p.attachment_count,
       (SELECT GROUP_CONCAT(DISTINCT a.file_name) FROM attachments a JOIN messages m ON a.message_id=m.id WHERE m.thread_id=t.id AND m.user_id=t.user_id LIMIT 3) AS attachment_names
-      FROM threads t WHERE t.user_id=? AND ${threadMailboxFilter} AND ${folderFilter} AND (?='' OR t.subject LIKE '%'||?||'%' OR t.snippet LIKE '%'||?||'%' OR t.id IN (SELECT thread_id FROM messages WHERE user_id=? AND ${messageMailboxFilter} AND (from_email LIKE '%'||?||'%' OR body_text LIKE '%'||?||'%')))
+      FROM threads t
+      LEFT JOIN (
+        SELECT m.thread_id,
+          GROUP_CONCAT(DISTINCT m.from_name) AS participants,
+          COUNT(DISTINCT a.id) AS attachment_count
+        FROM messages m
+        LEFT JOIN attachments a ON a.message_id=m.id
+        WHERE m.user_id=?
+        GROUP BY m.thread_id
+      ) p ON p.thread_id=t.id
+      WHERE t.user_id=? AND ${threadMailboxFilter} AND ${folderFilter} AND (?='' OR t.subject LIKE '%'||?||'%' OR t.snippet LIKE '%'||?||'%' OR t.id IN (SELECT thread_id FROM messages WHERE user_id=? AND ${messageMailboxFilter} AND (from_email LIKE '%'||?||'%' OR body_text LIKE '%'||?||'%')))
       AND (?='' OR t.last_message_at<?) ORDER BY t.last_message_at DESC LIMIT ?`)
-      .bind(userId, ...(requestedMailboxId ? [requestedMailboxId] : [userId]), query, query, query, userId, ...(requestedMailboxId ? [requestedMailboxId] : [userId]), query, query, before, before, limit).all();
+      .bind(userId, userId, ...(requestedMailboxId ? [requestedMailboxId] : [userId]), query, query, query, userId, ...(requestedMailboxId ? [requestedMailboxId] : [userId]), query, query, before, before, limit).all();
     return json({ threads: rows.results, nextBefore: rows.results.length === limit ? (rows.results[rows.results.length - 1] as {last_message_at:string}).last_message_at : null });
   }
 
