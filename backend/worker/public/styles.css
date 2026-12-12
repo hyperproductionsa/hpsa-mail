@@ -1902,6 +1902,7 @@ iframe.email-html {
 
   .thread-list {
     padding: 8px 10px 88px;
+    gap: 0;
   }
 
   .hpsa-row {
@@ -1909,9 +1910,31 @@ iframe.email-html {
     padding: 10px 12px;
     flex-wrap: nowrap;
     align-items: flex-start;
+    border-radius: 0;
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
+  }
+
+  .hpsa-row-wrap .row-swipe-bg {
+    border-radius: 0;
+  }
+
+  .hpsa-row-wrap:first-child:not(:last-child) .hpsa-row,
+  .hpsa-row-wrap:first-child:not(:last-child) .row-swipe-bg {
+    border-top-left-radius: 12px;
+    border-top-right-radius: 12px;
+  }
+
+  .hpsa-row-wrap:last-child:not(:first-child) .hpsa-row,
+  .hpsa-row-wrap:last-child:not(:first-child) .row-swipe-bg {
+    border-bottom-left-radius: 12px;
+    border-bottom-right-radius: 12px;
+  }
+
+  .hpsa-row-wrap:only-child .hpsa-row,
+  .hpsa-row-wrap:only-child .row-swipe-bg {
+    border-radius: 12px;
   }
 
   body.select-mode .hpsa-row .checkbox-wrap {
