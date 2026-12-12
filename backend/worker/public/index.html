@@ -145,10 +145,12 @@
               </div>
             </div>
 
-            <div id="hpsaThreadList" class="thread-list" role="list" aria-live="polite"></div>
+            <div class="pane-scroll" id="listScroll">
+              <div id="hpsaThreadList" class="thread-list" role="list" aria-live="polite"></div>
 
-            <div id="loadMoreWrap" class="load-more-wrap hidden">
-              <button id="loadMoreBtn" type="button" class="btn-outline">Load older messages</button>
+              <div id="loadMoreWrap" class="load-more-wrap hidden">
+                <button id="loadMoreBtn" type="button" class="btn-outline">Load older messages</button>
+              </div>
             </div>
           </section>
 
@@ -165,7 +167,9 @@
                 <button id="threadExpandAllBtn" type="button" class="btn-ghost hidden">Expand all</button>
               </div>
             </div>
-            <div id="threadContent" class="thread-content"></div>
+            <div class="pane-scroll" id="threadScroll">
+              <div id="threadContent" class="thread-content"></div>
+            </div>
           </section>
         </main>
       </div>

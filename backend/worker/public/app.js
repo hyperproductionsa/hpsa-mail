@@ -703,6 +703,7 @@
     $("#threadBackBtn").addEventListener("click", () => closeThreadView(true));
 
     const listViewEl = $("#listView");
+    const listScrollEl = $("#listScroll");
     const ptrInd = $("#ptrIndicator");
     const ptrSvg = ptrInd ? ptrInd.querySelector("svg") : null;
     let ptrStartY = 0;
@@ -722,7 +723,7 @@
       if (ptrInd) ptrInd.classList.remove("spinning");
     };
     listViewEl.addEventListener("touchstart", (e) => {
-      if (listViewEl.scrollTop <= 0 && !state.selectMode && !listViewEl.classList.contains("hidden")
+      if (listScrollEl.scrollTop <= 0 && !state.selectMode && !listViewEl.classList.contains("hidden")
         && window.matchMedia("(max-width: 767px)").matches) {
         ptrStartY = e.touches[0].clientY;
         ptrPulling = true;
@@ -1713,7 +1714,7 @@
 
   function safeEmailDocument(html) {
     const content = sanitizeEmailHtml(html, true);
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"><style>html,body{min-height:100%;margin:0;background:transparent!important;color:#e3e3e3;color-scheme:dark}body{padding:16px;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;overflow-x:auto}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:0!important;padding-left:9px!important;border-left:1px solid #9aa0a6!important}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}a{color:#8ab4f8;overflow-wrap:anywhere}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:#8ab4f8;font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}[hidden]{display:none!important}</style></head><body><div id="hpsa-email-root">${content}</div></body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"><style>html,body{min-height:100%;margin:0;background:transparent!important;color:#e3e3e3;color-scheme:dark;overflow:hidden}body{padding:8px;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;overflow:hidden}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:0!important;padding-left:9px!important;border-left:1px solid #9aa0a6!important}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}a{color:#8ab4f8;overflow-wrap:anywhere}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:#8ab4f8;font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}[hidden]{display:none!important}</style></head><body><div id="hpsa-email-root">${content}</div></body></html>`;
   }
 
   function applyGmailDarkMode(rootEl) {
