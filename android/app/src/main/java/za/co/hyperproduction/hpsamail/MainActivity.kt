@@ -431,9 +431,21 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
               if (style.color === getComputedStyle(parent).color) el.classList.add('hpsa-light-bg-default-text');
             });
             Array.prototype.forEach.call(rootEl.querySelectorAll('*'), function(el) {
-              if (el.tagName === 'A' || el.classList.contains('hpsa-light-bg-default-text')) return;
-              if (textLuminance(getComputedStyle(el).color) >= 0.5) return;
-              if (!hasBackground(el)) el.classList.add('hpsa-no-bg-light-text');
+              if (el.tagName === 'A' || el.closest('a') ||
+                  el.classList.contains('hpsa-light-bg-default-text')) return;
+              var computedColor = getComputedStyle(el).color;
+              var match = computedColor && computedColor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+              if (!match || (match[4] !== undefined && Number(match[4]) < 0.8)) return;
+              var r = Number(match[1]), g = Number(match[2]), b = Number(match[3]);
+              var luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+              var chroma = Math.max(r, g, b) - Math.min(r, g, b);
+              // Only recolor neutral dark text. Preserve intentional colored text,
+              // links, and text placed on an email's own colored/light surface.
+              if (luminance >= 0.5 || chroma > 24 || hasBackground(el)) return;
+              el.classList.add('hpsa-no-bg-light-text');
+              // Inline !important also wins over quoted-message CSS and inline
+              // color declarations that otherwise keep nested text black.
+              el.style.setProperty('color', '#e3e3e3', 'important');
             });
             Array.prototype.forEach.call(rootEl.querySelectorAll('img'), function(image) {
               var source = (image.getAttribute('src') || image.getAttribute('data-src') || '').toLowerCase();
