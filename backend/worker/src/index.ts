@@ -1059,7 +1059,9 @@ async function api(request: Request, env: Env): Promise<Response> {
     const limit = Math.min(Math.max(Number(url.searchParams.get("limit") || 40), 1), 100);
     const before = url.searchParams.get("before") || "";
     const rows = await env.DB.prepare(`SELECT t.id,t.mailbox_id,t.subject,t.snippet,t.last_message_at,t.message_count,t.is_read,t.is_starred,t.is_important,t.is_archived,t.is_trashed,
-      (SELECT GROUP_CONCAT(DISTINCT m.from_name) FROM messages m WHERE m.thread_id=t.id) AS participants
+      (SELECT GROUP_CONCAT(DISTINCT m.from_name) FROM messages m WHERE m.thread_id=t.id) AS participants,
+      (SELECT COUNT(*) FROM attachments a JOIN messages m ON a.message_id=m.id WHERE m.thread_id=t.id AND m.user_id=t.user_id) AS attachment_count,
+      (SELECT GROUP_CONCAT(DISTINCT a.file_name) FROM attachments a JOIN messages m ON a.message_id=m.id WHERE m.thread_id=t.id AND m.user_id=t.user_id LIMIT 3) AS attachment_names
       FROM threads t WHERE t.user_id=? AND ${threadMailboxFilter} AND ${folderFilter} AND (?='' OR t.subject LIKE '%'||?||'%' OR t.snippet LIKE '%'||?||'%' OR t.id IN (SELECT thread_id FROM messages WHERE user_id=? AND ${messageMailboxFilter} AND (from_email LIKE '%'||?||'%' OR body_text LIKE '%'||?||'%')))
       AND (?='' OR t.last_message_at<?) ORDER BY t.last_message_at DESC LIMIT ?`)
       .bind(userId, ...(requestedMailboxId ? [requestedMailboxId] : [userId]), query, query, query, userId, ...(requestedMailboxId ? [requestedMailboxId] : [userId]), query, query, before, before, limit).all();

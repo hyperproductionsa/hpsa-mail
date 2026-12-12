@@ -144,7 +144,8 @@
       close: '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>',
       expand: '<svg viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
       delete: '<svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
-      markunread: '<svg viewBox="0 0 24 24"><path d="M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z"/><path d="m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10"/></svg>'
+      markunread: '<svg viewBox="0 0 24 24"><path d="M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z"/><path d="m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10"/></svg>',
+      snooze: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>'
     };
     return icons[name] || "";
   };
@@ -1062,10 +1063,40 @@
       const subj = document.createElement("span");
       subj.className = "row-subject";
       subj.textContent = t.subject || "(no subject)";
+      
+      // Add paperclip icon if thread has attachments
+      if (t.attachment_count && t.attachment_count > 0) {
+        const paperclip = document.createElement("span");
+        paperclip.className = "subject-attachment-icon";
+        paperclip.innerHTML = svgIcon("paperclip");
+        paperclip.title = `${t.attachment_count} attachment${t.attachment_count > 1 ? 's' : ''}`;
+        subj.append(paperclip);
+      }
+      
       const snip = document.createElement("span");
       snip.className = "row-snippet";
       snip.textContent = t.snippet ? " — " + t.snippet : "";
       summary.append(subj, snip);
+
+      // Attachment chips
+      if (t.attachment_count && t.attachment_count > 0) {
+        const attachmentChips = document.createElement("div");
+        attachmentChips.className = "row-attachments";
+        const attachmentNames = t.attachment_names ? t.attachment_names.split(",") : [];
+        attachmentNames.forEach(name => {
+          const chip = document.createElement("span");
+          chip.className = "attachment-chip";
+          chip.innerHTML = svgIcon("paperclip") + " " + name.trim();
+          attachmentChips.append(chip);
+        });
+        if (t.attachment_count > 3) {
+          const moreChip = document.createElement("span");
+          moreChip.className = "attachment-chip more";
+          moreChip.textContent = `+${t.attachment_count - 3} more`;
+          attachmentChips.append(moreChip);
+        }
+        summary.append(attachmentChips);
+      }
 
       main.append(sender, summary);
 
@@ -1133,7 +1164,27 @@
         }
       });
 
-      hoverActions.append(archiveBtn, deleteBtn, unreadBtn);
+      const snoozeBtn = document.createElement("button");
+      snoozeBtn.type = "button";
+      snoozeBtn.className = "hover-action-btn";
+      snoozeBtn.title = "Snooze";
+      snoozeBtn.innerHTML = svgIcon("snooze");
+      snoozeBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        // Snooze functionality - move to archive for now
+        try {
+          await request("/threads/" + encodeURIComponent(t.id), {
+            method: "PATCH",
+            body: JSON.stringify({ isArchived: true })
+          });
+          t.is_archived = 1;
+          loadMessages(false);
+        } catch (error) {
+          notify(error.message, true);
+        }
+      });
+
+      hoverActions.append(archiveBtn, deleteBtn, unreadBtn, snoozeBtn);
 
       row.append(checkLabel, starBtn, impBtn, avatar, main, when, hoverActions);
       row.addEventListener("click", () => {
