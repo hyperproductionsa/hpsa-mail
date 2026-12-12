@@ -3301,9 +3301,9 @@ private fun NestedQuote(node: QuoteNode, depth: Int = 0, compose: Boolean = fals
             }
             Column(Modifier.weight(1f).padding(start = if (showQuoteRule) 8.dp else 0.dp, bottom = 8.dp)) {
                 if (!node.message.bodyHtml.isNullOrBlank()) {
-                    EmailHtmlBody(node.message.bodyHtml, MaterialTheme.colorScheme.background == Color.Black, compose, quoteControls = false)
+                    EmailHtmlBody(node.message.bodyHtml, MaterialTheme.colorScheme.background == Color.Black, compose, quoteControls = !compose)
                 } else {
-                    PlainMessageBody(node.message.body, MaterialTheme.colorScheme.onSurface, compose, quoteControls = false)
+                    PlainMessageBody(node.message.body, MaterialTheme.colorScheme.onSurface, compose, quoteControls = !compose)
                 }
                 if (!node.message.bodyIncludesQuote) node.previous?.let { NestedQuote(it, depth + 1, compose) }
             }
