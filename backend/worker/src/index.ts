@@ -389,6 +389,16 @@ function optimizeArchivedHtml(html: string): string {
   }
   return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' + responsiveStyles + '</head><body>' + html + '</body></html>';
 }
+
+function ensureQuoteSeparator(html: string): string {
+  if (!html) return html;
+  const marker = /<\w+\b[^>]*(?:data-hpsa-trimmed-quote|gmail_quote|hpsa-quote-container|yahoo_quoted|protonmail_quote|blockquote)/i;
+  const match = marker.exec(html);
+  if (!match) return html;
+  const before = html.slice(0, match.index);
+  if (/<br\s*\/?>\s*$/i.test(before)) return html;
+  return before + "<br>" + html.slice(match.index);
+}
 type ArchiveMessageRow = {
   id: string; user_id: string; mailbox_id: string; thread_id: string; raw_object_key: string;
   message_id: string | null; in_reply_to: string | null; references_json: string | null;
@@ -1162,7 +1172,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     const now = new Date().toISOString();
     await env.DB.prepare(`INSERT INTO drafts (id,user_id,mailbox_id,thread_id,to_json,cc_json,bcc_json,subject,body_text,body_html,attachment_ids_json,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET to_json=excluded.to_json,cc_json=excluded.cc_json,bcc_json=excluded.bcc_json,subject=excluded.subject,body_text=excluded.body_text,body_html=excluded.body_html,attachment_ids_json=excluded.attachment_ids_json,updated_at=excluded.updated_at WHERE drafts.user_id=excluded.user_id AND drafts.mailbox_id=excluded.mailbox_id`)
-      .bind(draftId,userId,input.mailboxId,input.threadId || null,JSON.stringify(input.to || []),JSON.stringify(input.cc || []),JSON.stringify(input.bcc || []),input.subject || "",input.bodyText || "",input.bodyHtml || "",JSON.stringify(attachmentIds),now).run();
+      .bind(draftId,userId,input.mailboxId,input.threadId || null,JSON.stringify(input.to || []),JSON.stringify(input.cc || []),JSON.stringify(input.bcc || []),input.subject || "",input.bodyText || "",ensureQuoteSeparator(input.bodyHtml || ""),JSON.stringify(attachmentIds),now).run();
     await env.DB.prepare("UPDATE attachments SET draft_id=NULL WHERE user_id=? AND draft_id=?").bind(userId,draftId).run();
     await env.DB.prepare("UPDATE attachments SET draft_id=?,message_id=NULL WHERE user_id=? AND id IN (" + (attachmentIds.length ? attachmentIds.map(() => "?").join(",") : "''") + ")").bind(draftId,userId,...attachmentIds).run();
     return json({ id: draftId, updatedAt: now }, 201);
@@ -1173,8 +1183,11 @@ async function api(request: Request, env: Env): Promise<Response> {
     const rows = await env.DB.prepare(`SELECT d.*,
       (SELECT json_group_array(json_object('id',a.id,'name',a.file_name,'size',a.size_bytes,'contentType',a.content_type)) FROM attachments a WHERE a.user_id=d.user_id AND a.draft_id=d.id) AS attachments_json
       FROM drafts d WHERE d.user_id=? AND (?='' OR d.mailbox_id=?) ORDER BY d.updated_at DESC`)
-      .bind(userId,mailboxId,mailboxId).all();
-    return json(rows.results);
+      .bind(userId,mailboxId,mailboxId).all<Record<string, unknown>>();
+    return json(rows.results.map((row) => ({
+      ...row,
+      body_html: ensureQuoteSeparator(typeof row.body_html === "string" ? row.body_html : "")
+    })));
   }
 
   if (path.startsWith("/api/drafts/") && method === "DELETE") {
@@ -1205,7 +1218,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     const bcc = Array.isArray(input.bcc) ? input.bcc.filter((value): value is string => typeof value === "string").map(value => value.trim()).filter(Boolean) : [];
     const subject = typeof input.subject === "string" ? input.subject : "";
     const bodyText = typeof input.bodyText === "string" ? input.bodyText : "";
-    const bodyHtml = typeof input.bodyHtml === "string" ? input.bodyHtml : "";
+    const bodyHtml = ensureQuoteSeparator(typeof input.bodyHtml === "string" ? input.bodyHtml : "");
     if (!mailboxId || !to.length || (!subject.trim() && !bodyText.trim())) return fail("A sender mailbox, at least one recipient, and message content are required");
     if (to.length + cc.length + bcc.length > 100) return fail("A maximum of 100 recipients is allowed",413);
     const mailbox = await env.DB.prepare("SELECT email,name FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(mailboxId,userId).first<{email:string;name:string}>();
