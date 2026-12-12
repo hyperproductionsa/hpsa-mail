@@ -400,7 +400,7 @@ private fun sanitizeEmailFragment(source: String): String {
 }
 
 private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteControls: Boolean): String {
-    val darkMode = dark && !compose
+    val darkMode = dark
     return """
         (function() {
           function applyGmailDarkMode(rootEl) {
@@ -2337,7 +2337,7 @@ private fun InboxScreen(
 private fun emailHtmlDocument(source: String, dark: Boolean, compose: Boolean = false, quoteControls: Boolean = true): String {
     val sanitizedSource = sanitizeEmailFragment(source)
     val body = sanitizedSource
-    val emailDark = dark && !compose
+    val emailDark = dark
     val foreground = if (emailDark) "#e3e3e3" else "#202124"
     val colorScheme = if (emailDark) "dark" else "light"
     val quotesCollapsed = body
