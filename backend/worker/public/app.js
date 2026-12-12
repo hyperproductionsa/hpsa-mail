@@ -2057,7 +2057,7 @@
         document.body.append(menu);
         const rect = moreBtn.getBoundingClientRect();
         menu.style.top = rect.bottom + "px";
-        menu.style.left = rect.left + "px";
+        menu.style.left = Math.max(8, rect.right - menu.offsetWidth) + "px";
         // Close menu when clicking outside
         setTimeout(() => {
           document.addEventListener("click", function closeMenu(e) {
