@@ -1713,6 +1713,31 @@ iframe.email-html {
   display: none;
 }
 
+/* Desktop: flat divided list instead of tiles */
+@media (min-width: 768px) {
+  .thread-list {
+    gap: 0;
+  }
+
+  .hpsa-row {
+    border-radius: 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .hpsa-row-wrap:last-child .hpsa-row {
+    border-bottom-color: transparent;
+  }
+
+  .hpsa-row .row-avatar {
+    display: none;
+  }
+
+  .hpsa-row:hover {
+    transform: none;
+    box-shadow: none;
+  }
+}
+
 @media (max-width: 767px) {
   .brand {
     display: none;
