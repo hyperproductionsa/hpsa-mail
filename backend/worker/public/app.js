@@ -34,6 +34,14 @@
   };
 
   let folderUnreadCount = 0;
+  let activeMsgMenuCleanup = null;
+
+  function closeMsgContextMenu() {
+    if (activeMsgMenuCleanup) {
+      activeMsgMenuCleanup();
+      activeMsgMenuCleanup = null;
+    }
+  }
 
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
@@ -1495,6 +1503,7 @@
   }
 
   function closeThreadView(reload = false) {
+    closeMsgContextMenu();
     $("#threadView").classList.add("hidden");
     $("#listView").classList.remove("hidden");
     document.body.classList.remove("thread-open");
@@ -1975,6 +1984,7 @@
 
     const host = $("#threadContent");
     host.replaceChildren();
+    closeMsgContextMenu();
 
     // Thread subject header + star + labels
     const headerRow = document.createElement("div");
@@ -2081,6 +2091,7 @@
       moreBtn.innerHTML = svgIcon("more");
       moreBtn.addEventListener("click", (e) => {
         e.stopPropagation();
+        closeMsgContextMenu();
         // Show context menu with more options
         const menu = document.createElement("div");
         menu.className = "msg-context-menu";
@@ -2095,7 +2106,7 @@
           btn.className = "msg-context-item";
           btn.innerHTML = `${svgIcon(opt.icon)}<span>${opt.label}</span>`;
           btn.addEventListener("click", () => {
-            document.body.removeChild(menu);
+            closeMsgContextMenu();
             opt.action();
           });
           menu.append(btn);
@@ -2104,15 +2115,23 @@
         const rect = moreBtn.getBoundingClientRect();
         menu.style.top = rect.bottom + "px";
         menu.style.left = Math.max(8, rect.right - menu.offsetWidth) + "px";
-        // Close menu when clicking outside
-        setTimeout(() => {
-          document.addEventListener("click", function closeMenu(e) {
-            if (!menu.contains(e.target)) {
-              document.body.removeChild(menu);
-              document.removeEventListener("click", closeMenu);
-            }
-          });
-        }, 0);
+
+        const onOutside = (ev) => {
+          if (!menu.contains(ev.target)) closeMsgContextMenu();
+        };
+        const onScroll = () => closeMsgContextMenu();
+        const onKey = (ev) => {
+          if (ev.key === "Escape") closeMsgContextMenu();
+        };
+        document.addEventListener("pointerdown", onOutside, true);
+        window.addEventListener("scroll", onScroll, true);
+        document.addEventListener("keydown", onKey, true);
+        activeMsgMenuCleanup = () => {
+          menu.remove();
+          document.removeEventListener("pointerdown", onOutside, true);
+          window.removeEventListener("scroll", onScroll, true);
+          document.removeEventListener("keydown", onKey, true);
+        };
       });
       
       msgHeader.querySelector(".msg-head-actions").append(replyBtn, moreBtn);
