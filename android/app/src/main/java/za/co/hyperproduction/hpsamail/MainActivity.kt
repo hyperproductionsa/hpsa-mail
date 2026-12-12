@@ -581,6 +581,23 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
     """.trimIndent()
 }
 
+private fun nestedQuoteChainAsHtml(node: QuoteNode, depth: Int = 0): String {
+    if (depth >= 8) return ""
+    val message = node.message
+    val body = message.bodyHtml?.let(::sanitizeEmailFragment)
+        ?: plainTextAsLinkedHtml(message.body.trim())
+    val sender = message.sender.takeIf { it.isNotBlank() } ?: message.email
+    val emailLink = message.email.takeIf { it.isNotBlank() }?.let {
+        " &lt;<a href=\"mailto:${escapeMailHtml(it)}\">${escapeMailHtml(it)}</a>&gt;"
+    }.orEmpty()
+    val previous = if (!message.bodyIncludesQuote) node.previous?.let {
+        nestedQuoteChainAsHtml(it, depth + 1)
+    }.orEmpty() else ""
+    return """<div class="hpsa-native-quote-level">
+        <div class="gmail_attr hpsa-quote-attribution">On ${escapeMailHtml(message.attributionDate)} ${escapeMailHtml(sender)}${emailLink} wrote:</div>
+        <blockquote class="gmail_quote hpsa-quoted-message">$body$previous</blockquote>
+    </div>"""
+}
 private fun quoteAsHtml(node: QuoteNode, mode: ComposeMode = ComposeMode.Reply, subject: String = ""): String {
     val message = node.message
     val body = message.bodyHtml?.let(::sanitizeEmailFragment)
@@ -593,7 +610,7 @@ private fun quoteAsHtml(node: QuoteNode, mode: ComposeMode = ComposeMode.Reply, 
     val emailLink = message.email.takeIf { it.isNotBlank() }?.let {
         "${if (sender.isNotBlank()) ", " else ""}&lt;<a href=\"mailto:${escapeMailHtml(it)}\">${escapeMailHtml(it)}</a>&gt;"
     }.orEmpty()
-    return """<br><details data-hpsa-trimmed-quote="true"><summary aria-label="Show quoted text">Show quoted text</summary><div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">$attribution$emailLink wrote:<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:9px;border-left:1px solid #9aa0a6;color:#a4a49b">$body</blockquote></div></details>"""
+    return """<br><details data-hpsa-trimmed-quote="true"><summary aria-label="Show quoted text">Show quoted text</summary>${nestedQuoteChainAsHtml(node)}</details>"""
 }
 
 private fun splitQuotedPlainText(value: String): Pair<String, String> {
@@ -2346,8 +2363,8 @@ private fun emailHtmlDocument(source: String, dark: Boolean, compose: Boolean = 
     val contentSecurityPolicy = "default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; script-src 'nonce-$scriptNonce'"
     return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="$colorScheme"><meta http-equiv="Content-Security-Policy" content="$contentSecurityPolicy"><style>
         html,body{width:100%;min-width:0;min-height:100%;margin:0;background:transparent!important;color:$foreground;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;color-scheme:$colorScheme;overflow-x:hidden}
-        body{width:100%;min-width:0;padding:12px;overflow-x:hidden}#hpsa-email-root{display:block;width:100%;min-width:0;max-width:100%;overflow-wrap:anywhere}*,*::before,*::after{box-sizing:border-box;max-width:100%;min-width:0}img,video,svg{max-width:100%!important;height:auto!important}table{max-width:100%!important;min-width:0!important;border-collapse:collapse}td,th{min-width:0!important;max-width:100%!important;overflow-wrap:anywhere;word-break:break-word}pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}[width]{max-width:100%!important}
-        a{overflow-wrap:anywhere}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}#hpsa-email-root[data-theme="dark"] .hpsa-no-bg-light-text{color:#e3e3e3!important}blockquote{max-width:100%;margin-left:0!important;padding-left:9px!important;border-left:1px solid #9aa0a6!important;overflow-wrap:anywhere}.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote,.gmail_quote_container *,.hpsa-quote-container *,.gmail_quote *,.yahoo_quoted *,.protonmail_quote *,blockquote *{font-size:inherit!important}.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote,.gmail_quote_container *,.hpsa-quote-container *,.gmail_quote *,.yahoo_quoted *,.protonmail_quote *,blockquote *{color:inherit!important}.gmail_quote_container a,.hpsa-quote-container a,.gmail_quote a,.yahoo_quoted a,.protonmail_quote a,blockquote a{color:${if (emailDark) "#8ab4f8" else "#1a73e8"}!important}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:${if (emailDark) "#c4c7c5" else "#444746"};font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}.hpsa-quote-toggle[data-compose="true"]{padding:1px 8px}.hpsa-quote-toggle[data-compose="false"]{display:block;width:100%;margin:4px 0;padding:0;border:0;border-radius:0;background:transparent;color:${if (emailDark) "#8ab4f8" else "#1a73e8"};font-size:13px;line-height:1.5;text-align:left;cursor:pointer}.hpsa-quoted-content[hidden],[hidden]{display:none!important}${if (compose) "#hpsa-email-root{font-size:16px!important}#hpsa-email-root *{font-size:inherit!important}" else ""}
+        body{width:100%;min-width:0;padding:${compose ? "0" : "12px"};overflow-x:hidden}#hpsa-email-root{display:block;width:100%;min-width:0;max-width:100%;overflow-wrap:anywhere}*,*::before,*::after{box-sizing:border-box;max-width:100%;min-width:0}img,video,svg{max-width:100%!important;height:auto!important}table{max-width:100%!important;min-width:0!important;border-collapse:collapse}td,th{min-width:0!important;max-width:100%!important;overflow-wrap:anywhere;word-break:break-word}pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}[width]{max-width:100%!important}
+        a{overflow-wrap:anywhere}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}#hpsa-email-root[data-theme="dark"] .hpsa-no-bg-light-text{color:#e3e3e3!important}.hpsa-native-quote-level{display:block;width:100%;margin:0;padding:0}.hpsa-native-quote-level>.hpsa-quote-attribution{display:block;margin:0;padding:0;font:14px/20px system-ui,-apple-system,Arial,sans-serif}.hpsa-native-quote-level>blockquote{margin:0 0 4px 0!important;padding:0 0 0 9px!important;border-left:1px solid #9aa0a6!important;overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:0!important;padding-left:9px!important;border-left:1px solid #9aa0a6!important;overflow-wrap:anywhere}.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote,.gmail_quote_container *,.hpsa-quote-container *,.gmail_quote *,.yahoo_quoted *,.protonmail_quote *,blockquote *{font-size:inherit!important}.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote,.gmail_quote_container *,.hpsa-quote-container *,.gmail_quote *,.yahoo_quoted *,.protonmail_quote *,blockquote *{color:inherit!important}.gmail_quote_container a,.hpsa-quote-container a,.gmail_quote a,.yahoo_quoted a,.protonmail_quote a,blockquote a{color:${if (emailDark) "#8ab4f8" else "#1a73e8"}!important}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:${if (emailDark) "#c4c7c5" else "#444746"};font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}.hpsa-quote-toggle[data-compose="true"]{padding:1px 8px}.hpsa-quote-toggle[data-compose="false"]{display:block;width:100%;margin:4px 0;padding:0;border:0;border-radius:0;background:transparent;color:${if (emailDark) "#8ab4f8" else "#1a73e8"};font-size:13px;line-height:1.5;text-align:left;cursor:pointer}.hpsa-quoted-content[hidden],[hidden]{display:none!important}${if (compose) "#hpsa-email-root{font-size:16px!important}#hpsa-email-root *{font-size:inherit!important}" else ""}
     </style></head><body><div id="hpsa-email-root">$quotesCollapsed</div><script nonce="$scriptNonce">$enhancementScript</script></body></html>"""
 }
 
@@ -2613,7 +2630,7 @@ private fun ThreadScreen(
                                 Text(if (showQuotedText) "Hide quoted text" else "Show quoted text",
                                     color = quotedLabelColor, fontSize = 13.sp)
                             }
-                            if (showQuotedText) NestedQuote(message.quoted)
+                            if (showQuotedText) EmailHtmlBody(nestedQuoteChainAsHtml(message.quoted), MaterialTheme.colorScheme.background == Color.Black)
                         }
 
                     }
@@ -3180,7 +3197,7 @@ private fun ComposeScreen(
                                 }
                             }
                         } else {
-                            NestedQuote(quote, compose = true)
+                            EmailHtmlBody(nestedQuoteChainAsHtml(quote), MaterialTheme.colorScheme.background == Color.Black, compose = true, quoteControls = false)
                         }
                     }
                 }
@@ -3310,46 +3327,6 @@ private fun MailPlainText(
     )
 }
 
-@Composable
-private fun NestedQuote(node: QuoteNode, depth: Int = 0, compose: Boolean = false) {
-    if (depth >= 8) return
-    Column(
-        Modifier.fillMaxWidth().padding(start = if (depth == 0) 0.dp else 1.dp)
-    ) {
-        val senderLabel = node.message.sender.takeIf { it.isNotBlank() }
-            ?: node.message.email
-        Text(
-            "On ${node.message.attributionDate} ${senderLabel} wrote:",
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
-            fontWeight = FontWeight.Normal,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        val showQuoteRule = true
-        Column(
-            Modifier.fillMaxWidth()
-                .drawBehind {
-                    if (showQuoteRule) {
-                        val stroke = 1.dp.toPx()
-                        drawLine(
-                            color = Color(0xFF9AA0A6),
-                            start = Offset(stroke / 2f, 0f),
-                            end = Offset(stroke / 2f, size.height),
-                            strokeWidth = stroke
-                        )
-                    }
-                }
-                .padding(start = if (showQuoteRule) 9.dp else 0.dp, top = 0.dp, bottom = 4.dp)
-        ) {
-            if (!node.message.bodyHtml.isNullOrBlank()) {
-                EmailHtmlBody(node.message.bodyHtml, MaterialTheme.colorScheme.background == Color.Black, compose, quoteControls = !compose)
-            } else {
-                PlainMessageBody(node.message.body, MaterialTheme.colorScheme.onSurface, compose, quoteControls = !compose)
-            }
-            if (!node.message.bodyIncludesQuote) node.previous?.let { NestedQuote(it, depth + 1, compose) }
-        }
-    }
-}
 
 @Composable
 private fun Avatar(name: String, color: Color, size: Int, selected: Boolean = false) {
