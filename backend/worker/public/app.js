@@ -17,6 +17,7 @@
     threads: [],
     nextBefore: null,
     selectedIds: new Set(),
+    selectMode: false,
     activeThreadId: "",
     currentThread: null,
     expandedMessageIndexes: new Set(),
@@ -31,6 +32,8 @@
     syncTimer: null,
     workerOnline: true
   };
+
+  let folderUnreadCount = 0;
 
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
@@ -699,6 +702,49 @@
     $("#loadMoreBtn").addEventListener("click", () => loadMessages(true));
     $("#threadBackBtn").addEventListener("click", () => closeThreadView(true));
 
+    const listViewEl = $("#listView");
+    const ptrInd = $("#ptrIndicator");
+    const ptrSvg = ptrInd ? ptrInd.querySelector("svg") : null;
+    let ptrStartY = 0;
+    let ptrPulling = false;
+    let ptrDist = 0;
+    const applyPtr = () => {
+      const pull = Math.min(ptrDist * 0.5, 100);
+      const list = $("#hpsaThreadList");
+      if (list) list.style.transform = pull ? "translateY(" + pull + "px)" : "";
+      if (ptrInd) ptrInd.style.opacity = String(Math.min(ptrDist / 70, 1));
+      if (ptrSvg) ptrSvg.style.transform = "rotate(" + Math.min(ptrDist * 3, 360) + "deg)";
+    };
+    const resetPtr = () => {
+      ptrPulling = false;
+      ptrDist = 0;
+      applyPtr();
+      if (ptrInd) ptrInd.classList.remove("spinning");
+    };
+    listViewEl.addEventListener("touchstart", (e) => {
+      if (listViewEl.scrollTop <= 0 && !state.selectMode && !listViewEl.classList.contains("hidden")) {
+        ptrStartY = e.touches[0].clientY;
+        ptrPulling = true;
+        ptrDist = 0;
+      }
+    }, { passive: true });
+    listViewEl.addEventListener("touchmove", (e) => {
+      if (!ptrPulling) return;
+      ptrDist = Math.max(0, e.touches[0].clientY - ptrStartY);
+      applyPtr();
+    }, { passive: true });
+    listViewEl.addEventListener("touchend", () => {
+      if (!ptrPulling) return;
+      ptrPulling = false;
+      if (ptrDist > 70) {
+        if (ptrInd) ptrInd.classList.add("spinning");
+        Promise.resolve(loadMessages(false)).finally(resetPtr);
+      } else {
+        resetPtr();
+      }
+    }, { passive: true });
+    listViewEl.addEventListener("touchcancel", resetPtr, { passive: true });
+
     $("#selectAllCheckbox").addEventListener("change", (e) => {
       if (e.target.checked) {
         state.threads.forEach((t) => state.selectedIds.add(t.id));
@@ -808,12 +854,39 @@
   function setFolder(next) {
     state.folder = next;
     state.selectedIds.clear();
+    state.selectMode = false;
+    document.body.classList.remove("select-mode");
     $$("[data-folder]").forEach((link) => {
       link.classList.toggle("active", link.dataset.folder === state.folder);
     });
-    $("#folderHeading").textContent = state.folder.toUpperCase();
+    folderUnreadCount = 0;
+    updateFolderHeading();
     closeThreadView(false);
     loadMessages();
+  }
+
+  function updateFolderHeading() {
+    const el = $("#folderHeading");
+    if (!el) return;
+    el.textContent = state.folder.toUpperCase() + (folderUnreadCount > 0 ? " (" + folderUnreadCount + ")" : "");
+  }
+
+  async function refreshFolderCount() {
+    if (state.folder === "drafts" || state.searchTerm) {
+      folderUnreadCount = 0;
+      updateFolderHeading();
+      return;
+    }
+    const folder = state.folder;
+    const mailboxId = state.mailboxId;
+    try {
+      const data = await request("/folder-count?folder=" + encodeURIComponent(folder) + "&mailboxId=" + encodeURIComponent(mailboxId));
+      if (state.folder !== folder || state.mailboxId !== mailboxId) return;
+      folderUnreadCount = Number(data.count) || 0;
+    } catch {
+      folderUnreadCount = 0;
+    }
+    updateFolderHeading();
   }
 
   async function loadMessages(append = false, options = {}) {
@@ -841,6 +914,7 @@
         }));
         state.nextBefore = null;
         renderList();
+        refreshFolderCount();
         return;
       }
 
@@ -857,6 +931,7 @@
       state.threads = append ? [...state.threads, ...rows] : rows;
       state.nextBefore = result.nextBefore || null;
       renderList();
+      refreshFolderCount();
     } catch (error) {
       notify(error.message, true);
       if (/Authentication required|token/i.test(error.message)) {
@@ -877,6 +952,8 @@
   function renderBulkActions() {
     const host = $("#bulkActions");
     const count = state.selectedIds.size;
+    state.selectMode = count > 0;
+    document.body.classList.toggle("select-mode", count > 0);
     $("#folderHeading").classList.toggle("hidden", count > 0);
     host.classList.toggle("hidden", count === 0);
     if (!count) {
@@ -908,6 +985,16 @@
     }
 
     host.replaceChildren();
+    if (state.selectMode) {
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "icon-btn";
+      cancelBtn.title = "Cancel selection";
+      cancelBtn.setAttribute("aria-label", "Cancel selection");
+      cancelBtn.innerHTML = svgIcon("close");
+      cancelBtn.addEventListener("click", exitSelectMode);
+      host.append(cancelBtn);
+    }
     actions.forEach((act) => {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -924,6 +1011,32 @@
     host.append(countLabel);
   }
 
+  function enterSelectMode(threadId) {
+    state.selectMode = true;
+    state.selectedIds.add(threadId);
+    document.body.classList.add("select-mode");
+    renderList();
+  }
+
+  function exitSelectMode() {
+    state.selectMode = false;
+    state.selectedIds.clear();
+    document.body.classList.remove("select-mode");
+    renderList();
+  }
+
+  function toggleThreadSelection(id) {
+    if (state.selectedIds.has(id)) state.selectedIds.delete(id);
+    else state.selectedIds.add(id);
+    renderList();
+  }
+
+  function closeSwipeWrap(wrap) {
+    const row = wrap.querySelector(".hpsa-row");
+    if (row) row.style.transform = "";
+    wrap.dataset.swipe = "";
+  }
+
   async function bulkPatch(change) {
     const ids = [...state.selectedIds];
     if (!ids.length) return;
@@ -932,6 +1045,8 @@
         ids.map((id) => request("/threads/" + encodeURIComponent(id), { method: "PATCH", body: JSON.stringify(change) }))
       );
       state.selectedIds.clear();
+      state.selectMode = false;
+      document.body.classList.remove("select-mode");
       await loadMessages();
     } catch (error) {
       notify(error.message, true);
@@ -944,6 +1059,8 @@
     try {
       await Promise.all(ids.map((id) => request("/drafts/" + encodeURIComponent(id), { method: "DELETE" })));
       state.selectedIds.clear();
+      state.selectMode = false;
+      document.body.classList.remove("select-mode");
       await loadMessages();
     } catch (error) {
       notify(error.message, true);
@@ -977,9 +1094,12 @@
     state.threads.forEach((t) => {
       const isSelected = state.selectedIds.has(t.id);
       const isUnread = !Number(t.is_read);
+      const wrap = document.createElement("div");
+      wrap.className = "hpsa-row-wrap";
       const row = document.createElement("div");
       row.className = "hpsa-row" + (isUnread ? " unread" : "") + (isSelected ? " selected" : "");
       row.dataset.threadId = t.id;
+      row.setAttribute("role", "listitem");
 
       const checkLabel = document.createElement("label");
       checkLabel.className = "checkbox-wrap";
@@ -997,6 +1117,7 @@
         selectAll.indeterminate = state.selectedIds.size > 0 && state.selectedIds.size < state.threads.length;
       });
       checkLabel.append(checkbox);
+      checkLabel.addEventListener("click", (e) => e.stopPropagation());
 
       const starBtn = document.createElement("button");
       starBtn.type = "button";
@@ -1188,13 +1309,138 @@
 
       row.append(checkLabel, starBtn, impBtn, avatar, main, when, hoverActions);
       row.addEventListener("click", () => {
+        if (state.selectMode && window.matchMedia("(max-width: 767px)").matches) {
+          toggleThreadSelection(t.id);
+          return;
+        }
+        if (wrap.dataset.swipe) {
+          closeSwipeWrap(wrap);
+          return;
+        }
         if (t.isDraft) {
           openCompose({ mode: "draft", draft: t.rawDraft });
         } else {
           openThread(t.id);
         }
       });
-      host.append(row);
+
+      let pressTimer = null;
+      const cancelPress = () => clearTimeout(pressTimer);
+      row.addEventListener("touchstart", () => {
+        if (state.selectMode) return;
+        cancelPress();
+        pressTimer = setTimeout(() => enterSelectMode(t.id), 500);
+      }, { passive: true });
+      row.addEventListener("touchend", cancelPress, { passive: true });
+      row.addEventListener("touchmove", cancelPress, { passive: true });
+      row.addEventListener("touchcancel", cancelPress, { passive: true });
+
+      if (!t.isDraft) {
+        const SWIPE_MAX = 76;
+        const swipeBg = document.createElement("div");
+        swipeBg.className = "row-swipe-bg";
+
+        const archiveAction = document.createElement("button");
+        archiveAction.type = "button";
+        archiveAction.className = "swipe-action swipe-left";
+        archiveAction.innerHTML = svgIcon("archive") + "<span>Archive</span>";
+        archiveAction.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          try {
+            await request("/threads/" + encodeURIComponent(t.id), {
+              method: "PATCH",
+              body: JSON.stringify({ isArchived: state.folder !== "archive" })
+            });
+            loadMessages(false);
+          } catch (error) {
+            notify(error.message, true);
+          }
+        });
+
+        const deleteAction = document.createElement("button");
+        deleteAction.type = "button";
+        deleteAction.className = "swipe-action swipe-right";
+        deleteAction.innerHTML = svgIcon("trash") + "<span>Delete</span>";
+        deleteAction.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          try {
+            await request("/threads/" + encodeURIComponent(t.id), {
+              method: "PATCH",
+              body: JSON.stringify({ isDeleted: true })
+            });
+            loadMessages(false);
+          } catch (error) {
+            notify(error.message, true);
+          }
+        });
+
+        swipeBg.append(archiveAction, deleteAction);
+        wrap.append(swipeBg);
+
+        let swipeStartX = 0;
+        let swipeStartY = 0;
+        let swipeBase = 0;
+        let swipeDragging = false;
+        let swipeMoved = false;
+
+        wrap.addEventListener("touchstart", (e) => {
+          if (state.selectMode) return;
+          const touch = e.touches[0];
+          swipeStartX = touch.clientX;
+          swipeStartY = touch.clientY;
+          swipeBase = wrap.dataset.swipe === "right" ? SWIPE_MAX : wrap.dataset.swipe === "left" ? -SWIPE_MAX : 0;
+          swipeDragging = true;
+          swipeMoved = false;
+        }, { passive: true });
+
+        wrap.addEventListener("touchmove", (e) => {
+          if (!swipeDragging) return;
+          const touch = e.touches[0];
+          const dx = touch.clientX - swipeStartX;
+          const dy = touch.clientY - swipeStartY;
+          if (!swipeMoved) {
+            if (Math.abs(dx) < 10) {
+              if (Math.abs(dy) > 12) swipeDragging = false;
+              return;
+            }
+            if (Math.abs(dx) < Math.abs(dy)) {
+              swipeDragging = false;
+              return;
+            }
+            swipeMoved = true;
+            row.classList.add("swipe-drag");
+          }
+          let off = swipeBase + dx;
+          if (off > SWIPE_MAX) off = SWIPE_MAX + (off - SWIPE_MAX) * 0.35;
+          else if (off < -SWIPE_MAX) off = -SWIPE_MAX + (off + SWIPE_MAX) * 0.35;
+          off = Math.max(-SWIPE_MAX, Math.min(SWIPE_MAX, off));
+          row.style.transform = off ? "translateX(" + off + "px)" : "";
+          wrap.dataset.swipe = off > 24 ? "right" : off < -24 ? "left" : "";
+        }, { passive: true });
+
+        const endSwipe = () => {
+          if (!swipeDragging) return;
+          swipeDragging = false;
+          row.classList.remove("swipe-drag");
+          const match = /translateX\((-?[\d.]+)px\)/.exec(row.style.transform || "");
+          const off = match ? parseFloat(match[1]) : 0;
+          let target = 0;
+          if (off > SWIPE_MAX / 2) target = SWIPE_MAX;
+          else if (off < -SWIPE_MAX / 2) target = -SWIPE_MAX;
+          row.style.transform = target ? "translateX(" + target + "px)" : "";
+          wrap.dataset.swipe = target === SWIPE_MAX ? "right" : target === -SWIPE_MAX ? "left" : "";
+          if (target !== 0) {
+            $$(".hpsa-row-wrap", host).forEach((other) => {
+              if (other !== wrap) closeSwipeWrap(other);
+            });
+          }
+        };
+        wrap.addEventListener("touchend", endSwipe, { passive: true });
+        wrap.addEventListener("touchcancel", endSwipe, { passive: true });
+      }
+
+      wrap.append(row);
+      host.append(wrap);
     });
 
     $("#messageRange").textContent = "1–" + state.threads.length;

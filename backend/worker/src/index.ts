@@ -1068,6 +1068,32 @@ async function api(request: Request, env: Env): Promise<Response> {
     return json({ threads: rows.results, nextBefore: rows.results.length === limit ? (rows.results[rows.results.length - 1] as {last_message_at:string}).last_message_at : null });
   }
 
+  if (method === "GET" && path === "/api/folder-count") {
+    const folder = url.searchParams.get("folder") || "inbox";
+    if (!["inbox","sent","drafts","starred","important","archive","trash","spam"].includes(folder)) {
+      return fail("Unsupported folder", 400);
+    }
+    if (folder === "drafts") return json({ count: 0 });
+    const requestedMailboxId = url.searchParams.get("mailboxId") || "";
+    if (requestedMailboxId) {
+      const mailbox = await env.DB.prepare("SELECT id FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1")
+        .bind(requestedMailboxId,userId).first();
+      if (!mailbox) return fail("Mailbox not found",404);
+    }
+    const threadMailboxFilter = requestedMailboxId ? "t.mailbox_id=?" : "t.mailbox_id IN (SELECT id FROM mailboxes WHERE user_id=? AND is_enabled=1)";
+    const folderFilter = folder === "starred" ? "t.is_starred=1 AND t.is_trashed=0"
+      : folder === "important" ? "t.is_important=1 AND t.is_trashed=0"
+      : folder === "archive" ? "t.is_archived=1 AND t.is_trashed=0"
+      : folder === "sent" ? "EXISTS (SELECT 1 FROM messages sent_message WHERE sent_message.thread_id=t.id AND sent_message.sent_at IS NOT NULL) AND t.is_trashed=0"
+      : folder === "trash" ? "t.is_trashed=1"
+      : folder === "spam" ? "t.folder_key='spam' AND t.is_trashed=0"
+      : "t.folder_key='inbox' AND t.is_archived=0 AND t.is_trashed=0";
+    const row = await env.DB.prepare(
+      `SELECT COUNT(*) AS count FROM threads t WHERE t.user_id=? AND ${threadMailboxFilter} AND ${folderFilter} AND t.is_read=0`
+    ).bind(userId, ...(requestedMailboxId ? [requestedMailboxId] : [userId])).first<{count:number}>();
+    return json({ count: row?.count || 0 });
+  }
+
   if (method === "GET" && path.startsWith("/api/threads/")) {
     const threadId = routeId(path, "/api/threads/");
     const mailboxId = url.searchParams.get("mailboxId") || "";
