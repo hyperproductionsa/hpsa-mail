@@ -722,7 +722,8 @@
       if (ptrInd) ptrInd.classList.remove("spinning");
     };
     listViewEl.addEventListener("touchstart", (e) => {
-      if (listViewEl.scrollTop <= 0 && !state.selectMode && !listViewEl.classList.contains("hidden")) {
+      if (listViewEl.scrollTop <= 0 && !state.selectMode && !listViewEl.classList.contains("hidden")
+        && window.matchMedia("(max-width: 767px)").matches) {
         ptrStartY = e.touches[0].clientY;
         ptrPulling = true;
         ptrDist = 0;
@@ -1328,7 +1329,7 @@
       let pressTimer = null;
       const cancelPress = () => clearTimeout(pressTimer);
       row.addEventListener("touchstart", () => {
-        if (state.selectMode) return;
+        if (state.selectMode || !window.matchMedia("(max-width: 767px)").matches) return;
         cancelPress();
         pressTimer = setTimeout(() => enterSelectMode(t.id), 500);
       }, { passive: true });
@@ -1336,7 +1337,7 @@
       row.addEventListener("touchmove", cancelPress, { passive: true });
       row.addEventListener("touchcancel", cancelPress, { passive: true });
 
-      if (!t.isDraft) {
+      if (!t.isDraft && window.matchMedia("(max-width: 767px)").matches) {
         const SWIPE_MAX = 76;
         const swipeBg = document.createElement("div");
         swipeBg.className = "row-swipe-bg";
