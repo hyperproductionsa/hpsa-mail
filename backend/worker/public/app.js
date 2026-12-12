@@ -36,6 +36,41 @@
   let folderUnreadCount = 0;
   let activeMsgMenuCleanup = null;
 
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
+
+  function clearApiCaches() {
+    if (!("caches" in window)) return;
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k.indexOf("hpsa-api") === 0).map((k) => caches.delete(k))))
+      .catch(() => {});
+  }
+
+  function invalidateApiPathsFor(path) {
+    if (!("caches" in window)) return;
+    const pathname = path.split("?")[0];
+    let prefixes;
+    if (pathname.startsWith("/threads")) {
+      prefixes = ["/api/threads", "/api/folder-count"];
+    } else if (pathname.startsWith("/drafts")) {
+      prefixes = ["/api/drafts"];
+    } else {
+      prefixes = ["/api/"];
+    }
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k.indexOf("hpsa-api") === 0).map(async (name) => {
+        const cache = await caches.open(name);
+        const requests = await cache.keys();
+        await Promise.all(
+          requests
+            .filter((r) => prefixes.some((p) => r.url.indexOf(p) !== -1))
+            .map((r) => cache.delete(r))
+        );
+      })))
+      .catch(() => {});
+  }
+
   function closeMsgContextMenu() {
     if (activeMsgMenuCleanup) {
       activeMsgMenuCleanup();
@@ -187,6 +222,9 @@
     const data = type.includes("application/json") ? await response.json() : await response.text();
     if (!response.ok) {
       throw new Error(data?.error || "Request failed (" + response.status + ")");
+    }
+    if ((options.method || "GET").toUpperCase() !== "GET") {
+      invalidateApiPathsFor(path);
     }
     return data;
   }
@@ -513,6 +551,7 @@
     document.body.classList.remove("thread-open", "compose-open");
     $("#hpsaCompose")?.classList.remove("open", "expanded");
     localStorage.removeItem(TOKEN_KEY);
+    clearApiCaches();
     state.token = "";
     state.user = null;
     state.mailboxes = [];
