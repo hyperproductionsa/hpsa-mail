@@ -746,6 +746,12 @@ input[type="checkbox"] {
   z-index: 0;
   border-radius: 12px;
   overflow: hidden;
+  visibility: hidden;
+}
+
+.hpsa-row-wrap[data-swipe] .row-swipe-bg,
+.hpsa-row-wrap.swipe-active .row-swipe-bg {
+  visibility: visible;
 }
 
 .hpsa-row-wrap .hpsa-row {

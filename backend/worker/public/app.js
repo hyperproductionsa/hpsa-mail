@@ -1035,6 +1035,7 @@
     const row = wrap.querySelector(".hpsa-row");
     if (row) row.style.transform = "";
     wrap.dataset.swipe = "";
+    wrap.classList.remove("swipe-active");
   }
 
   async function bulkPatch(change) {
@@ -1409,6 +1410,7 @@
             }
             swipeMoved = true;
             row.classList.add("swipe-drag");
+            wrap.classList.add("swipe-active");
           }
           let off = swipeBase + dx;
           if (off > SWIPE_MAX) off = SWIPE_MAX + (off - SWIPE_MAX) * 0.35;
@@ -1422,6 +1424,7 @@
           if (!swipeDragging) return;
           swipeDragging = false;
           row.classList.remove("swipe-drag");
+          wrap.classList.remove("swipe-active");
           const match = /translateX\((-?[\d.]+)px\)/.exec(row.style.transform || "");
           const off = match ? parseFloat(match[1]) : 0;
           let target = 0;
