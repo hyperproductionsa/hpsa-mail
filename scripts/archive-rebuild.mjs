@@ -118,6 +118,13 @@ async function rebuild(row){
       [id,row.user_id,key,name,type,bytes.length,now,row.id,disposition||null,a.contentId||null,checksum,inline?1:0,meta]);
     attachmentMetadata.push({id,name,contentType:type,size:bytes.length,contentDisposition:disposition||null,contentId:a.contentId||null,isInline:inline,related:Boolean(a.related),checksumSha256:checksum});
   }
+  const parentCandidates=[...new Set([inReplyTo,...references.slice().reverse()].filter(Boolean))];
+  if(parentCandidates.length){
+    const matches=await query("SELECT id,message_id FROM messages WHERE user_id=? AND mailbox_id=? AND thread_id=? AND id<>? AND message_id IN (SELECT value FROM json_each(?))",[row.user_id,row.mailbox_id,row.thread_id,row.id,JSON.stringify(parentCandidates)]);
+    const byMessageId=new Map(matches.map(item=>[item.message_id,item.id]));
+    const parentId=parentCandidates.map(value=>byMessageId.get(value)).find(Boolean);
+    if(parentId)await query("UPDATE messages SET parent_message_id=COALESCE(parent_message_id,?) WHERE id=? AND user_id=?",[parentId,row.id,row.user_id]);
+  }
   const participantsRows=await query("SELECT from_email,to_json,cc_json,bcc_json FROM messages WHERE user_id=? AND thread_id=?",[row.user_id,row.thread_id]);
   const participants=new Set();
   for(const p of participantsRows){if(p.from_email)participants.add(p.from_email.toLowerCase());for(const v of [...parseJson(p.to_json,[]),...parseJson(p.cc_json,[]),...parseJson(p.bcc_json,[])])if(typeof v==="string")participants.add(v.toLowerCase());}
