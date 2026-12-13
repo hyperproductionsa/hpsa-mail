@@ -1053,7 +1053,10 @@ input[type="checkbox"] {
 
 iframe.email-html {
   display: block;
+  box-sizing: border-box;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   min-height: 180px;
   border: 0;
   border-radius: 0;
