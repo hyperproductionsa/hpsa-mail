@@ -1051,17 +1051,72 @@ input[type="checkbox"] {
   font-size: 13px;
 }
 
-iframe.email-html {
+.email-html-content {
   display: block;
   box-sizing: border-box;
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  min-height: 180px;
-  border: 0;
-  border-radius: 0;
+  margin: 0 auto;
+  padding: 0 8px;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font: 14px/1.55 system-ui, -apple-system, Arial, sans-serif;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.email-html-content,
+.email-html-content * {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+.email-html-content img,
+.email-html-content video,
+.email-html-content canvas {
+  max-width: 100% !important;
+  height: auto !important;
+}
+
+.email-html-content table {
+  max-width: 100% !important;
+}
+
+.email-html-content pre {
+  white-space: pre-wrap !important;
+  overflow-wrap: anywhere !important;
+}
+
+.email-html-content td,
+.email-html-content th {
+  overflow-wrap: anywhere;
+}
+
+.email-html-content blockquote {
+  max-width: 100%;
+  margin-left: 0 !important;
+  padding-left: 9px !important;
+  border-left: 1px solid #9aa0a6 !important;
+}
+
+.email-html-content .hpsa-quote-toggle {
+  display: inline-block;
+  max-width: 100%;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
   background: transparent;
-  color-scheme: dark;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.email-quoted-content {
+  margin-top: 8px;
 }
 
 .msg-attachments {
@@ -2376,3 +2431,21 @@ iframe.email-html {
 :root[data-theme="light"] input,
 :root[data-theme="light"] textarea,
 :root[data-theme="light"] select { color-scheme:light; }
+
+
+/* Email bodies render in the page without a nested browsing context. */
+@media (max-width: 767px) {
+  .msg-body-wrap > .email-html-content {
+    width: 100%;
+    max-width: 100%;
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+
+  .compose-editor .email-html-content {
+    width: 100%;
+    max-width: 100%;
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+}
