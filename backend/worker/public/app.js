@@ -2558,6 +2558,11 @@
       $("#composeTitle").textContent = "New message";
     }
 
+    $("#composeEditor").querySelectorAll(".email-html-content").forEach((root) => {
+      wrapComposerQuotedContent(root);
+      setEmailDarkMode(root, effectiveTheme === "dark");
+    });
+
     renderComposeAttachments();
     dock.classList.add("open");
     document.body.classList.add("compose-open");
