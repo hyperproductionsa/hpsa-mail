@@ -79,31 +79,19 @@
   }
 
   const $ = (selector, root = document) => root.querySelector(selector);
-  const $ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+  const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
 
-  const themeKey = "hpsa-mail-theme-v1";
   const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
-  let themeOverride = localStorage.getItem(themeKey);
-  if (themeOverride !== "dark" && themeOverride !== "light") themeOverride = null;
-  let effectiveTheme = "dark";
+  let effectiveTheme = systemTheme.matches ? "dark" : "light";
 
-  function applyTheme(persist = false) {
-    const selected = themeOverride || (systemTheme.matches ? "dark" : "light");
+  function applyTheme() {
+    const selected = systemTheme.matches ? "dark" : "light";
     effectiveTheme = selected;
     document.documentElement.dataset.theme = selected;
     document.documentElement.style.colorScheme = selected;
     document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
       meta.content = selected === "dark" ? "#000000" : "#ffffff";
     });
-    const toggle = $("#themeToggleBtn");
-    if (toggle) {
-      toggle.setAttribute("aria-pressed", String(themeOverride !== null));
-      toggle.setAttribute("aria-label", themeOverride ? "Return to system appearance" : "Override system appearance");
-      toggle.title = themeOverride ? "Return to system appearance" : "Override system appearance";
-      toggle.innerHTML = selected === "dark"
-        ? '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>'
-        : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
-    }
     document.querySelectorAll("iframe.email-html").forEach((frame) => {
       try {
         const doc = frame.contentDocument;
@@ -116,17 +104,10 @@
         }
       } catch (_) {}
     });
-    if (persist) localStorage.setItem(themeKey, themeOverride || "system");
   }
 
   applyTheme();
-  $("#themeToggleBtn")?.addEventListener("click", () => {
-    themeOverride = themeOverride !== null ? null : (systemTheme.matches ? "light" : "dark");
-    applyTheme(true);
-  });
-  systemTheme.addEventListener?.("change", () => {
-    if (themeOverride === null) applyTheme();
-  });
+  systemTheme.addEventListener?.("change", applyTheme);
 
   const esc = (value) =>
     String(value ?? "").replace(/[&<>"']/g, (ch) => (
