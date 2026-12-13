@@ -1,5 +1,5 @@
 import PostalMime from "postal-mime";
-import { S3Client, GetObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, GetObjectCommand, PutObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { createHash } from "node:crypto";
 
 const env = process.env;
@@ -90,7 +90,13 @@ async function rebuild(row){
   const attachmentMetadata=[];
   const prefix=row.raw_object_key.replace(/\.eml$/i,"")+"/";
   const oldAttachments=await query("SELECT id,object_key,file_name,content_type,size_bytes FROM attachments WHERE user_id=? AND message_id=?",[row.user_id,row.id]);
-  const stored=await query("SELECT id,object_key,file_name,content_type,size_bytes FROM attachments WHERE user_id=? AND substr(object_key,1,length(?))=?",[row.user_id,prefix,prefix]);
+  const stored=[];
+  let continuation;
+  do {
+    const page=await s3.send(new ListObjectsV2Command({Bucket:bucket,Prefix:prefix,ContinuationToken:continuation,MaxKeys:1000}));
+    stored.push(...(page.Contents||[]));
+    continuation=page.NextContinuationToken;
+  } while(continuation);
   const used=new Set();
   for(const [i,a] of (email.attachments||[]).entries()){
     const bytes=Buffer.from(a.content instanceof Uint8Array?a.content:a.content instanceof ArrayBuffer?new Uint8Array(a.content):typeof a.content==="string"?Buffer.from(a.content,a.encoding==="base64"?"base64":"utf8"):[]);
@@ -99,10 +105,10 @@ async function rebuild(row){
     const checksum=hash(bytes);
     const oldRow=oldAttachments.find(x=>!used.has(x.id)&&x.file_name===name&&x.content_type===type&&Number(x.size_bytes)===bytes.length);
     const id=oldRow?.id||"r2-"+hash(row.id+"|"+i+"|"+checksum).slice(0,32);
-    const key=oldRow?.object_key||stored.find(x=>!used.has(x.id)&&Number(x.size_bytes)===bytes.length&&x.file_name===name)?.object_key||prefix+"rebuild-"+hash(row.id+"|"+i+"|"+checksum).slice(0,32);
+    const archived=stored.find(x=>!used.has(x.Key)&&Number(x.Size)===bytes.length);
+    const key=oldRow?.object_key||archived?.Key||prefix+"rebuild-"+hash(row.id+"|"+i+"|"+checksum).slice(0,32);
     used.add(id);used.add(key);
-    if(!stored.some(x=>x.object_key===key)){
-      const {PutObjectCommand}=await import("@aws-sdk/client-s3");
+    if(!stored.some(x=>x.Key===key)){
       await s3.send(new PutObjectCommand({Bucket:bucket,Key:key,Body:bytes,ContentType:type,Metadata:{userId:row.user_id,fileName:name,rebuiltFrom:row.raw_object_key}}));
     }
     const disposition=a.disposition||"",inline=Boolean(a.related||disposition.toLowerCase()==="inline");
