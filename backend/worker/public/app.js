@@ -79,7 +79,54 @@
   }
 
   const $ = (selector, root = document) => root.querySelector(selector);
-  const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+  const $ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+
+  const themeKey = "hpsa-mail-theme-v1";
+  const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
+  let themeOverride = localStorage.getItem(themeKey);
+  if (themeOverride !== "dark" && themeOverride !== "light") themeOverride = null;
+  let effectiveTheme = "dark";
+
+  function applyTheme(persist = false) {
+    const selected = themeOverride || (systemTheme.matches ? "dark" : "light");
+    effectiveTheme = selected;
+    document.documentElement.dataset.theme = selected;
+    document.documentElement.style.colorScheme = selected;
+    document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+      meta.content = selected === "dark" ? "#000000" : "#ffffff";
+    });
+    const toggle = $("#themeToggleBtn");
+    if (toggle) {
+      toggle.setAttribute("aria-pressed", String(themeOverride !== null));
+      toggle.setAttribute("aria-label", themeOverride ? "Return to system appearance" : "Override system appearance");
+      toggle.title = themeOverride ? "Return to system appearance" : "Override system appearance";
+      toggle.innerHTML = selected === "dark"
+        ? '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>'
+        : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+    }
+    document.querySelectorAll("iframe.email-html").forEach((frame) => {
+      try {
+        const doc = frame.contentDocument;
+        const root = doc && (doc.getElementById("hpsa-email-root") || doc.body);
+        if (!root) return;
+        if (typeof frame.contentWindow.hpsaSetEmailDarkMode === "function") {
+          frame.contentWindow.hpsaSetEmailDarkMode(selected === "dark");
+        } else {
+          setEmailDarkMode(root, selected === "dark");
+        }
+      } catch (_) {}
+    });
+    if (persist) localStorage.setItem(themeKey, themeOverride || "system");
+  }
+
+  applyTheme();
+  $("#themeToggleBtn")?.addEventListener("click", () => {
+    themeOverride = themeOverride !== null ? null : (systemTheme.matches ? "light" : "dark");
+    applyTheme(true);
+  });
+  systemTheme.addEventListener?.("change", () => {
+    if (themeOverride === null) applyTheme();
+  });
 
   const esc = (value) =>
     String(value ?? "").replace(/[&<>"']/g, (ch) => (
@@ -1881,64 +1928,128 @@
 
   function safeEmailDocument(html) {
     const content = sanitizeEmailHtml(html, true);
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"><style>html,body{min-height:100%;margin:0;background:transparent!important;color:#e3e3e3;color-scheme:dark;overflow:hidden}body{padding:8px;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;overflow:hidden}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:0!important;padding-left:9px!important;border-left:1px solid #9aa0a6!important}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}#hpsa-email-root[data-theme="dark"] .hpsa-no-bg-light-text{color:#e3e3e3!important}a{color:#8ab4f8;overflow-wrap:anywhere}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:#8ab4f8;font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}[hidden]{display:none!important}</style></head><body><div id="hpsa-email-root">${content}</div></body></html>`;
+    const dark = effectiveTheme === "dark";
+    const foreground = dark ? "#e3e3e3" : "#202124";
+    const colorScheme = dark ? "dark" : "light";
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="${colorScheme}"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"><style>html,body{min-height:100%;margin:0;background:transparent!important;color:${foreground};color-scheme:${colorScheme};overflow:hidden}body{padding:8px;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;overflow:hidden}*,*::before,*::after{box-sizing:border-box;max-width:100%}img,video{max-width:100%!important;height:auto!important}table{max-width:100%!important}td,th{overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:0!important;padding-left:9px!important;border-left:1px solid #9aa0a6!important}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}a{color:${dark ? "#8ab4f8" : "#1a73e8"};overflow-wrap:anywhere}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:${dark ? "#8ab4f8" : "#1a73e8"};font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}[hidden]{display:none!important}</style></head><body><div id="hpsa-email-root" data-theme="${effectiveTheme}">${content}</div></body></html>`;
+  }
+
+  /* LP News-style email colour transformation with exact inline-style restoration. */
+  const emailOriginalStyles = new WeakMap();
+
+  function emailColorToRgba(value) {
+    const match = String(value || "").match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/ ]\s*([\d.]+)%?)?\s*\)/i);
+    if (!match) return null;
+    const alpha = match[4] === undefined ? 1 : Number(match[4]) / (String(value).includes("%") ? 100 : 1);
+    return { r:Math.max(0,Math.min(255,Number(match[1]))), g:Math.max(0,Math.min(255,Number(match[2]))), b:Math.max(0,Math.min(255,Number(match[3]))), a:Math.max(0,Math.min(1,alpha)) };
+  }
+
+  function emailRgbToHsl({ r, g, b }) {
+    r /= 255; g /= 255; b /= 255;
+    const max = Math.max(r,g,b), min = Math.min(r,g,b), delta = max-min;
+    let h=0, s=0, l=(max+min)/2;
+    if (delta) {
+      s=delta/(1-Math.abs(2*l-1));
+      switch(max) { case r: h=((g-b)/delta)%6; break; case g: h=(b-r)/delta+2; break; default: h=(r-g)/delta+4; }
+      h*=60; if(h<0) h+=360;
+    }
+    return {h,s,l};
+  }
+
+  function emailHslToRgb({h,s,l}) {
+    const c=(1-Math.abs(2*l-1))*s, x=c*(1-Math.abs((h/60)%2-1)), m=l-c/2;
+    let rgb;
+    if(h<60) rgb=[c,x,0]; else if(h<120) rgb=[x,c,0]; else if(h<180) rgb=[0,c,x];
+    else if(h<240) rgb=[0,x,c]; else if(h<300) rgb=[x,0,c]; else rgb=[c,0,x];
+    return rgb.map(value=>Math.round((value+m)*255));
+  }
+
+  function emailDarkColor(value, kind) {
+    const rgba=emailColorToRgba(value);
+    if(!rgba||rgba.a===0) return null;
+    const hsl=emailRgbToHsl(rgba);
+    let lightness=hsl.l;
+    if(kind==="background") {
+      if(lightness>0.55) lightness=0.11+(1-lightness)*0.22;
+      else if(lightness>0.28) lightness=0.13+(lightness-0.28)*0.18;
+    } else if(kind==="text") {
+      if(lightness<0.55) lightness=0.88-lightness*0.12;
+    } else {
+      if(lightness>0.55) lightness=0.34;
+      else if(lightness>0.22) lightness=0.30;
+    }
+    const [r,g,b]=emailHslToRgb({...hsl,l:Math.max(0,Math.min(1,lightness))});
+    return `rgba(${r}, ${g}, ${b}, ${rgba.a})`;
+  }
+
+  function setEmailDarkMode(rootEl, enabled) {
+    if(!rootEl) return;
+    const view=rootEl.ownerDocument.defaultView;
+    rootEl.dataset.theme=enabled?"dark":"light";
+    const elements=[rootEl,...rootEl.querySelectorAll("*")];
+    elements.forEach(element=>{
+      if(element.matches("img,svg,video,audio,canvas,iframe,picture,source")) return;
+      if(!enabled) {
+        if(!emailOriginalStyles.has(element)) return;
+        const original=emailOriginalStyles.get(element);
+        if(original===null) element.removeAttribute("style");
+        else element.setAttribute("style",original);
+        emailOriginalStyles.delete(element);
+        return;
+      }
+      if(emailOriginalStyles.has(element)) return;
+      emailOriginalStyles.set(element,element.hasAttribute("style")?element.getAttribute("style"):null);
+      const computed=view.getComputedStyle(element);
+      const hasBackgroundImage=computed.backgroundImage&&computed.backgroundImage!=="none";
+      if(!hasBackgroundImage) {
+        const background=emailDarkColor(computed.backgroundColor,"background");
+        if(background) element.style.setProperty("background-color",background,"important");
+      }
+      const color=emailDarkColor(computed.color,"text");
+      if(color) element.style.setProperty("color",color,"important");
+      const isQuoteRail=element.matches("blockquote")&&!!element.closest("#hpsa-email-root");
+      ["top","right","bottom","left"].forEach(side=>{
+        if(isQuoteRail&&side==="left") return;
+        const border=emailDarkColor(computed.getPropertyValue("border-"+side+"-color"),"border");
+        if(border) element.style.setProperty("border-"+side+"-color",border,"important");
+      });
+    });
+
+    if(enabled) {
+      rootEl.querySelectorAll("img").forEach(image=>{
+        const source=(image.getAttribute("src")||image.getAttribute("data-src")||"").toLowerCase();
+        if(!(source.includes(".png")||source.startsWith("data:image/png"))) return;
+        const inspect=()=>{
+          if(!image.naturalWidth||!image.naturalHeight) return;
+          try {
+            const canvas=rootEl.ownerDocument.createElement("canvas");
+            const scale=Math.min(1,96/image.naturalWidth,96/image.naturalHeight);
+            canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));
+            canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
+            const context=canvas.getContext("2d",{willReadFrequently:true});
+            if(!context) return;
+            context.drawImage(image,0,0,canvas.width,canvas.height);
+            const pixels=context.getImageData(0,0,canvas.width,canvas.height).data;
+            let visible=0;
+            for(let p=0;p<pixels.length;p+=4) {
+              if(pixels[p+3]===0) continue;
+              visible++;
+              if(pixels[p]>8||pixels[p+1]>8||pixels[p+2]>8) return;
+            }
+            if(visible) image.classList.add("email-dark-logo");
+          } catch(_) {
+            // Unreadable/cross-origin PNGs remain unchanged.
+          }
+        };
+        if(image.complete) inspect(); else image.addEventListener("load",inspect,{once:true});
+      });
+    } else {
+      rootEl.querySelectorAll("img.email-dark-logo").forEach(image=>image.classList.remove("email-dark-logo"));
+    }
   }
 
   function applyGmailDarkMode(rootEl) {
-    const view = rootEl.ownerDocument.defaultView;
-    const parseColor = (color) => {
-      const match = color && color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
-      if (!match || (match[4] !== undefined && Number(match[4]) < 0.8) || color === 'transparent') return null;
-      return [Number(match[1]), Number(match[2]), Number(match[3])];
-    };
-    const isLightSurface = (rgb) => rgb && (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255 >= 0.8;
-    const hasLightSurface = (el) => {
-      let node = el;
-      while (node && node !== rootEl) {
-        const rgb = parseColor(view.getComputedStyle(node).backgroundColor);
-        if (rgb) return isLightSurface(rgb);
-        node = node.parentElement;
-      }
-      return false;
-    };
-    rootEl.querySelectorAll('*').forEach((el) => {
-      if (el.tagName === 'A' || el.closest('a')) return;
-      const rgb = parseColor(view.getComputedStyle(el).color);
-      if (!rgb || hasLightSurface(el)) return;
-      const luminance = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
-      const chroma = Math.max(...rgb) - Math.min(...rgb);
-      // Recolor neutral dark text on transparent or dark surfaces, including inline
-      // black declarations. Keep colored text and text on intentionally light surfaces.
-      if (luminance < 0.5 && chroma <= 24) el.classList.add('hpsa-no-bg-light-text');
-    });
-    rootEl.querySelectorAll('img').forEach((image) => {
-      const source = (image.getAttribute('src') || image.getAttribute('data-src') || '').toLowerCase();
-      if (!(source.includes('.png') || source.startsWith('data:image/png'))) return;
-      const inspect = () => {
-        if (!image.naturalWidth || !image.naturalHeight) return;
-        try {
-          const canvas = rootEl.ownerDocument.createElement('canvas');
-          const scale = Math.min(1, 96 / image.naturalWidth, 96 / image.naturalHeight);
-          canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-          canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-          const context = canvas.getContext('2d', { willReadFrequently: true });
-          if (!context) return;
-          context.drawImage(image, 0, 0, canvas.width, canvas.height);
-          const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-          let visible = 0;
-          for (let p = 0; p < pixels.length; p += 4) {
-            if (pixels[p + 3] === 0) continue;
-            visible++;
-            if (pixels[p] > 8 || pixels[p + 1] > 8 || pixels[p + 2] > 8) return;
-          }
-          if (visible) image.classList.add('email-dark-logo');
-        } catch (_) {
-          // Cross-origin images that cannot be inspected are left unchanged.
-        }
-      };
-      if (image.complete) inspect();
-      else image.addEventListener('load', inspect, { once: true });
-    });
+    setEmailDarkMode(rootEl,true);
   }
 
   function attachGmailQuoteToggles(rootEl) {
@@ -1986,19 +2097,14 @@
       parts[0].before(button);
     }
 
-    let darkModeApplied = false;
+    let darkModeApplied = null;
     const setDarkMode = (dark) => {
       if (dark === darkModeApplied) return;
-      rootEl.dataset.theme = dark ? 'dark' : 'light';
-      if (dark) applyGmailDarkMode(rootEl);
-      else {
-        rootEl.querySelectorAll('img.email-dark-logo').forEach((image) => image.classList.remove('email-dark-logo'));
-        rootEl.querySelectorAll('.hpsa-light-bg-default-text').forEach((el) => el.classList.remove('hpsa-light-bg-default-text'));
-      }
+      setEmailDarkMode(rootEl, dark);
       darkModeApplied = dark;
     };
     rootEl.ownerDocument.defaultView.hpsaSetEmailDarkMode = setDarkMode;
-    setDarkMode(true);
+    setDarkMode(effectiveTheme === "dark");
   }
 
   function renderThread(data) {
@@ -2299,6 +2405,7 @@
             if (!doc) return;
             const emailRoot = doc.getElementById("hpsa-email-root") || doc.body;
             attachGmailQuoteToggles(emailRoot);
+            setEmailDarkMode(emailRoot, effectiveTheme === "dark");
             const measure = () => {
               const height = Math.max(doc.documentElement?.scrollHeight || 0, doc.body?.scrollHeight || 0);
               frame.style.height = Math.max(180, height + 4) + "px";
