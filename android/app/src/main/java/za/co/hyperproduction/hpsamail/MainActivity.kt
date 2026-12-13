@@ -404,48 +404,33 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
     return """
         (function() {
           function applyGmailDarkMode(rootEl) {
-            var isLightSurface = function(color) {
+            var parseColor = function(color) {
               var match = color && color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
-              if (!match || (match[4] !== undefined && Number(match[4]) < 0.8)) return false;
-              var r = Number(match[1]), g = Number(match[2]), b = Number(match[3]);
-              return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 >= 0.8;
+              if (!match || (match[4] !== undefined && Number(match[4]) < 0.8) || color === 'transparent') return null;
+              return [Number(match[1]), Number(match[2]), Number(match[3])];
             };
-            var textLuminance = function(color) {
-              var match = color && color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
-              if (!match) return 1;
-              var r = Number(match[1]), g = Number(match[2]), b = Number(match[3]);
-              return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+            var isLightSurface = function(rgb) {
+              return !!rgb && (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255 >= 0.8;
             };
-            var hasBackground = function(el) {
+            var hasLightSurface = function(el) {
               var node = el;
-              while (node && node !== rootEl.ownerDocument.body) {
-                var bg = getComputedStyle(node).backgroundColor;
-                if (bg && bg !== 'transparent' && !/rgba\([^)]*,\s*0(?:\.0+)?\)$/.test(bg)) return true;
+              while (node && node !== rootEl) {
+                var rgb = parseColor(getComputedStyle(node).backgroundColor);
+                if (rgb) return isLightSurface(rgb);
                 node = node.parentElement;
               }
               return false;
             };
             Array.prototype.forEach.call(rootEl.querySelectorAll('*'), function(el) {
-              var style = getComputedStyle(el), parent = el.parentElement;
-              if (!parent || !isLightSurface(style.backgroundColor) || el.style.getPropertyValue('color')) return;
-              if (style.color === getComputedStyle(parent).color) el.classList.add('hpsa-light-bg-default-text');
-            });
-            Array.prototype.forEach.call(rootEl.querySelectorAll('*'), function(el) {
-              if (el.tagName === 'A' || el.closest('a') ||
-                  el.classList.contains('hpsa-light-bg-default-text')) return;
-              var computedColor = getComputedStyle(el).color;
-              var match = computedColor && computedColor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
-              if (!match || (match[4] !== undefined && Number(match[4]) < 0.8)) return;
-              var r = Number(match[1]), g = Number(match[2]), b = Number(match[3]);
-              var luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-              var chroma = Math.max(r, g, b) - Math.min(r, g, b);
-              // Only recolor neutral dark text. Preserve intentional colored text,
-              // links, and text placed on an email's own colored/light surface.
-              if (luminance >= 0.5 || chroma > 24 || hasBackground(el)) return;
-              el.classList.add('hpsa-no-bg-light-text');
-              // Inline !important also wins over quoted-message CSS and inline
-              // color declarations that otherwise keep nested text black.
-              el.style.setProperty('color', '#e3e3e3', 'important');
+              if (el.tagName === 'A' || el.closest('a')) return;
+              var rgb = parseColor(getComputedStyle(el).color);
+              if (!rgb || hasLightSurface(el)) return;
+              var luminance = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+              var chroma = Math.max.apply(null, rgb) - Math.min.apply(null, rgb);
+              // Match webmail: recolor neutral dark text on transparent or dark
+              // surfaces, including inline black declarations. Preserve links,
+              // colored text, and text on intentionally light surfaces.
+              if (luminance < 0.5 && chroma <= 24) el.classList.add('hpsa-no-bg-light-text');
             });
             Array.prototype.forEach.call(rootEl.querySelectorAll('img'), function(image) {
               var source = (image.getAttribute('src') || image.getAttribute('data-src') || '').toLowerCase();
