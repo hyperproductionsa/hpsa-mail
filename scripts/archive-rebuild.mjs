@@ -89,7 +89,7 @@ async function rebuild(row){
   }
   const attachmentMetadata=[];
   const prefix=row.raw_object_key.replace(/\.eml$/i,"")+"/";
-  const oldAttachments=await query("SELECT id,object_key,file_name,content_type,size_bytes FROM attachments WHERE user_id=? AND message_id=?",[row.user_id,row.id]);
+  const oldAttachments=await query("SELECT id,object_key,file_name,content_type,size_bytes FROM attachments WHERE user_id=? AND substr(object_key,1,length(?))=? ORDER BY created_at,id",[row.user_id,prefix,prefix]);
   const stored=[];
   let continuation;
   do {
