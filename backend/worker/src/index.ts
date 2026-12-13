@@ -1003,7 +1003,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     ).bind(userId).first<{id:string;workflow_instance_id:string|null;status:string}>();
     if (active) return json({ ...(await archiveRebuildStatus(env,userId)), workflow:active, alreadyRunning:true });
 
-    const condition = input.action === "retry_failed" ? "ingestion_status='failed'" : "1=1";
+    const condition = input.action === "retry_failed" ? "ingestion_status='failed'" : "ingestion_status<>'complete'";
     await env.DB.prepare(
       "UPDATE messages SET ingestion_status='pending' WHERE user_id=? AND raw_object_key IS NOT NULL AND " + condition
     ).bind(userId).run();
