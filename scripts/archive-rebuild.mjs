@@ -105,8 +105,7 @@ async function rebuild(row){
     const checksum=hash(bytes);
     const oldRow=oldAttachments.find(x=>!used.has(x.id)&&x.file_name===name&&x.content_type===type&&Number(x.size_bytes)===bytes.length);
     const id=oldRow?.id||"r2-"+hash(row.id+"|"+i+"|"+checksum).slice(0,32);
-    const archived=stored.find(x=>!used.has(x.Key)&&Number(x.Size)===bytes.length);
-    const key=oldRow?.object_key||archived?.Key||prefix+"rebuild-"+hash(row.id+"|"+i+"|"+checksum).slice(0,32);
+    const key=oldRow?.object_key||prefix+"rebuild-"+hash(row.id+"|"+i+"|"+checksum).slice(0,32);
     used.add(id);used.add(key);
     if(!stored.some(x=>x.Key===key)){
       await s3.send(new PutObjectCommand({Bucket:bucket,Key:key,Body:bytes,ContentType:type,Metadata:{userId:row.user_id,fileName:name,rebuiltFrom:row.raw_object_key}}));
@@ -119,7 +118,6 @@ async function rebuild(row){
       [id,row.user_id,key,name,type,bytes.length,now,row.id,disposition||null,a.contentId||null,checksum,inline?1:0,meta]);
     attachmentMetadata.push({id,name,contentType:type,size:bytes.length,contentDisposition:disposition||null,contentId:a.contentId||null,isInline:inline,related:Boolean(a.related),checksumSha256:checksum});
   }
-  await query("UPDATE messages SET headers_json=?,attachment_json=? WHERE id=? AND user_id=?",[JSON.stringify(merged),JSON.stringify(attachmentMetadata),row.id,row.user_id]);
   const participantsRows=await query("SELECT from_email,to_json,cc_json,bcc_json FROM messages WHERE user_id=? AND thread_id=?",[row.user_id,row.thread_id]);
   const participants=new Set();
   for(const p of participantsRows){if(p.from_email)participants.add(p.from_email.toLowerCase());for(const v of [...parseJson(p.to_json,[]),...parseJson(p.cc_json,[]),...parseJson(p.bcc_json,[])])if(typeof v==="string")participants.add(v.toLowerCase());}
@@ -131,6 +129,8 @@ async function rebuild(row){
     [hash(row.id+"|membership").slice(0,32),folder[0]?.id||null,now,now,row.id,row.user_id]);
   await query("INSERT INTO ingestion_jobs (id,user_id,mailbox_id,raw_object_key,rfc_message_id,fingerprint,status,attempt_count,next_attempt_at,last_error,created_at,updated_at) VALUES (?,?,?,?,?,?,'complete',1,NULL,NULL,?,?) ON CONFLICT(id) DO UPDATE SET raw_object_key=excluded.raw_object_key,rfc_message_id=excluded.rfc_message_id,fingerprint=excluded.fingerprint,status='complete',attempt_count=ingestion_jobs.attempt_count+1,next_attempt_at=NULL,last_error=NULL,updated_at=excluded.updated_at",
     [row.id,row.user_id,row.mailbox_id,row.raw_object_key,messageId||null,fingerprint,now,now]);
+  // Write the completion marker last: an interrupted message is retried on the next run.
+  await query("UPDATE messages SET headers_json=?,attachment_json=? WHERE id=? AND user_id=?",[JSON.stringify(merged),JSON.stringify(attachmentMetadata),row.id,row.user_id]);
 }
 const owner=await query("SELECT id FROM users WHERE email='contact@hyperproduction.co.za' AND status='active' LIMIT 1");
 if(!owner.length)throw new Error("Primary HPSA account not found");
