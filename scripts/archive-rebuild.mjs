@@ -89,14 +89,16 @@ async function rebuild(row){
   }
   const attachmentMetadata=[];
   const prefix=row.raw_object_key.replace(/\.eml$/i,"")+"/";
-  const oldAttachments=await query("SELECT id,object_key,file_name,content_type,size_bytes FROM attachments WHERE user_id=? AND substr(object_key,1,length(?))=? ORDER BY created_at,id",[row.user_id,prefix,prefix]);
+  const oldAttachments=(email.attachments||[]).length?await query("SELECT id,object_key,file_name,content_type,size_bytes FROM attachments WHERE user_id=? AND substr(object_key,1,length(?))=? ORDER BY created_at,id",[row.user_id,prefix,prefix]):[];
   const stored=[];
-  let continuation;
-  do {
-    const page=await s3.send(new ListObjectsV2Command({Bucket:bucket,Prefix:prefix,ContinuationToken:continuation,MaxKeys:1000}));
-    stored.push(...(page.Contents||[]));
-    continuation=page.NextContinuationToken;
-  } while(continuation);
+  if((email.attachments||[]).length){
+    let continuation;
+    do {
+      const page=await s3.send(new ListObjectsV2Command({Bucket:bucket,Prefix:prefix,ContinuationToken:continuation,MaxKeys:1000}));
+      stored.push(...(page.Contents||[]));
+      continuation=page.NextContinuationToken;
+    } while(continuation);
+  }
   const used=new Set();
   for(const [i,a] of (email.attachments||[]).entries()){
     const bytes=Buffer.from(a.content instanceof Uint8Array?a.content:a.content instanceof ArrayBuffer?new Uint8Array(a.content):typeof a.content==="string"?Buffer.from(a.content,a.encoding==="base64"?"base64":"utf8"):[]);
