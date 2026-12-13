@@ -2356,8 +2356,6 @@ iframe.email-html {
 :root[data-theme="light"] .mobile-nav { background:rgba(255,255,255,.96); border-color:var(--border); color:var(--text); }
 :root[data-theme="light"] .hpsa-row .attachment-chip { background:var(--surface-variant); color:var(--text-secondary); }
 :root[data-theme="light"] .hpsa-row .attachment-chip.more { background:#e8eaed; }
-:root[data-theme="light"] .theme-toggle { color:var(--text-secondary); }
-:root[data-theme="light"] .theme-toggle:hover { color:var(--accent); }
 :root[data-theme="light"] .msg-card,
 :root[data-theme="light"] .hpsa-row,
 :root[data-theme="light"] .compose-dock,
@@ -2375,5 +2373,3 @@ iframe.email-html {
 :root[data-theme="light"] input,
 :root[data-theme="light"] textarea,
 :root[data-theme="light"] select { color-scheme:light; }
-.theme-toggle { flex:0 0 auto; }
-.theme-toggle svg { width:19px; height:19px; }
