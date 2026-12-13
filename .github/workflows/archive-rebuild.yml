@@ -27,6 +27,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Validate rebuild script syntax
+        run: node --check scripts/archive-rebuild.mjs
       - name: Install archive dependencies
         run: npm install --no-save --no-package-lock postal-mime@4.2.1 @aws-sdk/client-s3@3.800.0
       - name: Rebuild records from R2 originals
