@@ -1732,7 +1732,7 @@
 
   function sanitizeEmailHtml(source, includeHeadStyles = false, collapseQuotes = true) {
     const parsed = new DOMParser().parseFromString(String(source || ""), "text/html");
-    parsed.querySelectorAll("script,iframe,object,embed,form,base,link,meta[http-equiv],input,button,textarea,select").forEach((node) => node.remove());
+    parsed.querySelectorAll("script,iframe,object,embed,form,base,link,meta[http-equiv],input,button,textarea,select,style").forEach((node) => node.remove());
     parsed.querySelectorAll("*").forEach((element) => {
       for (const attribute of Array.from(element.attributes)) {
         const name = attribute.name.toLowerCase();
@@ -1745,7 +1745,7 @@
           const safe = /^(https?:|mailto:|tel:|cid:|data:image\/|#)/i.test(normalized);
           if (!safe) element.removeAttribute(attribute.name);
           else if (normalized !== value) element.setAttribute(attribute.name, normalized);
-        } else if (name === "style" && /(expression\s*\(|javascript\s*:|-moz-binding|behavior\s*:)/i.test(value)) {
+        } else if (name === "style" && /(expression\s*\(|javascript\s*:|-moz-binding|behavior\s*:|position\s*:\s*fixed|z-index\s*:)/i.test(value)) {
           element.removeAttribute(attribute.name);
         }
       }
