@@ -74,8 +74,8 @@ async function rebuild(row){
   const fingerprint=hash(raw);
   const merged={...old,messageId,inReplyTo,references,date:email.date||header("date")||received,replyTo:reply.map(x=>x.address),
     archive:{...(old.archive||{}),source:"r2-original-eml",rawHeadersPreserved:true,fingerprint,parser:"postal-mime",rebuiltAt:now,headerCount:headers.length,attachmentCount:(email.attachments||[]).length}};
-  await query("UPDATE messages SET from_name=?,from_email=?,to_json=?,cc_json=?,bcc_json=?,subject=?,body_text=?,body_html=?,html_body_optimized=?,received_at=COALESCE(received_at,?),headers_json=?,message_id=COALESCE(message_id,?),in_reply_to=COALESCE(in_reply_to,?),references_json=?,raw_headers=?,mime_version=?,fingerprint=?,ingestion_status='complete' WHERE id=? AND user_id=?",
-    [fromName,from,JSON.stringify(to.map(x=>x.address)),JSON.stringify(cc.map(x=>x.address)),JSON.stringify(bcc.map(x=>x.address)),subject,bodyText,bodyHtml,optimize(bodyHtml),received,JSON.stringify(merged),messageId||null,inReplyTo||null,JSON.stringify(references),rawHeaders,header("mime-version")||null,fingerprint,row.id,row.user_id]);
+  await query("UPDATE messages SET from_name=?,from_email=?,to_json=?,cc_json=?,bcc_json=?,subject=?,body_text=?,body_html=?,html_body_optimized=?,received_at=COALESCE(received_at,?),message_id=COALESCE(message_id,?),in_reply_to=COALESCE(in_reply_to,?),references_json=?,raw_headers=?,mime_version=?,fingerprint=?,ingestion_status='complete' WHERE id=? AND user_id=?",
+    [fromName,from,JSON.stringify(to.map(x=>x.address)),JSON.stringify(cc.map(x=>x.address)),JSON.stringify(bcc.map(x=>x.address)),subject,bodyText,bodyHtml,optimize(bodyHtml),received,messageId||null,inReplyTo||null,JSON.stringify(references),rawHeaders,header("mime-version")||null,fingerprint,row.id,row.user_id]);
   const existing=await query("SELECT recipient_type,email,display_name FROM message_recipients WHERE message_id=?",[row.id]);
   const seen=new Set(existing.map(x=>x.recipient_type+"|"+String(x.email).toLowerCase()+"|"+(x.display_name||"")));
   for(const [kind,items] of [["to",to],["cc",cc],["bcc",bcc],["reply_to",reply]]){
@@ -119,7 +119,7 @@ async function rebuild(row){
       [id,row.user_id,key,name,type,bytes.length,now,row.id,disposition||null,a.contentId||null,checksum,inline?1:0,meta]);
     attachmentMetadata.push({id,name,contentType:type,size:bytes.length,contentDisposition:disposition||null,contentId:a.contentId||null,isInline:inline,related:Boolean(a.related),checksumSha256:checksum});
   }
-  await query("UPDATE messages SET attachment_json=? WHERE id=? AND user_id=?",[JSON.stringify(attachmentMetadata),row.id,row.user_id]);
+  await query("UPDATE messages SET headers_json=?,attachment_json=? WHERE id=? AND user_id=?",[JSON.stringify(merged),JSON.stringify(attachmentMetadata),row.id,row.user_id]);
   const participantsRows=await query("SELECT from_email,to_json,cc_json,bcc_json FROM messages WHERE user_id=? AND thread_id=?",[row.user_id,row.thread_id]);
   const participants=new Set();
   for(const p of participantsRows){if(p.from_email)participants.add(p.from_email.toLowerCase());for(const v of [...parseJson(p.to_json,[]),...parseJson(p.cc_json,[]),...parseJson(p.bcc_json,[])])if(typeof v==="string")participants.add(v.toLowerCase());}
@@ -134,13 +134,15 @@ async function rebuild(row){
 }
 const owner=await query("SELECT id FROM users WHERE email='contact@hyperproduction.co.za' AND status='active' LIMIT 1");
 if(!owner.length)throw new Error("Primary HPSA account not found");
-const rows=await query("SELECT m.id,m.user_id,m.mailbox_id,m.thread_id,m.raw_object_key,m.message_id,m.in_reply_to,m.references_json,m.from_name,m.from_email,m.to_json,m.cc_json,m.bcc_json,m.subject,m.body_text,m.body_html,m.received_at,m.sent_at,m.headers_json,m.attachment_json,t.folder_key FROM messages m JOIN threads t ON t.id=m.thread_id WHERE m.user_id=? AND m.raw_object_key IS NOT NULL ORDER BY COALESCE(m.received_at,m.sent_at),m.id",[owner[0].id]);
+const rows=await query("SELECT m.id,m.user_id,m.mailbox_id,m.thread_id,m.raw_object_key,m.message_id,m.in_reply_to,m.references_json,m.from_name,m.from_email,m.to_json,m.cc_json,m.bcc_json,m.subject,m.body_text,m.body_html,m.received_at,m.sent_at,m.headers_json,m.attachment_json,m.html_body_optimized,t.folder_key FROM messages m JOIN threads t ON t.id=m.thread_id WHERE m.user_id=? AND m.raw_object_key IS NOT NULL ORDER BY COALESCE(m.received_at,m.sent_at),m.id",[owner[0].id]);
 console.log("Found "+rows.length+" messages with R2 originals. Processing all to make the import safely repeatable.");
-let processed=0,failed=0;
+let processed=0,failed=0,skipped=0;
 for(const row of rows){
+  const archive=parseJson(row.headers_json).archive;
+  if(archive?.source==="r2-original-eml" && archive.fingerprint && row.html_body_optimized!==null){skipped++;continue;}
   try{await rebuild(row);processed++;console.log("OK "+processed+"/"+rows.length+" "+row.id);}
   catch(error){failed++;console.error("FAILED "+row.id+": "+(error?.message||String(error)));}
   await pause(200);
 }
-console.log(JSON.stringify({total:rows.length,processed,failed}));
+console.log(JSON.stringify({total:rows.length,processed,skipped,failed}));
 if(failed)process.exitCode=1;
