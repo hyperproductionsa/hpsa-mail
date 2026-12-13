@@ -29,14 +29,87 @@ jobs:
           node-version: 22
       - name: Validate rebuild script syntax
         run: node --check scripts/archive-rebuild.mjs
+      - name: Verify Cloudflare account token and D1 access (read-only)
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'NODE'
+          const required = [
+            "CLOUDFLARE_ACCOUNT_ID",
+            "CLOUDFLARE_D1_DATABASE_ID",
+            "CLOUDFLARE_API_TOKEN"
+          ];
+          for (const key of required) {
+            if (!process.env[key]?.trim()) {
+              console.error(`Preflight failed: GitHub secret ${key} is missing or empty.`);
+              process.exit(1);
+            }
+          }
+
+          const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const databaseId = process.env.CLOUDFLARE_D1_DATABASE_ID;
+          const token = process.env.CLOUDFLARE_API_TOKEN;
+          const base = "https://api.cloudflare.com/client/v4";
+          const headers = { Authorization: `Bearer ${token}` };
+
+          async function readJson(response, label) {
+            let data;
+            try {
+              data = await response.json();
+            } catch {
+              throw new Error(`${label}: Cloudflare returned a non-JSON response (HTTP ${response.status}).`);
+            }
+            if (!response.ok || data.success !== true) {
+              const codes = (data.errors || [])
+                .map(error => error.code)
+                .filter(code => code !== undefined)
+                .join(", ");
+              throw new Error(`${label}: Cloudflare rejected the request (HTTP ${response.status}${codes ? `, error code(s) ${codes}` : ""}).`);
+            }
+            return data;
+          }
+
+          try {
+            // Account-owned API tokens must be verified through the account endpoint.
+            const verifyResponse = await fetch(
+              `${base}/accounts/${accountId}/tokens/verify`,
+              { headers }
+            );
+            const verification = await readJson(verifyResponse, "Account token verification");
+            if (verification.result?.status !== "active") {
+              throw new Error("Account token verification failed: token status is not active.");
+            }
+            console.log("Cloudflare account token: active.");
+
+            // SELECT 1 is intentionally read-only; it does not modify D1.
+            const d1Response = await fetch(
+              `${base}/accounts/${accountId}/d1/database/${databaseId}/query`,
+              {
+                method: "POST",
+                headers: { ...headers, "Content-Type": "application/json" },
+                body: JSON.stringify({ sql: "SELECT 1 AS auth_preflight", params: [] })
+              }
+            );
+            const d1 = await readJson(d1Response, "D1 read-only access check");
+            if (d1.result?.[0]?.success === false) {
+              throw new Error("D1 read-only access check failed: query was not successful.");
+            }
+            console.log("D1 read-only query: successful. Authentication preflight passed.");
+          } catch (error) {
+            console.error(error instanceof Error ? error.message : "Cloudflare preflight failed.");
+            process.exit(1);
+          }
+          NODE
       - name: Install archive dependencies
         run: npm install --no-save --no-package-lock postal-mime@4.2.1 @aws-sdk/client-s3@3.800.0
       - name: Rebuild records from R2 originals
         env:
-          CLOUDFLARE_ACCOUNT_ID: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_D1_DATABASE_ID: \${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
-          CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
-          R2_ACCESS_KEY_ID: \${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: \${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: hpsa-mail-attachments
         run: node scripts/archive-rebuild.mjs
