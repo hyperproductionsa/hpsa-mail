@@ -3043,7 +3043,25 @@
 
   function getComposePayload() {
     const editor = $("#composeEditor");
+    // The live editor carries render-only mutations (dark-mode !important
+    // styles, fit zoom). Restore originals, clone while clean, then re-apply
+    // so recipients never receive our display styles.
+    const darkRoots = [...editor.querySelectorAll(".email-html-content")];
+    const wasDark = effectiveTheme === "dark" && darkRoots.length > 0;
+    if (wasDark) darkRoots.forEach((root) => setEmailDarkMode(root, false));
     const fullBody = editor.cloneNode(true);
+    if (wasDark) darkRoots.forEach((root) => setEmailDarkMode(root, true));
+    fullBody.querySelectorAll(".email-html-content").forEach((el) => el.style.removeProperty("height"));
+    fullBody.querySelectorAll(".email-html-scale").forEach((el) => {
+      ["zoom", "transform", "transformOrigin", "width"].forEach((p) => el.style.removeProperty(p));
+    });
+    fullBody.querySelectorAll("[data-hpsa-sig]").forEach((el) => {
+      ["zoom", "transform", "transformOrigin"].forEach((p) => el.style.removeProperty(p));
+    });
+    fullBody.querySelectorAll("[data-hpsa-sig-outer]").forEach((el) => {
+      ["height", "overflow"].forEach((p) => el.style.removeProperty(p));
+    });
+    fullBody.querySelectorAll("[data-hpsa-scale-bound]").forEach((el) => el.removeAttribute("data-hpsa-scale-bound"));
     expandTrimmedQuotes(fullBody);
     const bodyText = composePlainText(fullBody);
     const bodyHtml = fullBody.innerHTML.trim();
@@ -3127,40 +3145,69 @@
       }
     }
 
-    btn.disabled = true;
-    btn.textContent = "Sending…";
-    const mobileSend = $("#composeMobileSendBtn");
-    if (mobileSend) mobileSend.disabled = true;
-    $("#composeError").textContent = "";
-    try {
-      const sendBody = {
-        mailboxId: payload.mailboxId,
-        to: payload.to,
-        cc: payload.cc,
-        bcc: payload.bcc,
-        subject: payload.subject,
-        bodyText: payload.bodyText || "(see HTML body)",
-        bodyHtml: payload.bodyHtml,
-        ...(payload.threadId ? { threadId: payload.threadId } : {}),
-        ...(state.compose.draftId ? { draftId: state.compose.draftId } : {}),
-        ...(state.compose.attachments.length ? { attachmentIds: state.compose.attachments.map((a) => a.id) } : {})
-      };
-      await request("/send", { method: "POST", body: JSON.stringify(sendBody) });
-      closeCompose();
-      notify("Message accepted for delivery.");
-      if (state.activeThreadId && payload.threadId === state.activeThreadId) {
-        await openThread(state.activeThreadId, { silent: true });
-      }
-      if (state.folder === "sent" || state.folder === "drafts") {
-        await loadMessages();
-      }
-    } catch (error) {
-      $("#composeError").textContent = error.message;
-    } finally {
+    const pendingAttachments = state.compose.attachments.slice();
+    const pendingThreadId = state.compose.threadId || "";
+    const pendingDraftId = state.compose.draftId || "";
+    const sendBody = {
+      mailboxId: payload.mailboxId,
+      to: payload.to,
+      cc: payload.cc,
+      bcc: payload.bcc,
+      subject: payload.subject,
+      bodyText: payload.bodyText || "(see HTML body)",
+      bodyHtml: payload.bodyHtml,
+      ...(payload.threadId ? { threadId: payload.threadId } : {}),
+      ...(pendingDraftId ? { draftId: pendingDraftId } : {}),
+      ...(pendingAttachments.length ? { attachmentIds: pendingAttachments.map((a) => a.id) } : {})
+    };
+    closeCompose();
+    notify("Sending…");
+    request("/send", { method: "POST", body: JSON.stringify(sendBody) })
+      .then(async () => {
+        notify("Message sent.");
+        if (state.activeThreadId && pendingThreadId === state.activeThreadId) {
+          await openThread(state.activeThreadId, { silent: true });
+        }
+        if (state.folder === "sent" || state.folder === "drafts") {
+          await loadMessages();
+        }
+      })
+      .catch((error) => {
+        notify("Send failed: " + error.message, true);
+        restoreComposeAfterFailedSend(sendBody, pendingAttachments, pendingThreadId, pendingDraftId);
+      });
+  }
+
+  function restoreComposeAfterFailedSend(sendBody, attachments, threadId, draftId) {
+    openCompose({ mode: "new" });
+    if (sendBody.mailboxId) $("#composeFrom").value = sendBody.mailboxId;
+    $("#composeTo").value = (sendBody.to || []).join(", ");
+    $("#composeCc").value = (sendBody.cc || []).join(", ");
+    $("#composeBcc").value = (sendBody.bcc || []).join(", ");
+    if ((sendBody.cc || []).length || (sendBody.bcc || []).length) {
+      $("#composeCcRow").classList.remove("hidden");
+      $("#composeBccRow").classList.remove("hidden");
+    }
+    $("#composeSubject").value = sendBody.subject || "";
+    const editor = $("#composeEditor");
+    editor.innerHTML = sanitizeEmailHtml(sendBody.bodyHtml || "", false, false);
+    expandTrimmedQuotes(editor);
+    wrapComposerQuotedContent(editor);
+    editor.querySelectorAll(".email-html-content").forEach((root) => {
+      fitEmailHtmlToWidth(root);
+      setEmailDarkMode(root, effectiveTheme === "dark");
+    });
+    state.compose.threadId = threadId;
+    state.compose.draftId = draftId;
+    state.compose.attachments = attachments;
+    renderComposeAttachments();
+    const btn = $("#composeSendBtn");
+    if (btn) {
       btn.disabled = false;
       btn.textContent = "Send";
-      if (mobileSend) mobileSend.disabled = false;
     }
+    const mobileSend = $("#composeMobileSendBtn");
+    if (mobileSend) mobileSend.disabled = false;
   }
 
   async function downloadAttachment(event, file) {

@@ -1971,32 +1971,46 @@ private fun HpsaMailApp(
                             }
                             
                             sendBusy = true
+                            val senderId = composeSenderId.ifBlank {
+                                mailboxes.firstOrNull { it.primary }?.id ?: mailboxes.firstOrNull()?.id.orEmpty()
+                            }
+                            val sendThreadId = if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll) {
+                                threads.getOrNull(selectedThread)?.id
+                            } else selectedDraft?.optString("thread_id")?.takeIf { it.isNotBlank() }
+                            val sendBodyText = body + (quote?.let { "\n\n" + quoteAsPlainText(it, composeMode, threads.getOrNull(selectedThread)?.subject.orEmpty()) } ?: "")
+                            // Return immediately; delivery continues in the background.
+                            // A failed send leaves the auto-saved draft in Drafts.
+                            back()
                             scope.launch {
                             runCatching {
                                 withContext(Dispatchers.IO) {
-                                    MailApi.send(context, composeSenderId.ifBlank {
-                                        mailboxes.firstOrNull { it.primary }?.id ?: mailboxes.firstOrNull()?.id.orEmpty()
-                                    }, recipients, subject, body + (quote?.let { "\n\n" + quoteAsPlainText(it, composeMode, threads.getOrNull(selectedThread)?.subject.orEmpty()) } ?: ""),
-                                        if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll) {
-                                            threads.getOrNull(selectedThread)?.id
-                                        } else selectedDraft?.optString("thread_id")?.takeIf { it.isNotBlank() },
-                                        ccRecipients, bccRecipients,
-                                        bodyHtml,
-                                        attachmentIds, draftId)
+                                    MailApi.send(context, senderId, recipients, subject, sendBodyText,
+                                        sendThreadId, ccRecipients, bccRecipients,
+                                        bodyHtml, attachmentIds, draftId)
                                 }
                             }.onSuccess {
                                 selectedDraft = null
-                                runCatching {
-                                    withContext(Dispatchers.IO) {
-                                        val result = MailApi.threads(context, "sent", mailboxId = selectedMailboxId)
-                                        val rows = result.optJSONArray("threads") ?: JSONArray()
-                                        buildList { for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { add(mailThreadFromSummary(it)) } }
-                                    }
-                                }.onSuccess { threads = it }
-                                selectedFolder = "Sent"
-                                selectedThread = 0
-                                screen = MailScreen.Inbox
-                            }.onFailure { authError = it.message ?: "Unable to send message" }
+                                if (selectedFolder != "Drafts") {
+                                    runCatching {
+                                        withContext(Dispatchers.IO) {
+                                            val folderKey = when (selectedFolder) {
+                                                "Starred" -> "starred"
+                                                "Important" -> "important"
+                                                "Sent" -> "sent"
+                                                "Trash" -> "trash"
+                                                "Spam" -> "spam"
+                                                "Archive" -> "archive"
+                                                else -> "inbox"
+                                            }
+                                            val result = MailApi.threads(context, folderKey, mailboxId = selectedMailboxId)
+                                            val rows = result.optJSONArray("threads") ?: JSONArray()
+                                            buildList { for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { add(mailThreadFromSummary(it)) } }
+                                        }
+                                    }.onSuccess { threads = it }
+                                }
+                            }.onFailure {
+                                snackbarHostState.showSnackbar(it.message ?: "Unable to send message")
+                            }
                             sendBusy = false
                             }
                         }
