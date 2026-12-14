@@ -1730,8 +1730,47 @@
     container.append(document.createTextNode(source.slice(cursor)));
   }
 
+  function scopedEmailStyleMarkup(parsed) {
+    const rules = [];
+    parsed.querySelectorAll("style").forEach(style => {
+      const css = String(style.textContent || "")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/@import[^;]+;?/gi, "")
+        .replace(/expression\s*\([^)]*\)|-moz-binding\s*:[^;}]+|behavior\s*:[^;}]+/gi, "");
+      // Preserve ordinary class/element rules, but keep every selector inside
+      // the email container so sender CSS cannot restyle the webmail interface.
+      const rulePattern = /([^{}]+)\{([^{}]*)\}/g;
+      let match;
+      while ((match = rulePattern.exec(css))) {
+        const selectorText = match[1].trim();
+        const declarations = match[2].trim();
+        if (!selectorText || selectorText.startsWith("@") || !declarations) continue;
+        const selectors = selectorText.split(",").map(selector => selector.trim()).filter(selector => {
+          if (!selector || /(^|[\s>+~])(html|body|:root)(\b|$)/i.test(selector)) return false;
+          if (/:visited|:host|::part|::slotted/i.test(selector)) return false;
+          return true;
+        });
+        if (!selectors.length) continue;
+        const safeDeclarations = declarations.split(";").map(declaration => declaration.trim()).filter(declaration => {
+          if (!declaration) return false;
+          const colon = declaration.indexOf(":");
+          if (colon < 1) return false;
+          const property = declaration.slice(0, colon).trim();
+          const value = declaration.slice(colon + 1).trim();
+          if (!/^[-a-z]+$/i.test(property) || !value) return false;
+          if (/expression\s*\(|javascript\s*:|vbscript\s*:|-moz-binding|behavior\s*:|position\s*:\s*fixed|z-index\s*:/i.test(declaration)) return false;
+          return true;
+        }).join(";");
+        if (!safeDeclarations) continue;
+        rules.push(selectors.map(selector => `.email-html-content ${selector}`).join(",") + `{${safeDeclarations}}`);
+      }
+    });
+    return rules.length ? `<style data-hpsa-email-styles>${rules.join("\n")}</style>` : "";
+  }
+
   function sanitizeEmailHtml(source, includeHeadStyles = false, collapseQuotes = true) {
     const parsed = new DOMParser().parseFromString(String(source || ""), "text/html");
+    const scopedStyles = scopedEmailStyleMarkup(parsed);
     parsed.querySelectorAll("script,iframe,object,embed,form,base,link,meta[http-equiv],input,button,textarea,select,style").forEach((node) => node.remove());
     parsed.querySelectorAll("*").forEach((element) => {
       for (const attribute of Array.from(element.attributes)) {
@@ -1796,10 +1835,7 @@
       appendLinkedPlainText(replacement, node.nodeValue || "");
       node.replaceWith(...Array.from(replacement.childNodes));
     });
-    const headStyles = includeHeadStyles
-      ? Array.from(parsed.head.querySelectorAll("style")).map((style) => style.outerHTML).join("")
-      : "";
-    return headStyles + parsed.body.innerHTML;
+    return scopedStyles + parsed.body.innerHTML;
   }
 
   function plainTextAsEmailHtml(value) {
