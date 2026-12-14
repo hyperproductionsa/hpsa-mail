@@ -554,7 +554,7 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
               var inspect = function() {
                 if (!image.naturalWidth || !image.naturalHeight) return;
                 var height = image.clientHeight || image.getBoundingClientRect().height || image.height || image.naturalHeight || 0;
-                if (!(height > 0 && height <= 60)) return;
+                if (!(height > 0 && height <= 120)) return;
                 // Analyse through a CORS-enabled probe so Gmail-proxied images
                 // (which send Access-Control-Allow-Origin) stay inspectable.
                 try {

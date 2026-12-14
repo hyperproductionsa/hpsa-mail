@@ -2193,7 +2193,7 @@
     // clientHeight is the layout size and ignores ancestor transforms, so a
     // large logo shrunk by fitEmailHtmlToWidth's scale() is not misclassified.
     const height = image.clientHeight || image.getBoundingClientRect().height || image.height || image.naturalHeight || 0;
-    return height > 0 && height <= 60;
+    return height > 0 && height <= 120;
   }
 
   function emailGreyPaletteIsEligible(colours) {
