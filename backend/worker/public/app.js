@@ -2012,6 +2012,10 @@
     const content = container.querySelector(":scope > .email-html-scale");
     if (!content) return;
     container.dataset.hpsaScaleBound = "true";
+    // zoom scales layout (unlike transform), so the email's own height flows
+    // into the tile and late content changes can't be clipped by a stale
+    // snapshot height. Fall back to transform+manual height where unsupported.
+    const useZoom = "zoom" in document.documentElement.style;
 
     let frame = 0;
     const fit = () => {
@@ -2019,11 +2023,12 @@
       const available = Math.max(0, container.clientWidth - 16);
       if (!available) return;
 
+      content.style.zoom = "";
       content.style.transform = "none";
       content.style.width = "100%";
-      container.style.height = "auto";
+      content.style.transformOrigin = "";
+      if (!useZoom) container.style.height = "auto";
 
-      const containerRect = container.getBoundingClientRect();
       const contentRect = content.getBoundingClientRect();
       let left = 0;
       let right = Math.max(content.scrollWidth, contentRect.width);
@@ -2037,14 +2042,19 @@
       const scale = Math.min(1, available / naturalWidth);
       if (scale < 0.999) {
         content.style.width = naturalWidth + "px";
-        content.style.transform = "scale(" + scale + ")";
-        content.style.transformOrigin = "top left";
-        container.style.height = Math.ceil(content.scrollHeight * scale) + "px";
+        if (useZoom) {
+          content.style.zoom = String(scale);
+        } else {
+          content.style.transform = "scale(" + scale + ")";
+          content.style.transformOrigin = "top left";
+          container.style.height = Math.ceil(content.scrollHeight * scale) + "px";
+        }
       } else {
         content.style.width = "100%";
+        content.style.zoom = "";
         content.style.transform = "none";
         content.style.transformOrigin = "";
-        container.style.height = "auto";
+        if (!useZoom) container.style.height = "auto";
       }
     };
     const schedule = () => {
@@ -2057,9 +2067,12 @@
       media.addEventListener("load", schedule);
       media.addEventListener("loadedmetadata", schedule);
     });
-    if (typeof ResizeObserver !== "undefined" && container.parentElement) {
+    if (typeof ResizeObserver !== "undefined") {
+      // Content height changes (quote toggles, late images) must re-fit so the
+      // fallback path can refresh its snapshot height; with zoom it is a no-op.
       const observer = new ResizeObserver(schedule);
-      observer.observe(container.parentElement);
+      observer.observe(content);
+      if (container.parentElement) observer.observe(container.parentElement);
     }
     window.addEventListener("resize", schedule, { passive: true });
   }
