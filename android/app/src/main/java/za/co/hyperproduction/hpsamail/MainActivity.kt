@@ -505,6 +505,7 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
               var color = emailDarkColor(computed.color, 'text');
               if (color) element.style.setProperty('color', color, 'important');
               ['top', 'right', 'bottom', 'left'].forEach(function(side) {
+                if (computed.getPropertyValue('border-' + side + '-style') === 'none') return;
                 var border = emailDarkColor(computed.getPropertyValue('border-' + side + '-color'), 'border');
                 if (border) element.style.setProperty('border-' + side + '-color', border, 'important');
               });
@@ -523,28 +524,16 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
             }
             return { h: h, s: s, l: l };
           }
-          // Same eligibility rule as webmail: a grey/neutral logo may be
-          // inverted; a multi-hue coloured one must not.
+          // Strict greyscale only: every visible pixel must be neutral.
+          // Single-hue brand icons (blue Facebook etc.) must stay coloured.
           function emailGreyPaletteEligible(colours) {
             if (!colours.length) return false;
-            var hasGrey = false;
-            var accentHue = null;
             for (var i = 0; i < colours.length; i++) {
               var c = colours[i];
               var chroma = Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b);
-              if (chroma <= 18) {
-                hasGrey = true;
-                continue;
-              }
-              var hue = emailRgbToHsl(c).h;
-              if (accentHue === null) {
-                accentHue = hue;
-                continue;
-              }
-              var diff = Math.abs(hue - accentHue);
-              if (Math.min(diff, 360 - diff) > 28) return false;
+              if (chroma > 24) return false;
             }
-            return hasGrey;
+            return true;
           }
           function inspectEmailLogoImages(rootEl) {
             Array.prototype.forEach.call(rootEl.querySelectorAll('img'), function(image) {

@@ -2231,24 +2231,14 @@
   }
 
   function emailGreyPaletteIsEligible(colours) {
-    let hasGrey = false;
-    let accentHue = null;
+    // Strict greyscale only: every visible pixel must be neutral. Single-hue
+    // brand icons (blue Facebook etc.) must stay coloured in dark mode.
+    if (!colours.length) return false;
     for (const colour of colours) {
-      const { r, g, b } = colour;
-      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-      if (chroma <= 18) {
-        hasGrey = true;
-        continue;
-      }
-      const hue = emailRgbToHsl({ r, g, b }).h;
-      if (accentHue === null) {
-        accentHue = hue;
-        continue;
-      }
-      const difference = Math.abs(hue - accentHue);
-      if (Math.min(difference, 360 - difference) > 28) return false;
+      const chroma = Math.max(colour.r, colour.g, colour.b) - Math.min(colour.r, colour.g, colour.b);
+      if (chroma > 24) return false;
     }
-    return hasGrey;
+    return true;
   }
 
   const EMAIL_GREY_INVERT_FILTER = "invert(1) hue-rotate(180deg)";
@@ -2402,6 +2392,7 @@
       const isQuoteRail = element.matches("blockquote") && !!element.closest("#hpsa-email-root");
       ["top", "right", "bottom", "left"].forEach(side => {
         if (isQuoteRail && side === "left") return;
+        if (computed.getPropertyValue("border-" + side + "-style") === "none") return;
         const border = emailDarkColor(computed.getPropertyValue("border-" + side + "-color"), "border");
         if (border) element.style.setProperty("border-" + side + "-color", border, "important");
       });
