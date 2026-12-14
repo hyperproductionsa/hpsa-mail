@@ -403,35 +403,106 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
     val darkMode = dark
     return """
         (function() {
-          function applyGmailDarkMode(rootEl) {
-            var parseColor = function(color) {
-              var match = color && color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
-              if (!match || (match[4] !== undefined && Number(match[4]) < 0.8) || color === 'transparent') return null;
-              return [Number(match[1]), Number(match[2]), Number(match[3])];
+          // Port of the webmail dark-mode colour transform: remap every
+          // element's background/text/border through an HSL lightness curve
+          // so emails with explicit light surfaces still go dark.
+          var emailOriginalStyles = new WeakMap();
+          function emailParseRgba(value) {
+            var match = String(value || '').match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/ ]\s*([\d.]+)%?)?\s*\)/i);
+            if (!match) return null;
+            var raw = String(value);
+            var alpha = match[4] === undefined ? 1 : Number(match[4]) / (raw.indexOf('%') >= 0 ? 100 : 1);
+            return {
+              r: Math.max(0, Math.min(255, Number(match[1]))),
+              g: Math.max(0, Math.min(255, Number(match[2]))),
+              b: Math.max(0, Math.min(255, Number(match[3]))),
+              a: Math.max(0, Math.min(1, alpha))
             };
-            var isLightSurface = function(rgb) {
-              return !!rgb && (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255 >= 0.8;
-            };
-            var hasLightSurface = function(el) {
-              var node = el;
-              while (node && node !== rootEl) {
-                var rgb = parseColor(getComputedStyle(node).backgroundColor);
-                if (rgb) return isLightSurface(rgb);
-                node = node.parentElement;
-              }
-              return false;
-            };
-            Array.prototype.forEach.call(rootEl.querySelectorAll('*'), function(el) {
-              if (el.tagName === 'A' || el.closest('a')) return;
-              var rgb = parseColor(getComputedStyle(el).color);
-              if (!rgb || hasLightSurface(el)) return;
-              var luminance = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
-              var chroma = Math.max.apply(null, rgb) - Math.min.apply(null, rgb);
-              // Match webmail: recolor neutral dark text on transparent or dark
-              // surfaces, including inline black declarations. Preserve links,
-              // colored text, and text on intentionally light surfaces.
-              if (luminance < 0.5 && chroma <= 24) el.classList.add('hpsa-no-bg-light-text');
+          }
+          function emailRgbToHsl(rgb) {
+            var r = rgb.r / 255, g = rgb.g / 255, b = rgb.b / 255;
+            var max = Math.max(r, g, b), min = Math.min(r, g, b), delta = max - min;
+            var h = 0, s = 0, l = (max + min) / 2;
+            if (delta) {
+              s = delta / (1 - Math.abs(2 * l - 1));
+              if (max === r) h = ((g - b) / delta) % 6;
+              else if (max === g) h = (b - r) / delta + 2;
+              else h = (r - g) / delta + 4;
+              h *= 60; if (h < 0) h += 360;
+            }
+            return { h: h, s: s, l: l };
+          }
+          function emailHslToRgb(hsl) {
+            var c = (1 - Math.abs(2 * hsl.l - 1)) * hsl.s;
+            var x = c * (1 - Math.abs((hsl.h / 60) % 2 - 1));
+            var m = hsl.l - c / 2;
+            var rgb;
+            if (hsl.h < 60) rgb = [c, x, 0];
+            else if (hsl.h < 120) rgb = [x, c, 0];
+            else if (hsl.h < 180) rgb = [0, c, x];
+            else if (hsl.h < 240) rgb = [0, x, c];
+            else if (hsl.h < 300) rgb = [x, 0, c];
+            else rgb = [c, 0, x];
+            return rgb.map(function(v) { return Math.round((v + m) * 255); });
+          }
+          function emailDarkColor(value, kind) {
+            var rgba = emailParseRgba(value);
+            if (!rgba || rgba.a === 0) return null;
+            var hsl = emailRgbToHsl(rgba);
+            var lightness = hsl.l;
+            if (kind === 'background') {
+              if (lightness > 0.55) lightness = 0.11 + (1 - lightness) * 0.22;
+              else if (lightness > 0.28) lightness = 0.13 + (lightness - 0.28) * 0.18;
+            } else if (kind === 'text') {
+              if (lightness < 0.55) lightness = 0.88 - lightness * 0.12;
+            } else {
+              if (lightness > 0.55) lightness = 0.34;
+              else if (lightness > 0.22) lightness = 0.30;
+            }
+            var rgb = emailHslToRgb({ h: hsl.h, s: hsl.s, l: Math.max(0, Math.min(1, lightness)) });
+            return 'rgba(' + rgb[0] + ', ' + rgb[1] + ', ' + rgb[2] + ', ' + rgba.a + ')';
+          }
+          function emailDarkGradient(value) {
+            return String(value || '').replace(/rgba?\(\s*[\d.]+[,\s]+[\d.]+[,\s]+[\d.]+(?:\s*[,/]\s*[\d.]+%?)?\s*\)/gi, function(colour) {
+              return emailDarkColor(colour, 'background') || colour;
             });
+          }
+          function setEmailDarkMode(rootEl, enabled) {
+            if (!rootEl) return;
+            var view = rootEl.ownerDocument.defaultView;
+            rootEl.dataset.theme = enabled ? 'dark' : 'light';
+            var elements = [rootEl].concat(Array.prototype.slice.call(rootEl.querySelectorAll('*')));
+            elements.forEach(function(element) {
+              if (element.matches('img,svg,video,audio,canvas,iframe,picture,source')) return;
+              if (!enabled) {
+                if (!emailOriginalStyles.has(element)) return;
+                var original = emailOriginalStyles.get(element);
+                if (original === null) element.removeAttribute('style');
+                else element.setAttribute('style', original);
+                emailOriginalStyles.delete(element);
+                return;
+              }
+              if (emailOriginalStyles.has(element)) return;
+              emailOriginalStyles.set(element, element.hasAttribute('style') ? element.getAttribute('style') : null);
+              var computed = view.getComputedStyle(element);
+              var background = emailDarkColor(computed.backgroundColor, 'background');
+              if (background) element.style.setProperty('background-color', background, 'important');
+              if (computed.backgroundImage && computed.backgroundImage !== 'none' && /gradient\(/i.test(computed.backgroundImage)) {
+                var gradient = emailDarkGradient(computed.backgroundImage);
+                if (gradient !== computed.backgroundImage) {
+                  element.style.setProperty('background-image', gradient, 'important');
+                }
+              }
+              var color = emailDarkColor(computed.color, 'text');
+              if (color) element.style.setProperty('color', color, 'important');
+              ['top', 'right', 'bottom', 'left'].forEach(function(side) {
+                var border = emailDarkColor(computed.getPropertyValue('border-' + side + '-color'), 'border');
+                if (border) element.style.setProperty('border-' + side + '-color', border, 'important');
+              });
+            });
+          }
+          function applyGmailDarkMode(rootEl) {
+            setEmailDarkMode(rootEl, true);
             Array.prototype.forEach.call(rootEl.querySelectorAll('img'), function(image) {
               var source = (image.getAttribute('src') || image.getAttribute('data-src') || '').toLowerCase();
               if (!(source.indexOf('.png') >= 0 || source.indexOf('data:image/png') === 0)) return;
@@ -552,6 +623,7 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
               rootEl.dataset.theme = shouldDarken ? 'dark' : 'light';
               if (shouldDarken) applyGmailDarkMode(rootEl);
               else {
+                setEmailDarkMode(rootEl, false);
                 Array.prototype.forEach.call(rootEl.querySelectorAll('img.email-dark-logo'), function(image) { image.classList.remove('email-dark-logo'); });
                 Array.prototype.forEach.call(rootEl.querySelectorAll('.hpsa-light-bg-default-text'), function(el) { el.classList.remove('hpsa-light-bg-default-text'); });
                 Array.prototype.forEach.call(rootEl.querySelectorAll('.hpsa-no-bg-light-text'), function(el) { el.classList.remove('hpsa-no-bg-light-text'); });
