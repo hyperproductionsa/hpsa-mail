@@ -2123,6 +2123,27 @@
     return height > 0 && height <= 60;
   }
 
+  function emailGreyPaletteIsEligible(colours) {
+    let hasGrey = false;
+    let accentHue = null;
+    for (const colour of colours) {
+      const { r, g, b } = colour;
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+      if (chroma <= 18) {
+        hasGrey = true;
+        continue;
+      }
+      const hue = emailRgbToHsl({ r, g, b }).h;
+      if (accentHue === null) {
+        accentHue = hue;
+        continue;
+      }
+      const difference = Math.abs(hue - accentHue);
+      if (Math.min(difference, 360 - difference) > 28) return false;
+    }
+    return hasGrey;
+  }
+
   function emailInvertSmallRaster(image) {
     if (!emailImageIsSmall(image) || !image.complete || !image.naturalWidth || !image.naturalHeight) return;
     if (image.dataset.hpsaGreyInvert === "done") return;
@@ -2137,19 +2158,12 @@
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
       const frame = context.getImageData(0, 0, canvas.width, canvas.height);
       const data = frame.data;
-      const palette = new Set();
-      let hasGrey = false;
-
-      // Quantize colours to ignore minor anti-aliasing variations.
+      const paletteColours = [];
       for (let p = 0; p < data.length; p += 4) {
         if (data[p + 3] < 24) continue;
-        const r = data[p], g = data[p + 1], b = data[p + 2];
-        const grey = Math.max(r, g, b) - Math.min(r, g, b) <= 18;
-        if (grey) hasGrey = true;
-        palette.add([r, g, b].map(value => Math.round(value / 32)).join(","));
-        if (palette.size > 2) return;
+        paletteColours.push({ r: data[p], g: data[p + 1], b: data[p + 2] });
       }
-      if (!hasGrey || palette.size > 2) return;
+      if (!emailGreyPaletteIsEligible(paletteColours)) return;
 
       for (let p = 0; p < data.length; p += 4) {
         if (data[p + 3] < 24) continue;
@@ -2198,14 +2212,7 @@
         if (rgba && rgba.a > 0) colours.push({ node, attr, value, rgba });
       }
     }));
-    const palette = new Set();
-    let hasGrey = false;
-    colours.forEach(item => {
-      const { r, g, b } = item.rgba;
-      if (Math.max(r, g, b) - Math.min(r, g, b) <= 18) hasGrey = true;
-      palette.add([r, g, b].map(value => Math.round(value / 32)).join(","));
-    });
-    if (!hasGrey || palette.size > 2) return;
+    if (!emailGreyPaletteIsEligible(colours.map(item => item.rgba))) return;
 
     colours.forEach(item => {
       const { r, g, b } = item.rgba;
