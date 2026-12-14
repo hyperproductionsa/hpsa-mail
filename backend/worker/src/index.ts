@@ -348,6 +348,17 @@ const QUOTE_HTML_TAG = /<[a-zA-Z][^<>]*>/g;
 // Find the outer quote wrapper, not the attribution inside it. This keeps
 // the signature before the entire collapsed Show/Hide quoted-text section.
 function htmlQuoteStart(bodyHtml: string): number {
+  // Prefer the explicit collapsed-quote wrapper used by the composer. The
+  // signature must be inserted before this element, never between its
+  // attribution and its Show/Hide control or quoted message.
+  const collapsed = /<details\\b[^>]*data-hpsa-trimmed-quote\\s*=\\s*["']true["'][^>]*>/i.exec(bodyHtml);
+  if (collapsed?.index !== undefined) return collapsed.index;
+
+  // Some imported replies have no details wrapper. In that case use the
+  // outer quote container before considering inner blockquotes.
+  const container = /<(?:div|section)\\b[^>]*(?:hpsa-quote-container|gmail_quote_container|yahoo_quoted|protonmail_quote)[^>]*>/i.exec(bodyHtml);
+  if (container?.index !== undefined) return container.index;
+
   QUOTE_HTML_TAG.lastIndex = 0;
   let tagMatch: RegExpExecArray | null;
   while ((tagMatch = QUOTE_HTML_TAG.exec(bodyHtml))) {
