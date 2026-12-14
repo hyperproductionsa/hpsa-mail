@@ -367,14 +367,14 @@ function insertSignatureHtml(bodyHtml: string, signatureHtml: string): string {
   // Compose appends a hardcoded <br> before the quoted block; keep it after
   // the signature so the order reads: message, signature, break, quote.
   const before = bodyHtml.slice(0, cut);
-  const breaks = before.match(/(?:<br\\s*\\/?>|\\s|&nbsp;)+$/i);
+  const breaks = before.match(/(?:<br\s*\/?>|\s|&nbsp;)+$/i);
   const tail = breaks ? breaks[0] : "";
   const head = before.slice(0, before.length - tail.length);
   return head + "<br><br>" + signatureHtml + tail + bodyHtml.slice(cut);
 }
 
 function insertSignatureText(bodyText: string, signatureText: string): string {
-  const lines = bodyText.split("\\n");
+  const lines = bodyText.split("\n");
   let cut = lines.length;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -383,12 +383,12 @@ function insertSignatureText(bodyText: string, signatureText: string): string {
       break;
     }
   }
-  const before = lines.slice(0, cut).join("\\n").replace(/\\s+$/, "");
+  const before = lines.slice(0, cut).join("\n").replace(/\s+$/, "");
   // Only a signature in the newly written section suppresses insertion.
-  if (before.includes(SIGNATURE_TEXT_MARKER) || before.includes("data-smartmail=\\"gmail_signature\\"")) return bodyText;
+  if (before.includes(SIGNATURE_TEXT_MARKER) || before.includes("data-smartmail=\"gmail_signature\"")) return bodyText;
   if (!bodyText.trim()) return signatureText;
-  const after = lines.slice(cut).join("\\n");
-  return before + "\\n\\n" + signatureText + (after ? "\\n\\n" + after : "");
+  const after = lines.slice(cut).join("\n");
+  return before + "\n\n" + signatureText + (after ? "\n\n" + after : "");
 }
 
 function postalRecipientEntries(value: unknown): Array<{ address: string; name: string }> {
