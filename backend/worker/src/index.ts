@@ -350,7 +350,7 @@ const QUOTE_HTML_TAG = /<[a-zA-Z][^<>]*>/g;
 // The attribution ("On ... wrote:") is part of the quote too. It can sit
 // inside a wrapper whose class is detected earlier, so prefer its own tag.
 function htmlQuoteStart(bodyHtml: string): number {
-  const attribution = /<(?:div|p|span)\\b[^>]*(?:gmail_attr|hpsa-quote-attribution|data-role=["']quote-attribution["'])[^>]*>/i.exec(bodyHtml);
+  const attribution = /<(?:div|p|span)\b[^>]*(?:gmail_attr|hpsa-quote-attribution|data-role=["']quote-attribution["'])[^>]*>/i.exec(bodyHtml);
   if (attribution && attribution.index !== undefined) return attribution.index;
 
   QUOTE_HTML_TAG.lastIndex = 0;
