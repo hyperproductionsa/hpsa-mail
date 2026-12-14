@@ -2033,69 +2033,146 @@
     return `rgba(${nextR}, ${nextG}, ${nextB}, ${rgba.a})`;
   }
 
+  const emailOriginalImageSources = new WeakMap();
+
+  function emailImageIsSmall(image) {
+    const rect = image.getBoundingClientRect();
+    const height = rect.height || image.height || image.naturalHeight || 0;
+    return height > 0 && height <= 60;
+  }
+
+  function emailInvertSmallRaster(image) {
+    if (!emailImageIsSmall(image) || !image.complete || !image.naturalWidth || !image.naturalHeight) return;
+    if (image.dataset.hpsaGreyInvert === "done") return;
+
+    try {
+      const canvas = image.ownerDocument.createElement("canvas");
+      const scale = Math.min(1, 128 / image.naturalWidth, 128 / image.naturalHeight);
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      if (!context) return;
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const frame = context.getImageData(0, 0, canvas.width, canvas.height);
+      const data = frame.data;
+      const palette = new Set();
+      let hasGrey = false;
+
+      // Quantize colours to ignore minor anti-aliasing variations.
+      for (let p = 0; p < data.length; p += 4) {
+        if (data[p + 3] < 24) continue;
+        const r = data[p], g = data[p + 1], b = data[p + 2];
+        const grey = Math.max(r, g, b) - Math.min(r, g, b) <= 18;
+        if (grey) hasGrey = true;
+        palette.add([r, g, b].map(value => Math.round(value / 32)).join(","));
+        if (palette.size > 2) return;
+      }
+      if (!hasGrey || palette.size > 2) return;
+
+      for (let p = 0; p < data.length; p += 4) {
+        if (data[p + 3] < 24) continue;
+        const r = data[p], g = data[p + 1], b = data[p + 2];
+        if (Math.max(r, g, b) - Math.min(r, g, b) > 18) continue;
+        data[p] = 255 - r;
+        data[p + 1] = 255 - g;
+        data[p + 2] = 255 - b;
+      }
+
+      context.putImageData(frame, 0, 0);
+      if (!emailOriginalImageSources.has(image)) {
+        emailOriginalImageSources.set(image, image.getAttribute("src"));
+      }
+      image.src = canvas.toDataURL("image/png");
+      image.dataset.hpsaGreyInvert = "done";
+    } catch (_) {
+      // Cross-origin or unreadable images remain unchanged.
+    }
+  }
+
+  function emailInvertSmallInlineSvg(svg) {
+    const rect = svg.getBoundingClientRect();
+    if (!(rect.height > 0 && rect.height <= 60)) return;
+    const nodes = [svg, ...svg.querySelectorAll("*")];
+    const colourAttrs = ["fill", "stroke"];
+    const colours = [];
+    nodes.forEach(node => colourAttrs.forEach(attr => {
+      const value = node.getAttribute(attr);
+      if (value && value !== "none" && value !== "currentColor" && !/^url\(/i.test(value)) {
+        const rgba = emailColorToRgba(value);
+        if (rgba && rgba.a > 0) colours.push({ node, attr, value, rgba });
+      }
+    }));
+    const palette = new Set();
+    let hasGrey = false;
+    colours.forEach(item => {
+      const { r, g, b } = item.rgba;
+      if (Math.max(r, g, b) - Math.min(r, g, b) <= 18) hasGrey = true;
+      palette.add([r, g, b].map(value => Math.round(value / 32)).join(","));
+    });
+    if (!hasGrey || palette.size > 2) return;
+
+    colours.forEach(item => {
+      const { r, g, b } = item.rgba;
+      if (Math.max(r, g, b) - Math.min(r, g, b) > 18) return;
+      item.node.setAttribute(item.attr, `rgb(${255-r}, ${255-g}, ${255-b})`);
+    });
+  }
+
   function setEmailDarkMode(rootEl, enabled) {
-    if(!rootEl) return;
-    const view=rootEl.ownerDocument.defaultView;
-    rootEl.dataset.theme=enabled?"dark":"light";
-    const elements=[rootEl,...rootEl.querySelectorAll("*")];
-    elements.forEach(element=>{
-      if(element.matches("img,svg,video,audio,canvas,iframe,picture,source")) return;
-      if(!enabled) {
-        if(!emailOriginalStyles.has(element)) return;
-        const original=emailOriginalStyles.get(element);
-        if(original===null) element.removeAttribute("style");
-        else element.setAttribute("style",original);
+    if (!rootEl) return;
+    const view = rootEl.ownerDocument.defaultView;
+    rootEl.dataset.theme = enabled ? "dark" : "light";
+    const elements = [rootEl, ...rootEl.querySelectorAll("*")];
+
+    elements.forEach(element => {
+      if (element.matches("img,svg,video,audio,canvas,iframe,picture,source")) return;
+      if (!enabled) {
+        if (!emailOriginalStyles.has(element)) return;
+        const original = emailOriginalStyles.get(element);
+        if (original === null) element.removeAttribute("style");
+        else element.setAttribute("style", original);
         emailOriginalStyles.delete(element);
         return;
       }
-      if(emailOriginalStyles.has(element)) return;
-      emailOriginalStyles.set(element,element.hasAttribute("style")?element.getAttribute("style"):null);
-      const computed=view.getComputedStyle(element);
-      const hasBackgroundImage=computed.backgroundImage&&computed.backgroundImage!=="none";
-      if(!hasBackgroundImage) {
-        const background=emailDarkColor(computed.backgroundColor,"background");
-        if(background) element.style.setProperty("background-color",background,"important");
+      if (emailOriginalStyles.has(element)) return;
+      emailOriginalStyles.set(element, element.hasAttribute("style") ? element.getAttribute("style") : null);
+      const computed = view.getComputedStyle(element);
+      const hasBackgroundImage = computed.backgroundImage && computed.backgroundImage !== "none";
+      if (!hasBackgroundImage) {
+        const background = emailDarkColor(computed.backgroundColor, "background");
+        if (background) element.style.setProperty("background-color", background, "important");
       }
-      const color=emailDarkColor(computed.color,"text");
-      if(color) element.style.setProperty("color",color,"important");
-      const isQuoteRail=element.matches("blockquote")&&!!element.closest("#hpsa-email-root");
-      ["top","right","bottom","left"].forEach(side=>{
-        if(isQuoteRail&&side==="left") return;
-        const border=emailDarkColor(computed.getPropertyValue("border-"+side+"-color"),"border");
-        if(border) element.style.setProperty("border-"+side+"-color",border,"important");
+      const color = emailDarkColor(computed.color, "text");
+      if (color) element.style.setProperty("color", color, "important");
+      const isQuoteRail = element.matches("blockquote") && !!element.closest("#hpsa-email-root");
+      ["top", "right", "bottom", "left"].forEach(side => {
+        if (isQuoteRail && side === "left") return;
+        const border = emailDarkColor(computed.getPropertyValue("border-" + side + "-color"), "border");
+        if (border) element.style.setProperty("border-" + side + "-color", border, "important");
       });
     });
 
-    if(enabled) {
-      rootEl.querySelectorAll("img").forEach(image=>{
-        const source=(image.getAttribute("src")||image.getAttribute("data-src")||"").toLowerCase();
-        if(!(source.includes(".png")||source.startsWith("data:image/png"))) return;
-        const inspect=()=>{
-          if(!image.naturalWidth||!image.naturalHeight) return;
-          try {
-            const canvas=rootEl.ownerDocument.createElement("canvas");
-            const scale=Math.min(1,96/image.naturalWidth,96/image.naturalHeight);
-            canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));
-            canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
-            const context=canvas.getContext("2d",{willReadFrequently:true});
-            if(!context) return;
-            context.drawImage(image,0,0,canvas.width,canvas.height);
-            const pixels=context.getImageData(0,0,canvas.width,canvas.height).data;
-            let visible=0;
-            for(let p=0;p<pixels.length;p+=4) {
-              if(pixels[p+3]===0) continue;
-              visible++;
-              if(pixels[p]>8||pixels[p+1]>8||pixels[p+2]>8) return;
-            }
-            if(visible) image.classList.add("email-dark-logo");
-          } catch(_) {
-            // Unreadable/cross-origin PNGs remain unchanged.
-          }
-        };
-        if(image.complete) inspect(); else image.addEventListener("load",inspect,{once:true});
+    const images = [...rootEl.querySelectorAll("img")];
+    const inlineSvgs = [...rootEl.querySelectorAll("svg")];
+    if (enabled) {
+      inlineSvgs.forEach(emailInvertSmallInlineSvg);
+      images.forEach(image => {
+        if (!emailImageIsSmall(image)) return;
+        const source = (image.getAttribute("src") || image.getAttribute("data-src") || "").toLowerCase();
+        if (!(/\.png(?:[?#]|$)/i.test(source) || source.startsWith("data:image/png") ||
+              /\.svg(?:[?#]|$)/i.test(source) || source.startsWith("data:image/svg+xml"))) return;
+        if (image.complete) emailInvertSmallRaster(image);
+        else image.addEventListener("load", () => emailInvertSmallRaster(image), { once: true });
       });
     } else {
-      rootEl.querySelectorAll("img.email-dark-logo").forEach(image=>image.classList.remove("email-dark-logo"));
+      images.forEach(image => {
+        const original = emailOriginalImageSources.get(image);
+        if (original !== undefined) {
+          image.setAttribute("src", original || "");
+          emailOriginalImageSources.delete(image);
+        }
+        delete image.dataset.hpsaGreyInvert;
+      });
     }
   }
 
