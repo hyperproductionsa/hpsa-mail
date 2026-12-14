@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -10,10 +12,25 @@ if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 }
 
+val localProperties = Properties().apply {
+    val localPropertiesFile = rootProject.file("local.properties")
+    if (localPropertiesFile.exists()) {
+        localPropertiesFile.inputStream().use { load(it) }
+    }
+}
+
 val signingStoreFile = System.getenv("KEYSTORE_PATH")
+    ?: providers.gradleProperty("KEYSTORE_PATH").orNull
+    ?: localProperties.getProperty("KEYSTORE_PATH")
 val signingStorePassword = System.getenv("KEYSTORE_PASSWORD")
+    ?: providers.gradleProperty("KEYSTORE_PASSWORD").orNull
+    ?: localProperties.getProperty("KEYSTORE_PASSWORD")
 val signingKeyAlias = System.getenv("KEY_ALIAS")
+    ?: providers.gradleProperty("KEY_ALIAS").orNull
+    ?: localProperties.getProperty("KEY_ALIAS")
 val signingKeyPassword = System.getenv("KEY_PASSWORD")
+    ?: providers.gradleProperty("KEY_PASSWORD").orNull
+    ?: localProperties.getProperty("KEY_PASSWORD")
 val hasReleaseSigning = listOf(
     signingStoreFile,
     signingStorePassword,
@@ -36,7 +53,7 @@ android {
     signingConfigs {
         if (hasReleaseSigning) {
             create("permanent") {
-                storeFile = file(signingStoreFile!!)
+                storeFile = file(signingStoreFile)
                 storePassword = signingStorePassword
                 keyAlias = signingKeyAlias
                 keyPassword = signingKeyPassword

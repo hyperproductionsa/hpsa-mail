@@ -5,3 +5,7 @@ android/app/google-services.json
 **/.gradle/
 **/build/
 **/node_modules/
+
+# Android Studio / local signing secrets
+android/local.properties
+android/.idea/
