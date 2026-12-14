@@ -2194,7 +2194,7 @@
     // clientHeight is the layout size and ignores ancestor transforms, so a
     // large logo shrunk by fitEmailHtmlToWidth's scale() is not misclassified.
     const height = image.clientHeight || image.getBoundingClientRect().height || image.height || image.naturalHeight || 0;
-    return height > 0 && height <= 120;
+    return height > 0 && height <= 60;
   }
 
   function emailGreyPaletteIsEligible(colours) {
@@ -2315,7 +2315,7 @@
     }
     if (svg.dataset.hpsaGreyInvert === "done") return;
     const height = svg.clientHeight || svg.getBoundingClientRect().height;
-    if (!(height > 0 && height <= 120)) return;
+    if (!(height > 0 && height <= 60)) return;
     if (!emailSvgPaletteIsEligible(svg)) return;
     emailMarkGreyInvert(svg);
   }
