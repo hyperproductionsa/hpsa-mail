@@ -2235,6 +2235,12 @@
     });
   }
 
+  function emailDarkGradient(value) {
+    return String(value || "").replace(/rgba?\\(\\s*[\\d.]+[,\\s]+[\\d.]+[,\\s]+[\\d.]+(?:\\s*[,/]\\s*[\\d.]+%?)?\\s*\\)/gi, colour => {
+      return emailDarkColor(colour, "background") || colour;
+    });
+  }
+
   function setEmailDarkMode(rootEl, enabled) {
     if (!rootEl) return;
     const view = rootEl.ownerDocument.defaultView;
@@ -2254,10 +2260,15 @@
       if (emailOriginalStyles.has(element)) return;
       emailOriginalStyles.set(element, element.hasAttribute("style") ? element.getAttribute("style") : null);
       const computed = view.getComputedStyle(element);
-      const hasBackgroundImage = computed.backgroundImage && computed.backgroundImage !== "none";
-      if (!hasBackgroundImage) {
-        const background = emailDarkColor(computed.backgroundColor, "background");
-        if (background) element.style.setProperty("background-color", background, "important");
+      // Transform the colour layer even when an image or gradient is also present.
+      const background = emailDarkColor(computed.backgroundColor, "background");
+      if (background) element.style.setProperty("background-color", background, "important");
+      if (computed.backgroundImage && computed.backgroundImage !== "none" &&
+          /gradient\\(/i.test(computed.backgroundImage)) {
+        const gradient = emailDarkGradient(computed.backgroundImage);
+        if (gradient !== computed.backgroundImage) {
+          element.style.setProperty("background-image", gradient, "important");
+        }
       }
       const color = emailDarkColor(computed.color, "text");
       if (color) element.style.setProperty("color", color, "important");
