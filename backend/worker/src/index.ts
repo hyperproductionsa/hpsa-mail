@@ -330,41 +330,13 @@ async function sha256HexBytes(value: ArrayBuffer | Uint8Array): Promise<string> 
   return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-// Per-sender signatures, keyed by lowercase email or "*@domain" wildcard.
-// Uses direct asset/link URLs — never Gmail-proxied ci3.googleusercontent.com
-// URLs, which expire and route through Google's redirector.
+// Signatures are stored and managed exclusively in the SIGNATURES KV namespace.
+// The mailbox ID is the only supported key: sig:{mailboxId}:html.
 const SIGNATURE_TEXT_MARKER = 'data-hpsa-signature="true"';
 
-function hpsaSignatureHtml(name: string, subtitle: string): string {
-  return `<div data-hpsa-signature="true"><div data-hpsa-sig-outer style="width:100%"><div data-hpsa-sig style="width:max-content"><div><b>Best,</b></div><br><table cellpadding="0" cellspacing="0" border="0" style="font-family:Arial,sans-serif;vertical-align:middle;border-collapse:collapse"><tbody><tr><td style="padding-right:20px;vertical-align:middle;width:100px"><a href="https://hyperproduction.co.za/" target="_blank"><img src="https://hyperproduction.co.za/logo/HPSA-opique.png" alt="Hyper Production (SA)" width="100" height="100" style="display:block;border:0;width:100px;height:100px"></a></td><td style="border-left:1px solid #000000;height:100px;padding:0"></td><td style="padding-left:20px;vertical-align:middle"><div style="font-weight:bold;font-size:20px;color:#000000;letter-spacing:-0.5px;line-height:1.1">${name}</div><div style="font-size:13px;color:#666666;margin-bottom:4px">${subtitle}</div><div style="font-size:12px;margin-bottom:10px"><a href="https://hyperproduction.co.za/" style="color:#000000;font-weight:bold;text-decoration:none" target="_blank">www.hyperproduction.co.za</a></div><table cellpadding="0" cellspacing="0" border="0"><tbody><tr><td style="padding-right:10px"><a href="https://facebook.com/hyperproductionsa" target="_blank"><img src="https://hyperproduction.co.za/logo/facebook.png" width="16" height="16" style="display:block;border:0" alt="Facebook"></a></td><td style="padding-right:10px"><a href="https://instagram.com/hyperprosa" target="_blank"><img src="https://hyperproduction.co.za/logo/instagram.png" width="16" height="16" style="display:block;border:0" alt="Instagram"></a></td><td style="padding-right:10px"><a href="https://wa.me/27815448083" target="_blank"><img src="https://hyperproduction.co.za/logo/whatsapp.png" width="16" height="16" style="display:block;border:0" alt="WhatsApp"></a></td><td style="padding-right:10px"><a href="https://youtube.com/@hyperproductionsa" target="_blank"><img src="https://hyperproduction.co.za/logo/youtube.png" width="16" height="16" style="display:block;border:0" alt="YouTube"></a></td></tr></tbody></table></td></tr></tbody></table></div></div></div>`;
-}
-
-const MAILBOX_SIGNATURES: Record<string, string> = {
-  "contact@hyperproduction.co.za": hpsaSignatureHtml("Hyper Production (SA)", "General Enquiries"),
-  "demo@hyperproduction.co.za": hpsaSignatureHtml("Demo Department", "Hyper Production (SA)"),
-  "legal@hyperproduction.co.za": hpsaSignatureHtml("Legal Department", "Hyper Production (SA)"),
-  "info@hyperproduction.co.za": hpsaSignatureHtml("Mahlogonolo Dinake", "A&R | Manager"),
-  "shop@hyperproduction.co.za": hpsaSignatureHtml("Mahlogonolo Dinake", "Shop Owner"),
-  "promo@hyperproduction.co.za": hpsaSignatureHtml("Promo Department", "Hyper Production (SA)"),
-  "services@hyperproduction.co.za": hpsaSignatureHtml("Service Department", "Hyper Production (SA)"),
-  "*@hyperproduction.co.za": hpsaSignatureHtml("Hyper Production (SA)", "General Enquiries")
-};
-
-async function mailboxSignatureFor(env: Env, mailboxId: string, email: string): Promise<string | null> {
-  const clean = email.trim().toLowerCase();
-  const domain = clean.split("@")[1] || "";
-  // KV wins so signatures can be edited without a deploy. Keys, in priority order:
-  //   sig:{mailboxId}:html                 (stable per-mailbox ID)
-  //   sig:{email}:html                     (exact address)
-  //   sig:*@{domain}:html                  (domain wildcard)
-  if (env.SIGNATURES) {
-    for (const key of [mailboxId, clean, domain ? "*@" + domain : ""]) {
-      if (!key) continue;
-      const html = await env.SIGNATURES.get(`sig:${key}:html`);
-      if (html) return html;
-    }
-  }
-  return MAILBOX_SIGNATURES[clean] || (domain ? MAILBOX_SIGNATURES["*@" + domain] || null : null);
+async function mailboxSignatureFor(env: Env, mailboxId: string): Promise<string | null> {
+  if (!env.SIGNATURES) return null;
+  return await env.SIGNATURES.get(`sig:${mailboxId}:html`);
 }
 
 const QUOTE_HTML_MARKERS = [
@@ -373,35 +345,36 @@ const QUOTE_HTML_MARKERS = [
 ];
 const QUOTE_HTML_TAG = /<[a-zA-Z][^<>]*>/g;
 
-// Signatures belong after the sender's own text but before any quoted reply.
-function insertSignatureHtml(bodyHtml: string, signatureHtml: string): string {
-  if (bodyHtml.includes('data-hpsa-signature="true"') || bodyHtml.includes('data-smartmail="gmail_signature"')) return bodyHtml;
-  // Find the first quote-related *tag* — markers must not match inside
-  // attribute values, or the cut lands mid-tag and leaks raw markup.
-  let cut = -1;
+// Find the start of quoted content so duplicate detection only examines
+// the newly composed message, never signatures preserved in quoted history.
+function htmlQuoteStart(bodyHtml: string): number {
   QUOTE_HTML_TAG.lastIndex = 0;
-  let tagMatch;
+  let tagMatch: RegExpExecArray | null;
   while ((tagMatch = QUOTE_HTML_TAG.exec(bodyHtml))) {
     const tag = tagMatch[0].toLowerCase();
-    if (QUOTE_HTML_MARKERS.some(marker => tag.includes(marker))) {
-      cut = tagMatch.index;
-      break;
-    }
+    if (QUOTE_HTML_MARKERS.some(marker => tag.includes(marker))) return tagMatch.index;
   }
+  return -1;
+}
+
+// Signatures belong after the sender's own text but before any quoted reply.
+function insertSignatureHtml(bodyHtml: string, signatureHtml: string): string {
+  const cut = htmlQuoteStart(bodyHtml);
+  const newMessage = cut < 0 ? bodyHtml : bodyHtml.slice(0, cut);
+  if (newMessage.includes('data-hpsa-signature="true"') || newMessage.includes('data-smartmail="gmail_signature"')) return bodyHtml;
   if (cut < 0) return bodyHtml + "<br><br>" + signatureHtml;
+
   // Compose appends a hardcoded <br> before the quoted block; keep it after
   // the signature so the order reads: message, signature, break, quote.
   const before = bodyHtml.slice(0, cut);
-  const breaks = before.match(/(?:<br\s*\/?>|\s|&nbsp;)+$/i);
+  const breaks = before.match(/(?:<br\\s*\\/?>|\\s|&nbsp;)+$/i);
   const tail = breaks ? breaks[0] : "";
   const head = before.slice(0, before.length - tail.length);
   return head + "<br><br>" + signatureHtml + tail + bodyHtml.slice(cut);
 }
 
 function insertSignatureText(bodyText: string, signatureText: string): string {
-  if (bodyText.includes(SIGNATURE_TEXT_MARKER)) return bodyText;
-  if (!bodyText.trim()) return signatureText;
-  const lines = bodyText.split("\n");
+  const lines = bodyText.split("\\n");
   let cut = lines.length;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -410,9 +383,12 @@ function insertSignatureText(bodyText: string, signatureText: string): string {
       break;
     }
   }
-  const before = lines.slice(0, cut).join("\n").replace(/\s+$/, "");
-  const after = lines.slice(cut).join("\n");
-  return before + "\n\n" + signatureText + "\n\n" + after;
+  const before = lines.slice(0, cut).join("\\n").replace(/\\s+$/, "");
+  // Only a signature in the newly written section suppresses insertion.
+  if (before.includes(SIGNATURE_TEXT_MARKER) || before.includes("data-smartmail=\\"gmail_signature\\"")) return bodyText;
+  if (!bodyText.trim()) return signatureText;
+  const after = lines.slice(cut).join("\\n");
+  return before + "\\n\\n" + signatureText + (after ? "\\n\\n" + after : "");
 }
 
 function postalRecipientEntries(value: unknown): Array<{ address: string; name: string }> {
@@ -1350,7 +1326,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (to.length + cc.length + bcc.length > 100) return fail("A maximum of 100 recipients is allowed",413);
     const mailbox = await env.DB.prepare("SELECT id,email,name FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(mailboxId,userId).first<{id:string;email:string;name:string}>();
     if (!mailbox) return fail("Mailbox not found",404);
-    const signature = await mailboxSignatureFor(env, mailbox.id, mailbox.email);
+    const signature = await mailboxSignatureFor(env, mailbox.id);
     if (signature) {
       bodyHtml = insertSignatureHtml(bodyHtml, signature);
       bodyText = insertSignatureText(bodyText, signature);
