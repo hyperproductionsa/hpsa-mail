@@ -1903,7 +1903,6 @@
     container.className = ("email-html-content " + extraClass).trim();
     container.innerHTML = sanitizeEmailHtml(html, false, false);
     attachGmailQuoteToggles(container);
-    setEmailDarkMode(container, effectiveTheme === "dark");
     return container;
   }
 
@@ -2074,14 +2073,6 @@
       parts[0].before(button);
     }
 
-    let darkModeApplied = null;
-    const setDarkMode = (dark) => {
-      if (dark === darkModeApplied) return;
-      setEmailDarkMode(rootEl, dark);
-      darkModeApplied = dark;
-    };
-    rootEl.ownerDocument.defaultView.hpsaSetEmailDarkMode = setDarkMode;
-    setDarkMode(effectiveTheme === "dark");
   }
 
   function renderThread(data) {
@@ -2369,7 +2360,9 @@
         bodyWrap.append(detailsToggle, detailsBox);
 
         if (msg.body_html) {
-          bodyWrap.append(createEmailHtmlContainer(msg.body_html));
+          const emailContent = createEmailHtmlContainer(msg.body_html);
+          bodyWrap.append(emailContent);
+          setEmailDarkMode(emailContent, effectiveTheme === "dark");
         } else {
           const plainEl = document.createElement("div");
           plainEl.className = "msg-plain";
@@ -2560,6 +2553,8 @@
 
     $("#composeEditor").querySelectorAll(".email-html-content").forEach((root) => {
       wrapComposerQuotedContent(root);
+    });
+    $("#composeEditor").querySelectorAll(".email-html-content").forEach((root) => {
       setEmailDarkMode(root, effectiveTheme === "dark");
     });
 
