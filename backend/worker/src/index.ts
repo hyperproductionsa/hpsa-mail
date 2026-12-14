@@ -17,6 +17,7 @@ export interface Env {
   FIREBASE_PROJECT_ID?: string;
   FIREBASE_CLIENT_EMAIL?: string;
   FIREBASE_PRIVATE_KEY?: string;
+  SIGNATURES?: KVNamespace;
 }
 
 type AuthedRequest = Request & { userId?: string };
@@ -340,9 +341,22 @@ const MAILBOX_SIGNATURES: Record<string, { html: string; text: string }> = {
   "*@hyperproduction.co.za": { html: HPSA_SIGNATURE_HTML, text: HPSA_SIGNATURE_TEXT }
 };
 
-function mailboxSignatureFor(email: string): { html: string; text: string } | null {
+async function mailboxSignatureFor(env: Env, email: string): Promise<{ html: string; text: string } | null> {
   const clean = email.trim().toLowerCase();
   const domain = clean.split("@")[1] || "";
+  // KV wins so signatures can be edited without a deploy. Keys:
+  //   sig:{email}:html / sig:{email}:text   (exact address)
+  //   sig:*@{domain}:html / :text           (domain wildcard)
+  if (env.SIGNATURES) {
+    for (const key of [clean, domain ? "*@" + domain : ""]) {
+      if (!key) continue;
+      const html = await env.SIGNATURES.get(`sig:${key}:html`);
+      if (html) {
+        const text = await env.SIGNATURES.get(`sig:${key}:text`);
+        return { html, text: text || "" };
+      }
+    }
+  }
   return MAILBOX_SIGNATURES[clean] || (domain ? MAILBOX_SIGNATURES["*@" + domain] || null : null);
 }
 
@@ -1286,10 +1300,10 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (to.length + cc.length + bcc.length > 100) return fail("A maximum of 100 recipients is allowed",413);
     const mailbox = await env.DB.prepare("SELECT email,name FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(mailboxId,userId).first<{email:string;name:string}>();
     if (!mailbox) return fail("Mailbox not found",404);
-    const signature = mailboxSignatureFor(mailbox.email);
+    const signature = await mailboxSignatureFor(env, mailbox.email);
     if (signature) {
       bodyHtml = insertSignatureHtml(bodyHtml, signature.html);
-      bodyText = insertSignatureText(bodyText, signature.text);
+      if (signature.text.trim()) bodyText = insertSignatureText(bodyText, signature.text);
     }
     const allRecipients = [...to,...cc,...bcc];
     if (allRecipients.some(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return fail("One or more recipient addresses are invalid");
