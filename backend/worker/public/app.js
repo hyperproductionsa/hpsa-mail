@@ -1901,13 +1901,70 @@
   function createEmailHtmlContainer(html, extraClass = "") {
     const container = document.createElement("div");
     container.className = ("email-html-content " + extraClass).trim();
-    container.innerHTML = sanitizeEmailHtml(html, false, false);
+    container.innerHTML = `<div class="email-html-scale">${sanitizeEmailHtml(html, false, false)}</div>`;
     attachGmailQuoteToggles(container);
     return container;
   }
 
   function sanitizedQuotedEmailMarkup(html) {
-    return `<div class="email-html-content email-quoted-content">${sanitizeEmailHtml(html, false, false)}</div>`;
+    return `<div class="email-html-content email-quoted-content"><div class="email-html-scale">${sanitizeEmailHtml(html, false, false)}</div></div>`;
+  }
+
+  function fitEmailHtmlToWidth(container) {
+    if (!container || container.dataset.hpsaScaleBound === "true") return;
+    const content = container.querySelector(":scope > .email-html-scale");
+    if (!content) return;
+    container.dataset.hpsaScaleBound = "true";
+
+    let frame = 0;
+    const fit = () => {
+      frame = 0;
+      const available = Math.max(0, container.clientWidth - 16);
+      if (!available) return;
+
+      content.style.transform = "none";
+      content.style.width = "100%";
+      container.style.height = "auto";
+
+      const containerRect = container.getBoundingClientRect();
+      const contentRect = content.getBoundingClientRect();
+      let left = 0;
+      let right = Math.max(content.scrollWidth, contentRect.width);
+      content.querySelectorAll("*").forEach((element) => {
+        const rect = element.getBoundingClientRect();
+        left = Math.min(left, rect.left - contentRect.left);
+        right = Math.max(right, rect.right - contentRect.left);
+      });
+
+      const naturalWidth = Math.max(available, right - left);
+      const scale = Math.min(1, available / naturalWidth);
+      if (scale < 0.999) {
+        content.style.width = naturalWidth + "px";
+        content.style.transform = "scale(" + scale + ")";
+        content.style.transformOrigin = "top left";
+        container.style.height = Math.ceil(content.scrollHeight * scale) + "px";
+      } else {
+        content.style.width = "100%";
+        content.style.transform = "none";
+        content.style.transformOrigin = "";
+        container.style.height = "auto";
+      }
+    };
+    const schedule = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(fit);
+    };
+
+    schedule();
+    container.querySelectorAll("img,video").forEach((media) => {
+      media.addEventListener("load", schedule);
+      media.addEventListener("loadedmetadata", schedule);
+    });
+    if (typeof ResizeObserver !== "undefined" && container.parentElement) {
+      const observer = new ResizeObserver(schedule);
+      observer.observe(container.parentElement);
+    }
+    window.addEventListener("resize", schedule, { passive: true });
   }
 
   /* LP News-style email colour transformation with exact inline-style restoration. */
@@ -2362,6 +2419,7 @@
         if (msg.body_html) {
           const emailContent = createEmailHtmlContainer(msg.body_html);
           bodyWrap.append(emailContent);
+          fitEmailHtmlToWidth(emailContent);
           setEmailDarkMode(emailContent, effectiveTheme === "dark");
         } else {
           const plainEl = document.createElement("div");
@@ -2555,6 +2613,7 @@
       wrapComposerQuotedContent(root);
     });
     $("#composeEditor").querySelectorAll(".email-html-content").forEach((root) => {
+      fitEmailHtmlToWidth(root);
       setEmailDarkMode(root, effectiveTheme === "dark");
     });
 
