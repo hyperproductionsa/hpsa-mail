@@ -30,3 +30,7 @@ binding = "AI"
 name = "hpsa-mail-archive-rebuild"
 binding = "ARCHIVE_REBUILD"
 class_name = "ArchiveRebuildWorkflow"
+
+[[kv_namespaces]]
+binding = "SIGNATURES"
+id = "c31449f02c6342ff841e35f83c742b50"
