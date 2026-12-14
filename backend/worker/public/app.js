@@ -1813,6 +1813,19 @@
   function sanitizeEmailHtml(source, includeHeadStyles = false, collapseQuotes = true) {
     const parsed = new DOMParser().parseFromString(String(source || ""), "text/html");
     const scopedStyles = scopedEmailStyleMarkup(parsed);
+    const emailSurface = {};
+    [parsed.documentElement, parsed.body].forEach(node => {
+      if (!node) return;
+      const legacyBg = node.getAttribute("bgcolor");
+      if (legacyBg) emailSurface.backgroundColor = legacyBg;
+      const inline = node.getAttribute("style") || "";
+      if (inline) {
+        const probe = parsed.createElement("div");
+        probe.setAttribute("style", inline);
+        if (probe.style.backgroundColor) emailSurface.backgroundColor = probe.style.backgroundColor;
+        if (probe.style.color) emailSurface.color = probe.style.color;
+      }
+    });
     parsed.querySelectorAll("script,iframe,object,embed,form,base,link,meta[http-equiv],input,button,textarea,select,style").forEach((node) => node.remove());
     parsed.querySelectorAll("*").forEach((element) => {
       for (const attribute of Array.from(element.attributes)) {
@@ -1877,7 +1890,13 @@
       appendLinkedPlainText(replacement, node.nodeValue || "");
       node.replaceWith(...Array.from(replacement.childNodes));
     });
-    return scopedStyles + parsed.body.innerHTML;
+    const surfaceStyles = [];
+    if (emailSurface.backgroundColor) surfaceStyles.push("background-color:" + emailSurface.backgroundColor);
+    if (emailSurface.color) surfaceStyles.push("color:" + emailSurface.color);
+    const surface = surfaceStyles.length
+      ? '<div data-hpsa-email-body-surface style="' + surfaceStyles.join(";") + '">' + parsed.body.innerHTML + '</div>'
+      : parsed.body.innerHTML;
+    return scopedStyles + surface;
   }
 
   function plainTextAsEmailHtml(value) {
