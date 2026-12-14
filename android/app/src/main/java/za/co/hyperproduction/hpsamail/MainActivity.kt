@@ -104,6 +104,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import java.time.Instant
 import java.time.ZoneId
@@ -1548,6 +1550,7 @@ private fun HpsaMailApp(
                     onMailboxSelect = { selectedMailboxId = it },
                     onBulkArchive = { ids ->
                         val shouldArchive = selectedFolder != "Archive"
+                        val removedThreads = threads.filter { it.id in ids }
                         // Optimistic UI update - instant feedback
                         threads = threads.filterNot { it.id in ids }
                         if (!shouldArchive) selectedFolder = "Inbox"
@@ -1556,6 +1559,24 @@ private fun HpsaMailApp(
                             withContext(Dispatchers.IO) {
                                 coroutineScope {
                                     ids.map { id -> async { MailApi.updateThread(context, id, isArchived = shouldArchive) } }.awaitAll()
+                                }
+                            }
+                        }
+                        scope.launch {
+                            val result = snackbarHostState.showSnackbar(
+                                message = if (shouldArchive) "Archived" else "Moved to inbox",
+                                actionLabel = "Undo",
+                                duration = SnackbarDuration.Short
+                            )
+                            if (result == SnackbarResult.ActionPerformed) {
+                                threads = threads + removedThreads
+                                mailboxRefreshTick++
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        coroutineScope {
+                                            ids.map { id -> async { MailApi.updateThread(context, id, isArchived = !shouldArchive) } }.awaitAll()
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2408,33 +2429,35 @@ private fun InboxScreen(
                             itemIndex == visibleThreads.lastIndex -> RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
                             else -> RoundedCornerShape(0.dp)
                         }
+                        // Opaque composite keeps the original tinted-card look without
+                        // letting the swipe pill bleed through the tile.
                         val tileColor by animateColorAsState(
-                            targetValue = MaterialTheme.colorScheme.primary.copy(alpha = if (isSelected) 0.30f else 0.10f),
+                            targetValue = MaterialTheme.colorScheme.primary
+                                .copy(alpha = if (isSelected) 0.36f else 0.18f)
+                                .compositeOver(MaterialTheme.colorScheme.background),
                             label = "mailTileSelection"
                         )
+                        var tileHeightPx by remember(thread.id) { mutableIntStateOf(0) }
+                        val density = androidx.compose.ui.platform.LocalDensity.current
                         Column(Modifier.fillMaxWidth()) {
                             Box(Modifier.fillMaxWidth()) {
-                                Box(Modifier.matchParentSize().clip(tileShape)
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)))
-                                if (swipeAllowed && swipeOffset != 0f) {
+                                // Full-height action pill matching the tile, revealed as it slides.
+                                if (swipeAllowed && swipeOffset != 0f && tileHeightPx > 0) {
+                                    val pillWidth = (kotlin.math.abs(animatedSwipeOffset) / density.density).dp
+                                    val pillHeight = (tileHeightPx / density.density).dp
                                     Box(
                                         Modifier.align(if (swipeOffset > 0f) Alignment.CenterStart else Alignment.CenterEnd)
-                                            .padding(horizontal = 12.dp)
-                                            .width(64.dp).height(48.dp)
-                                            .clip(RoundedCornerShape(24.dp))
-                                            .background(MaterialTheme.colorScheme.primary)
-                                            .clickable {
-                                                val id = thread.id
-                                                if (id != null) onBulkArchive(listOf(id))
-                                                swipeOffset = 0f
-                                            },
+                                            .width(pillWidth)
+                                            .height(pillHeight)
+                                            .clip(tileShape)
+                                            .background(MaterialTheme.colorScheme.primary),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             if (selectedFolder == "Archive") Icons.Default.Unarchive else Icons.Default.Archive,
                                             contentDescription = swipeLabel,
                                             tint = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = archiveIconRotation }
+                                            modifier = Modifier.size(24.dp).graphicsLayer { rotationZ = archiveIconRotation }
                                         )
                                     }
                                 }
@@ -2447,17 +2470,29 @@ private fun InboxScreen(
                                                 if (swipeAllowed) {
                                                     change.consume()
                                                     swipeOffset = (swipeOffset + dragAmount)
-                                                        .coerceIn(-revealDistance * 1.35f, revealDistance * 1.35f)
+                                                        .coerceIn(-revealDistance * 2.5f, revealDistance * 2.5f)
+                                                    if (kotlin.math.abs(swipeOffset) > revealDistance * 1.8f) {
+                                                        val id = thread.id
+                                                        if (id != null) onBulkArchive(listOf(id))
+                                                        swipeOffset = 0f
+                                                    }
                                                 }
                                             },
                                             onDragEnd = {
-                                                swipeOffset = if (kotlin.math.abs(swipeOffset) > revealDistance * 0.45f) {
-                                                    kotlin.math.sign(swipeOffset) * revealDistance
-                                                } else 0f
+                                                if (kotlin.math.abs(swipeOffset) > revealDistance * 1.3f) {
+                                                    val id = thread.id
+                                                    if (id != null) onBulkArchive(listOf(id))
+                                                    swipeOffset = 0f
+                                                } else if (kotlin.math.abs(swipeOffset) > revealDistance * 0.45f) {
+                                                    swipeOffset = kotlin.math.sign(swipeOffset) * revealDistance
+                                                } else {
+                                                	swipeOffset = 0f
+                                                }
                                             },
                                             onDragCancel = { swipeOffset = 0f }
                                         )
                                     }
+                                    .onSizeChanged { tileHeightPx = it.height }
                                     .clip(tileShape).background(tileColor)
                                     .combinedClickable(
                                         onClick = {
