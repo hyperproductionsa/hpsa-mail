@@ -215,7 +215,10 @@ object MailApi {
 
     fun registerDeviceToken(context: Context, value: String) {
         requestObject(context, "POST", "/api/device-tokens", JSONObject().put("token", value).put("platform", "android"))
-        accountPreferences(context, "hpsa_mail_push")?.edit()?.putBoolean("registered", true)?.apply()
+        accountPreferences(context, "hpsa_mail_push")?.edit()
+            ?.putBoolean("registered", true)
+            ?.putString("token", value)
+            ?.apply()
     }
 
     fun unregisterDeviceToken(context: Context) {

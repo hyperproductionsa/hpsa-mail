@@ -46,8 +46,12 @@ android {
         applicationId = "za.co.hyperproduction.hpsamail"
         minSdk = 26
         targetSdk = 36
-        versionCode = providers.gradleProperty("versionCode").getOrElse("1").toInt()
-        versionName = "1.0"
+        versionCode = (providers.gradleProperty("versionCode").orNull
+            ?: localProperties.getProperty("versionCode")
+            ?: "1").toInt()
+        versionName = providers.gradleProperty("versionName").orNull
+            ?: localProperties.getProperty("versionName")
+            ?: "1.0.0"
     }
 
     signingConfigs {
@@ -100,5 +104,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("androidx.core:core-ktx:1.17.0")
+    implementation("io.coil-kt:coil-compose:2.7.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

@@ -81,6 +81,7 @@ import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.SideEffect
 import androidx.core.view.WindowCompat
@@ -183,7 +184,9 @@ private data class MailThread(
     val important: Boolean = false,
     val messages: List<MailMessage>,
     val id: String? = null,
-    val archived: Boolean = false
+    val archived: Boolean = false,
+    val mailboxId: String? = null,
+    val senderEmail: String? = null
 )
 
 private val designOriginal = MailMessage(
@@ -260,7 +263,9 @@ private fun mailThreadFromSummary(row: JSONObject): MailThread {
         starred = row.optInt("is_starred") == 1,
         important = row.optInt("is_important") == 1,
         messages = listOf(preview), id = row.optString("id"),
-        archived = row.optInt("is_archived") == 1)
+        archived = row.optInt("is_archived") == 1,
+        mailboxId = row.optString("mailbox_id").ifBlank { null },
+        senderEmail = row.optString("sender_email").ifBlank { null })
 }
 
 private fun jsonArrayStrings(value: String): List<String> {
@@ -320,7 +325,8 @@ private fun mailThreadFromDraft(row: JSONObject): MailThread {
     val preview = MailMessage("Draft", "", "you", time, snippet, snippet, Color(0xFF756D18))
     return MailThread(subject, "Draft", time, snippet, Color(0xFF756D18),
         unread = false, starred = false, important = false,
-        messages = listOf(preview), id = "draft:" + row.optString("id"))
+        messages = listOf(preview), id = "draft:" + row.optString("id"),
+        mailboxId = row.optString("mailbox_id").ifBlank { null })
 }
 private fun quoteAsPlainText(node: QuoteNode, mode: ComposeMode = ComposeMode.Reply, subject: String = ""): String {
     val sender = node.message.sender.takeIf { it.isNotBlank() && !it.equals(node.message.email, ignoreCase = true) }.orEmpty()
@@ -501,36 +507,89 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
               });
             });
           }
-          function applyGmailDarkMode(rootEl) {
-            setEmailDarkMode(rootEl, true);
+          function emailRgbToHsl(rgb) {
+            var r = rgb.r / 255, g = rgb.g / 255, b = rgb.b / 255;
+            var max = Math.max(r, g, b), min = Math.min(r, g, b);
+            var h = 0, s = 0, l = (max + min) / 2;
+            var d = max - min;
+            if (d) {
+              s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+              if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+              else if (max === g) h = ((b - r) / d + 2) * 60;
+              else h = ((r - g) / d + 4) * 60;
+            }
+            return { h: h, s: s, l: l };
+          }
+          // Same eligibility rule as webmail: a grey/neutral logo may be
+          // inverted; a multi-hue coloured one must not.
+          function emailGreyPaletteEligible(colours) {
+            if (!colours.length) return false;
+            var hasGrey = false;
+            var accentHue = null;
+            for (var i = 0; i < colours.length; i++) {
+              var c = colours[i];
+              var chroma = Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b);
+              if (chroma <= 18) {
+                hasGrey = true;
+                continue;
+              }
+              var hue = emailRgbToHsl(c).h;
+              if (accentHue === null) {
+                accentHue = hue;
+                continue;
+              }
+              var diff = Math.abs(hue - accentHue);
+              if (Math.min(diff, 360 - diff) > 28) return false;
+            }
+            return hasGrey;
+          }
+          function inspectEmailLogoImages(rootEl) {
             Array.prototype.forEach.call(rootEl.querySelectorAll('img'), function(image) {
-              var source = (image.getAttribute('src') || image.getAttribute('data-src') || '').toLowerCase();
-              if (!(source.indexOf('.png') >= 0 || source.indexOf('data:image/png') === 0)) return;
+              var source = (image.getAttribute('src') || image.getAttribute('data-src') || image.currentSrc || '').toLowerCase();
+              if (!(/\.png(?:[?#]|$)/.test(source) || source.indexOf('data:image/png') === 0 ||
+                    /\.svg(?:[?#]|$)/.test(source) || source.indexOf('data:image/svg') === 0)) return;
+              if (image.classList.contains('email-dark-logo')) return;
               var inspect = function() {
                 if (!image.naturalWidth || !image.naturalHeight) return;
+                var height = image.clientHeight || image.getBoundingClientRect().height || image.height || image.naturalHeight || 0;
+                if (!(height > 0 && height <= 60)) return;
+                // Analyse through a CORS-enabled probe so Gmail-proxied images
+                // (which send Access-Control-Allow-Origin) stay inspectable.
                 try {
-                  var canvas = document.createElement('canvas');
-                  var scale = Math.min(1, 96 / image.naturalWidth, 96 / image.naturalHeight);
-                  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-                  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-                  var context = canvas.getContext('2d', { willReadFrequently: true });
-                  if (!context) return;
-                  context.drawImage(image, 0, 0, canvas.width, canvas.height);
-                  var pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-                  var visible = 0;
-                  for (var p = 0; p < pixels.length; p += 4) {
-                    if (pixels[p + 3] === 0) continue;
-                    visible++;
-                    if (pixels[p] > 8 || pixels[p + 1] > 8 || pixels[p + 2] > 8) return;
-                  }
-                  if (visible) image.classList.add('email-dark-logo');
+                  var probe = new Image();
+                  probe.crossOrigin = 'anonymous';
+                  probe.onload = function() {
+                    try {
+                      var canvas = document.createElement('canvas');
+                      var scale = Math.min(1, 96 / probe.naturalWidth, 96 / probe.naturalHeight);
+                      canvas.width = Math.max(1, Math.round(probe.naturalWidth * scale));
+                      canvas.height = Math.max(1, Math.round(probe.naturalHeight * scale));
+                      var context = canvas.getContext('2d', { willReadFrequently: true });
+                      if (!context) return;
+                      context.drawImage(probe, 0, 0, canvas.width, canvas.height);
+                      var pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+                      var paletteColours = [];
+                      for (var p = 0; p < pixels.length; p += 4) {
+                        if (pixels[p + 3] < 24) continue;
+                        paletteColours.push({ r: pixels[p], g: pixels[p + 1], b: pixels[p + 2] });
+                      }
+                      if (emailGreyPaletteEligible(paletteColours)) image.classList.add('email-dark-logo');
+                    } catch (_) {
+                      // Cross-origin images that cannot be inspected are left unchanged.
+                    }
+                  };
+                  probe.src = image.currentSrc || image.src;
                 } catch (_) {
-                  // Cross-origin images that cannot be inspected are left unchanged.
+                  // Unreadable images remain unchanged.
                 }
               };
               if (image.complete) inspect();
               else image.addEventListener('load', inspect, { once: true });
             });
+          }
+          function applyGmailDarkMode(rootEl) {
+            setEmailDarkMode(rootEl, true);
+            inspectEmailLogoImages(rootEl);
           }
           function attachGmailQuoteToggles(rootEl, compose, dark) {
             // Match webmail's DOM-based quote detection. Regex-wrapping blockquotes
@@ -564,6 +623,7 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
               details.appendChild(quote);
               details.addEventListener('toggle', function() {
                 summary.textContent = details.open ? 'Hide quoted text' : 'Show quoted text';
+                if (details.open && dark && !compose) inspectEmailLogoImages(details);
               });
             });
             var quoteDetails = Array.prototype.slice.call(rootEl.querySelectorAll('details[data-hpsa-trimmed-quote],details.hpsa-trimmed-quote'));
@@ -608,6 +668,7 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
                 button.addEventListener('click', function() {
                   var expanded = parts.some(function(part) { return part.hidden; });
                   parts.forEach(function(part) { part.hidden = !expanded; });
+                  if (expanded && dark && !compose) parts.forEach(function(part) { inspectEmailLogoImages(part); });
                   button.setAttribute('aria-expanded', String(expanded));
                   button.setAttribute('aria-label', expanded ? 'Hide quoted text' : 'Show quoted text');
                   button.title = expanded ? 'Hide quoted text' : 'Show quoted text';
@@ -660,14 +721,9 @@ private fun quoteAsHtml(node: QuoteNode, mode: ComposeMode = ComposeMode.Reply, 
     val body = message.bodyHtml?.let(::sanitizeEmailFragment)
         ?: plainTextAsLinkedHtml(message.body.trim())
     if (mode == ComposeMode.Forward) {
-        return """<div><br></div><details data-hpsa-trimmed-quote="true"><summary aria-label="Show forwarded message">…</summary><div data-hpsa-forwarded-message="true"><div style="padding-top:8px;border-top:1px solid #333;color:#a4a49b;font-size:13px">---------- Forwarded message ---------<br>From: ${escapeMailHtml(message.sender)} &lt;${escapeMailHtml(message.email)}&gt;<br>Date: ${escapeMailHtml(message.attributionDate)}<br>Subject: ${escapeMailHtml(subject)}</div><div style="margin-top:10px">$body</div></div></details>"""
+        return """<div><br></div><div class="gmail_quote" style="margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex"><div style="padding-top:8px;color:#555">---------- Forwarded message ---------<br>From: ${escapeMailHtml(message.sender)} &lt;${escapeMailHtml(message.email)}&gt;<br>Date: ${escapeMailHtml(message.attributionDate)}<br>Subject: ${escapeMailHtml(subject)}</div><br>$body</div>"""
     }
-    val sender = message.sender.takeIf { it.isNotBlank() && !it.equals(message.email, ignoreCase = true) }.orEmpty()
-    val attribution = "On ${message.attributionDate} ${escapeMailHtml(sender)}"
-    val emailLink = message.email.takeIf { it.isNotBlank() }?.let {
-        "${if (sender.isNotBlank()) ", " else ""}&lt;<a href=\"mailto:${escapeMailHtml(it)}\">${escapeMailHtml(it)}</a>&gt;"
-    }.orEmpty()
-    return """<br><details data-hpsa-trimmed-quote="true"><summary aria-label="Show quoted text">Show quoted text</summary>${nestedQuoteChainAsHtml(node)}</details>"""
+    return """<br><br>${nestedQuoteChainAsHtml(node)}"""
 }
 
 private fun splitQuotedPlainText(value: String): Pair<String, String> {
@@ -911,7 +967,9 @@ private fun mailThreadFromDetail(data: JSONObject): MailThread {
         important = thread.optInt("is_important") == 1,
         messages = messages,
         id = jsonText(thread, "id"),
-        archived = thread.optInt("is_archived") == 1
+        archived = thread.optInt("is_archived") == 1,
+        mailboxId = jsonText(thread, "mailbox_id").ifBlank { null },
+        senderEmail = latest?.email?.ifBlank { null } ?: first?.email?.ifBlank { null }
     )
 }
 
@@ -1187,6 +1245,8 @@ private fun HpsaMailApp(
         var sendBusy by remember { mutableStateOf(false) }
         var mailboxLoading by remember { mutableStateOf(false) }
         var mailboxLoadGeneration by remember { mutableIntStateOf(0) }
+        var mailboxRefreshTick by remember { mutableIntStateOf(0) }
+        var pullRefreshing by remember { mutableStateOf(false) }
         var authError by remember { mutableStateOf("") }
         var workerConnected by remember { mutableStateOf(false) }
         val snackbarHostState = remember { SnackbarHostState() }
@@ -1202,10 +1262,11 @@ private fun HpsaMailApp(
         var mailboxes by remember { mutableStateOf<List<ApiMailbox>>(emptyList()) }
         var accountProfile by remember { mutableStateOf(JSONObject()) }
         var selectedMailboxId by remember { mutableStateOf("") }
+        var composeSenderId by remember { mutableStateOf("") }
         var selectedDraft by remember { mutableStateOf<JSONObject?>(null) }
         var selectedThread by remember { mutableIntStateOf(0) }
         var composeReplyTarget by remember { mutableStateOf<MailMessage?>(null) }
-        LaunchedEffect(authenticated, selectedFolder, selectedMailboxId, searchQuery) {
+        LaunchedEffect(authenticated, selectedFolder, selectedMailboxId, searchQuery, mailboxRefreshTick) {
             if (authenticated) {
                 val query = searchQuery.trim()
                 val requestedFolder = selectedFolder
@@ -1228,9 +1289,8 @@ private fun HpsaMailApp(
                     val profile = MailApi.cachedMe(context)
                     val boxes = MailApi.cachedMailboxes(context)
                     if (profile == null || boxes == null || query.isNotBlank()) null else {
-                        val activeMailboxId = boxes.firstOrNull { it.id == selectedMailboxId }?.id
-                            ?: boxes.firstOrNull { it.primary }?.id
-                            ?: boxes.firstOrNull()?.id.orEmpty()
+                        // Blank selectedMailboxId is the unified "All mailboxes" view.
+                        val activeMailboxId = boxes.firstOrNull { it.id == selectedMailboxId }?.id ?: ""
                         val parsed = if (selectedFolder == "Drafts") {
                             MailApi.cachedDrafts(context, activeMailboxId)?.let { draftRows ->
                                 buildList {
@@ -1249,6 +1309,9 @@ private fun HpsaMailApp(
                 cached?.let { (profile, boxes, result) ->
                     accountProfile = profile
                     mailboxes = boxes
+                    if (composeSenderId.isBlank() || boxes.none { it.id == composeSenderId }) {
+                        composeSenderId = boxes.firstOrNull { it.primary }?.id ?: boxes.firstOrNull()?.id.orEmpty()
+                    }
                     threads = result.first
                     if (selectedMailboxId != result.second) selectedMailboxId = result.second
                     selectedThread = 0
@@ -1264,9 +1327,8 @@ private fun HpsaMailApp(
                         }
                         val profile = accountData.first
                         val boxes = accountData.second
-                        val activeMailboxId = boxes.firstOrNull { it.id == selectedMailboxId }?.id
-                            ?: boxes.firstOrNull { it.primary }?.id
-                            ?: boxes.firstOrNull()?.id.orEmpty()
+                        // Blank selectedMailboxId is the unified "All mailboxes" view.
+                        val activeMailboxId = boxes.firstOrNull { it.id == selectedMailboxId }?.id ?: ""
                         val parsed = if (selectedFolder == "Drafts") {
                             val draftRows = MailApi.drafts(context, activeMailboxId)
                             buildList {
@@ -1283,6 +1345,9 @@ private fun HpsaMailApp(
                     if (searchQuery.trim() == query && selectedFolder == requestedFolder && selectedMailboxId == requestedMailboxId) {
                         accountProfile = profile
                         mailboxes = boxes
+                        if (composeSenderId.isBlank() || boxes.none { it.id == composeSenderId }) {
+                            composeSenderId = boxes.firstOrNull { it.primary }?.id ?: boxes.firstOrNull()?.id.orEmpty()
+                        }
                         threads = result.first
                         if (selectedMailboxId != result.second) selectedMailboxId = result.second
                         selectedThread = 0
@@ -1301,7 +1366,10 @@ private fun HpsaMailApp(
                         }
                     }
                 }
-                if (loadGeneration == mailboxLoadGeneration) mailboxLoading = false
+                if (loadGeneration == mailboxLoadGeneration) {
+                    mailboxLoading = false
+                    pullRefreshing = false
+                }
             }
         }
         if (!authenticated) {
@@ -1419,6 +1487,7 @@ private fun HpsaMailApp(
                                 }.onSuccess { draft ->
                                     if (draft == null) authError = "This draft is no longer available" else {
                                         selectedDraft = draft
+                                        draft.optString("mailbox_id").takeIf { it.isNotBlank() }?.let { composeSenderId = it }
                                         composeMode = ComposeMode.New
                                         composeHeaderScrolled = false
                                         screen = MailScreen.Compose
@@ -1591,6 +1660,11 @@ private fun HpsaMailApp(
                             }
                         }
                     },
+                    refreshing = pullRefreshing,
+                    onRefresh = {
+                        pullRefreshing = true
+                        mailboxRefreshTick++
+                    },
                     onSignOut = {
                         scope.launch {
                             withContext(Dispatchers.IO) { runCatching { MailApi.unregisterDeviceToken(context) } }
@@ -1665,14 +1739,17 @@ private fun HpsaMailApp(
                     },
                     onReply = { target ->
                         composeReplyTarget = target ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
+                        threads.getOrNull(selectedThread)?.mailboxId?.let { composeSenderId = it }
                         composeHeaderScrolled = false; composeMode = ComposeMode.Reply; screen = MailScreen.Compose
                     },
                     onReplyAll = { target ->
                         composeReplyTarget = target ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
+                        threads.getOrNull(selectedThread)?.mailboxId?.let { composeSenderId = it }
                         composeHeaderScrolled = false; composeMode = ComposeMode.ReplyAll; screen = MailScreen.Compose
                     },
                     onForward = { target ->
                         composeReplyTarget = target ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
+                        threads.getOrNull(selectedThread)?.mailboxId?.let { composeSenderId = it }
                         composeHeaderScrolled = false; composeMode = ComposeMode.Forward; screen = MailScreen.Compose
                     },
                     onDelete = {
@@ -1759,20 +1836,32 @@ private fun HpsaMailApp(
                     mode = composeMode,
                     draft = selectedDraft,
                     mailboxes = mailboxes,
-                    selectedMailboxId = selectedMailboxId,
+                    selectedMailboxId = composeSenderId,
                     threadId = if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll) {
                         threads.getOrNull(selectedThread)?.id
                     } else selectedDraft?.optString("thread_id")?.takeIf { it.isNotBlank() },
                     sending = sendBusy,
-                    onMailboxChange = { selectedMailboxId = it },
+                    onMailboxChange = { composeSenderId = it },
                     initialTo = if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll) {
                         val own = mailboxes.map { it.email.lowercase() }.toSet()
                         val target = composeReplyTarget ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
                         target?.let { message ->
+                            val senderEmail = message.email.lowercase()
+                            val isOwnSender = senderEmail in own
                             if (composeMode == ComposeMode.Reply) {
-                                message.replyToRecipients.ifEmpty { listOf(message.email) }.filter { it.isNotBlank() }.joinToString(", ")
+                                if (isOwnSender) {
+                                    message.toRecipients.filter { it.isNotBlank() && it.lowercase() !in own }
+                                        .ifEmpty { listOf(message.email) }
+                                        .joinToString(", ")
+                                } else {
+                                    message.replyToRecipients.ifEmpty { listOf(message.email) }.filter { it.isNotBlank() }.joinToString(", ")
+                                }
                             } else {
-                                val replyTargets = message.replyToRecipients.ifEmpty { listOf(message.email) }
+                                val replyTargets = if (isOwnSender) {
+                                    message.toRecipients.filter { it.isNotBlank() && it.lowercase() !in own }
+                                } else {
+                                    message.replyToRecipients.ifEmpty { listOf(message.email) }
+                                }
                                 val toMap = linkedMapOf<String, String>()
                                 (replyTargets + message.toRecipients).filter { it.isNotBlank() && it.lowercase() !in own }
                                     .forEach { toMap.putIfAbsent(it.lowercase(), it) }
@@ -1785,7 +1874,13 @@ private fun HpsaMailApp(
                         val own = mailboxes.map { it.email.lowercase() }.toSet()
                         val target = composeReplyTarget ?: threads.getOrNull(selectedThread)?.messages?.lastOrNull()
                         target?.let { message ->
-                            val replyTargets = message.replyToRecipients.ifEmpty { listOf(message.email) }
+                            val senderEmail = message.email.lowercase()
+                            val isOwnSender = senderEmail in own
+                            val replyTargets = if (isOwnSender) {
+                                message.toRecipients.filter { it.isNotBlank() && it.lowercase() !in own }
+                            } else {
+                                message.replyToRecipients.ifEmpty { listOf(message.email) }
+                            }
                             val toKeys = (replyTargets + message.toRecipients).filter { it.isNotBlank() && it.lowercase() !in own }
                                 .map { it.lowercase() }.toSet()
                             message.ccRecipients.filter { it.isNotBlank() && it.lowercase() !in own && it.lowercase() !in toKeys }
@@ -1817,7 +1912,9 @@ private fun HpsaMailApp(
                             scope.launch {
                             runCatching {
                                 withContext(Dispatchers.IO) {
-                                    MailApi.send(context, selectedMailboxId, recipients, subject, body + (quote?.let { "\n\n" + quoteAsPlainText(it, composeMode, threads.getOrNull(selectedThread)?.subject.orEmpty()) } ?: ""),
+                                    MailApi.send(context, composeSenderId.ifBlank {
+                                        mailboxes.firstOrNull { it.primary }?.id ?: mailboxes.firstOrNull()?.id.orEmpty()
+                                    }, recipients, subject, body + (quote?.let { "\n\n" + quoteAsPlainText(it, composeMode, threads.getOrNull(selectedThread)?.subject.orEmpty()) } ?: ""),
                                         if (composeMode == ComposeMode.Reply || composeMode == ComposeMode.ReplyAll) {
                                             threads.getOrNull(selectedThread)?.id
                                         } else selectedDraft?.optString("thread_id")?.takeIf { it.isNotBlank() },
@@ -1879,6 +1976,8 @@ private fun InboxScreen(
     onBulkMove: (List<String>, String) -> Unit,
     onBulkReportSpam: (List<String>) -> Unit,
     onBulkNotSpam: (List<String>) -> Unit,
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
     onSignOut: () -> Unit,
     onChangePassword: (String, String) -> Unit
 ) {
@@ -2123,7 +2222,8 @@ private fun InboxScreen(
                             )
                         }
                         IconButton(onClick = { accountOpen = true }) {
-                            Avatar(profileName.ifBlank { primaryEmail }, MaterialTheme.colorScheme.primary, 32)
+                            Avatar(profileName.ifBlank { primaryEmail }, MaterialTheme.colorScheme.primary, 32,
+                                email = activeMailbox?.email ?: primaryEmail)
                         }
                     }
                     if (accountOpen) {
@@ -2134,10 +2234,11 @@ private fun InboxScreen(
                                 color = MaterialTheme.colorScheme.surface,
                                 tonalElevation = 6.dp
                             ) {
-                                Column(Modifier.padding(20.dp)) {
+                                Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState())) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(
-                                            activeMailbox?.email?.substringAfter("@") ?: primaryEmail.substringAfter("@"),
+                                            if (activeMailbox == null && mailboxes.isNotEmpty()) "All mailboxes"
+                                            else activeMailbox?.email?.substringAfter("@") ?: primaryEmail.substringAfter("@"),
                                             Modifier.weight(1f),
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Medium,
@@ -2152,12 +2253,14 @@ private fun InboxScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Avatar(activeMailbox?.name?.ifBlank { profileName } ?: profileName,
-                                            MaterialTheme.colorScheme.primary, 48)
+                                            MaterialTheme.colorScheme.primary, 48,
+                                            email = activeMailbox?.email ?: primaryEmail)
                                         Column(Modifier.padding(start = 14.dp).weight(1f)) {
                                             Text(activeMailbox?.name?.ifBlank { profileName } ?: profileName,
                                                 fontSize = 16.sp, fontWeight = FontWeight.Medium,
                                                 color = MaterialTheme.colorScheme.onSurface)
-                                            Text(activeMailbox?.email ?: primaryEmail,
+                                            Text(if (activeMailbox == null && mailboxes.isNotEmpty()) "All mailboxes"
+                                                else activeMailbox?.email ?: primaryEmail,
                                                 fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             if (primaryEmail.isNotBlank() && primaryEmail != activeMailbox?.email) {
                                                 Text("Account: $primaryEmail", fontSize = 11.sp,
@@ -2168,6 +2271,27 @@ private fun InboxScreen(
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                     Text("Switch sender alias", Modifier.padding(top = 14.dp, bottom = 6.dp),
                                         fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    Row(
+                                        Modifier.fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                onMailboxSelect("")
+                                                accountOpen = false
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("All mailboxes", fontSize = 14.sp,
+                                                color = MaterialTheme.colorScheme.onSurface)
+                                            Text("Combined inbox", fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        if (activeMailbox == null && mailboxes.isNotEmpty()) {
+                                            Icon(Icons.Default.Check, contentDescription = "Active view",
+                                                tint = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
                                     mailboxes.forEach { mailbox ->
                                         Row(
                                             Modifier.fillMaxWidth()
@@ -2255,8 +2379,13 @@ private fun InboxScreen(
                         )
                     }
                 }
+                PullToRefreshBox(
+                    modifier = Modifier.weight(1f),
+                    isRefreshing = refreshing,
+                    onRefresh = onRefresh
+                ) {
                 LazyColumn(
-                    Modifier.weight(1f),
+                    Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     state = folderListState
                 ) {
@@ -2343,7 +2472,7 @@ private fun InboxScreen(
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.Top
                                 ) {
-                                Avatar(thread.sender, thread.avatar, 42, isSelected)
+                                Avatar(thread.sender, thread.avatar, 42, isSelected, email = thread.senderEmail)
                                 Spacer(Modifier.width(14.dp))
                                 Column(Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2376,6 +2505,7 @@ private fun InboxScreen(
                             if (itemIndex < visibleThreads.lastIndex) Spacer(Modifier.height(4.dp))
                         }
                     }
+                }
                 }
             }
             AnimatedContent(
@@ -2626,7 +2756,7 @@ private fun ThreadScreen(
                             },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Avatar(message.sender, message.avatar, 38)
+                            Avatar(message.sender, message.avatar, 38, email = message.email)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(message.sender, fontWeight = FontWeight.Medium,
@@ -2661,6 +2791,19 @@ private fun ThreadScreen(
                         } else {
                             PlainMessageBody(message.body)
                         }
+                        if (message.quoted != null && !message.bodyIncludesQuote) {
+                            var showQuotedText by remember(message) { mutableStateOf(false) }
+                            Spacer(Modifier.height(4.dp))
+                            TextButton(
+                                onClick = { showQuotedText = !showQuotedText },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                                modifier = Modifier.padding(start = 4.dp)
+                            ) {
+                                Text(if (showQuotedText) "Hide quoted text" else "Show quoted text",
+                                    color = quotedLabelColor, fontSize = 13.sp)
+                            }
+                            if (showQuotedText) EmailHtmlBody(nestedQuoteChainAsHtml(message.quoted), MaterialTheme.colorScheme.background == Color.Black)
+                        }
                         message.attachments.forEach { attachment ->
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
@@ -2678,19 +2821,6 @@ private fun ThreadScreen(
                                 Icon(Icons.Default.Download, contentDescription = "Download attachment", modifier = Modifier.size(18.dp))
                             }
                         }
-                        if (message.quoted != null && !message.bodyIncludesQuote) {
-                            var showQuotedText by remember(message) { mutableStateOf(false) }
-                            TextButton(
-                                onClick = { showQuotedText = !showQuotedText },
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-                                modifier = Modifier.padding(start = 4.dp)
-                            ) {
-                                Text(if (showQuotedText) "Hide quoted text" else "Show quoted text",
-                                    color = quotedLabelColor, fontSize = 13.sp)
-                            }
-                            if (showQuotedText) EmailHtmlBody(nestedQuoteChainAsHtml(message.quoted), MaterialTheme.colorScheme.background == Color.Black)
-                        }
-
                     }
                 }
                 Spacer(Modifier.height(4.dp))
@@ -2766,7 +2896,10 @@ private fun ComposeScreen(
             }.onSuccess { matchingContacts = it }
         }
     }
-    val selectedMailbox = mailboxes.firstOrNull { it.id == selectedMailboxId }
+    val effectiveMailboxId = selectedMailboxId.ifBlank {
+        mailboxes.firstOrNull { it.primary }?.id ?: mailboxes.firstOrNull()?.id.orEmpty()
+    }
+    val selectedMailbox = mailboxes.firstOrNull { it.id == effectiveMailboxId }
     val queryIsEmail = android.util.Patterns.EMAIL_ADDRESS.matcher(recipientQuery.trim()).matches()
     val canAddTypedAddress = queryIsEmail && !matchingContacts.any { it.email.equals(recipientQuery.trim(), true) } && !selectedRecipients.any { it.first.equals(recipientQuery.trim(), true) }
     var cc by remember(draft, mode, initialCc) {
@@ -2835,13 +2968,13 @@ private fun ComposeScreen(
     var listActive by remember { mutableStateOf(false) }
 
 
-    LaunchedEffect(selectedMailboxId, selectedRecipients.toList(), cc, bcc, subject, body, uploadedAttachments, currentMode, discarded, sending, boldActive, italicActive, underlineActive, strikeActive, listActive) {
-        if (!discarded && !sending && selectedMailboxId.isNotBlank() && (selectedRecipients.isNotEmpty() || subject.isNotBlank() || body.isNotBlank())) {
+    LaunchedEffect(effectiveMailboxId, selectedRecipients.toList(), cc, bcc, subject, body, uploadedAttachments, currentMode, discarded, sending, boldActive, italicActive, underlineActive, strikeActive, listActive) {
+        if (!discarded && !sending && effectiveMailboxId.isNotBlank() && (selectedRecipients.isNotEmpty() || subject.isNotBlank() || body.isNotBlank())) {
             kotlinx.coroutines.delay(900)
             runCatching {
                 withContext(Dispatchers.IO) {
                     MailApi.saveDraft(
-                        context, selectedMailboxId, id = draftId,
+                        context, effectiveMailboxId, id = draftId,
                         to = selectedRecipients.map { it.first },
                         cc = cc.split(",").map { it.trim() }.filter { it.isNotBlank() },
                         bcc = bcc.split(",").map { it.trim() }.filter { it.isNotBlank() },
@@ -3143,7 +3276,7 @@ private fun ComposeScreen(
                                 }.padding(horizontal = 10.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Avatar(contact.name, Color(0xFF756D18), 36)
+                            Avatar(contact.name, Color(0xFF756D18), 36, email = contact.email)
                             Column(Modifier.padding(start = 12.dp)) {
                                 Text(contact.name, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
                                 Text(contact.email, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -3386,8 +3519,18 @@ private fun MailPlainText(
 }
 
 
+private fun gravatarUrl(email: String?, size: Int = 96): String? {
+    val clean = email?.trim()?.lowercase().orEmpty()
+    if (clean.isBlank() || !clean.contains("@")) return null
+    val digest = runCatching {
+        java.security.MessageDigest.getInstance("MD5").digest(clean.toByteArray(Charsets.UTF_8))
+    }.getOrNull() ?: return null
+    val hash = digest.joinToString("") { "%02x".format(it) }
+    return "https://www.gravatar.com/avatar/$hash?s=$size&d=404"
+}
+
 @Composable
-private fun Avatar(name: String, color: Color, size: Int, selected: Boolean = false) {
+private fun Avatar(name: String, color: Color, size: Int, selected: Boolean = false, email: String? = null) {
     val rotation by animateFloatAsState(
         targetValue = if (selected) 180f else 0f,
         label = "avatarSelectionFlip"
@@ -3407,6 +3550,15 @@ private fun Avatar(name: String, color: Color, size: Int, selected: Boolean = fa
             val avatarTextColor = if (avatarLuminance > 0.5f) Color.Black else Color.White
             Text(name.take(1).uppercase(), color = avatarTextColor,
                 fontSize = (size * 0.4f).sp, fontWeight = FontWeight.Medium)
+            val photo = remember(email) { gravatarUrl(email, size * 2) }
+            if (photo != null) {
+                coil.compose.AsyncImage(
+                    model = photo,
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
     }
 }
