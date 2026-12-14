@@ -2117,6 +2117,8 @@
         content.style.transformOrigin = "";
         if (!useZoom) container.style.height = "auto";
       }
+
+      fitSignatureBlocks(container);
     };
     const schedule = () => {
       if (frame) cancelAnimationFrame(frame);
@@ -2136,6 +2138,37 @@
       if (container.parentElement) observer.observe(container.parentElement);
     }
     window.addEventListener("resize", schedule, { passive: true });
+  }
+
+  // Signature blocks have a fixed 520px design width; zoom them down as a
+  // unit so the logo, divider and text all shrink proportionally on narrow
+  // screens instead of the cells compressing independently.
+  function fitSignatureBlocks(rootEl) {
+    if (!rootEl || !rootEl.querySelectorAll) return;
+    rootEl.querySelectorAll("[data-hpsa-sig-outer]").forEach((outer) => {
+      const inner = outer.firstElementChild;
+      if (!inner) return;
+      inner.style.zoom = "";
+      inner.style.transform = "none";
+      const naturalWidth = inner.offsetWidth;
+      const naturalHeight = inner.offsetHeight;
+      if (!naturalWidth) return;
+      const available = outer.clientWidth;
+      const scale = available ? Math.min(1, available / naturalWidth) : 1;
+      if (scale >= 0.999) {
+        outer.style.height = "";
+        outer.style.overflow = "";
+        return;
+      }
+      if ("zoom" in document.documentElement.style) {
+        inner.style.zoom = String(scale);
+      } else {
+        inner.style.transform = "scale(" + scale + ")";
+        inner.style.transformOrigin = "top left";
+        outer.style.height = Math.ceil(naturalHeight * scale) + "px";
+        outer.style.overflow = "hidden";
+      }
+    });
   }
 
   /* LP News-style email colour transformation with exact inline-style restoration. */
