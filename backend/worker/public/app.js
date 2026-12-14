@@ -2097,37 +2097,22 @@
   function emailDarkColor(value, kind) {
     const rgba = emailColorToRgba(value);
     if (!rgba || rgba.a === 0) return null;
-
     const hsl = emailRgbToHsl(rgba);
-    const { r, g, b } = rgba;
-    const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-    const saturation = hsl.s;
-
-    // Preserve saturated mid-tone brand colours instead of hue-shifting them.
-    if (saturation > 0.45 && luminance > 0.15 && luminance < 0.85) {
-      return null;
-    }
-
     let lightness = hsl.l;
     if (kind === "background") {
-      // Turn light surfaces into dark surfaces; retain already-dark panels.
-      if (luminance > 0.78) lightness = 0.10 + (1 - lightness) * 0.18;
-      else if (luminance > 0.55) lightness = Math.min(lightness, 0.22);
-      else if (luminance > 0.28 && saturation < 0.25) lightness = Math.min(lightness, 0.16);
+      if (lightness > 0.55) lightness = 0.11 + (1 - lightness) * 0.22;
+      else if (lightness > 0.28) lightness = 0.13 + (lightness - 0.28) * 0.18;
     } else if (kind === "text") {
-      // Lighten dark text while leaving already-light text alone.
-      if (luminance < 0.42) lightness = Math.max(lightness, 0.88);
-      else if (luminance < 0.58 && saturation < 0.25) lightness = Math.max(lightness, 0.72);
+      if (lightness < 0.55) lightness = 0.88 - lightness * 0.12;
     } else {
-      if (luminance > 0.72) lightness = 0.34;
-      else if (luminance > 0.45 && saturation < 0.25) lightness = 0.30;
+      if (lightness > 0.55) lightness = 0.34;
+      else if (lightness > 0.22) lightness = 0.30;
     }
-
-    const [nextR, nextG, nextB] = emailHslToRgb({
+    const [r, g, b] = emailHslToRgb({
       ...hsl,
       l: Math.max(0, Math.min(1, lightness))
     });
-    return `rgba(${nextR}, ${nextG}, ${nextB}, ${rgba.a})`;
+    return `rgba(${r}, ${g}, ${b}, ${rgba.a})`;
   }
 
   const emailOriginalImageSources = new WeakMap();
