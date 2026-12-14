@@ -134,6 +134,63 @@
     return clean.slice(0, 2).toUpperCase() || "HP";
   };
 
+  // Compact MD5 (public-domain style) for Gravatar email hashes.
+  function hpsaMd5(input) {
+    const bytes = [];
+    const encoded = unescape(encodeURIComponent(String(input)));
+    for (let i = 0; i < encoded.length; i++) bytes.push(encoded.charCodeAt(i) & 0xff);
+    const bitLen = bytes.length * 8;
+    bytes.push(0x80);
+    while (bytes.length % 64 !== 56) bytes.push(0);
+    const lenLow = bitLen >>> 0;
+    const lenHigh = Math.floor(bitLen / 0x100000000) >>> 0;
+    for (let i = 0; i < 4; i++) bytes.push((lenLow >>> (i * 8)) & 0xff);
+    for (let i = 0; i < 4; i++) bytes.push((lenHigh >>> (i * 8)) & 0xff);
+    const S = [7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21];
+    const K = [];
+    for (let i = 0; i < 64; i++) K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0;
+    let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+    const add = (x, y) => (x + y) & 0xffffffff;
+    const rol = (x, n) => (x << n) | (x >>> (32 - n));
+    for (let off = 0; off < bytes.length; off += 64) {
+      const M = new Array(16);
+      for (let i = 0; i < 16; i++) M[i] = (bytes[off + i * 4] | (bytes[off + i * 4 + 1] << 8) | (bytes[off + i * 4 + 2] << 16) | (bytes[off + i * 4 + 3] << 24)) >>> 0;
+      let A = a0, B = b0, C = c0, D = d0;
+      for (let i = 0; i < 64; i++) {
+        let F, g;
+        if (i < 16) { F = (B & C) | (~B & D); g = i; }
+        else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; }
+        else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) % 16; }
+        else { F = C ^ (B | ~D); g = (7 * i) % 16; }
+        const tmp = D;
+        D = C; C = B;
+        B = add(B, rol(add(add(A, F), add(K[i], M[g])), S[i]));
+        A = tmp;
+      }
+      a0 = add(a0, A); b0 = add(b0, B); c0 = add(c0, C); d0 = add(d0, D);
+    }
+    const hex = (v) => [0, 8, 16, 24].map(s => ((v >>> s) & 0xff).toString(16).padStart(2, "0")).join("");
+    return hex(a0) + hex(b0) + hex(c0) + hex(d0);
+  }
+
+  function emailGravatarUrl(email, size) {
+    const clean = String(email || "").trim().toLowerCase();
+    if (!clean || clean.indexOf("@") < 0) return "";
+    return "https://www.gravatar.com/avatar/" + hpsaMd5(clean) + "?s=" + size + "&d=404";
+  }
+
+  // Appends a Gravatar <img> over the initials fallback; removes itself on error.
+  function attachGravatarAvatar(el, email, size) {
+    const url = emailGravatarUrl(email, size || 96);
+    if (!url || !el) return;
+    const img = el.ownerDocument.createElement("img");
+    img.src = url;
+    img.alt = "";
+    img.loading = "lazy";
+    img.addEventListener("error", () => img.remove());
+    el.appendChild(img);
+  }
+
   const formatDate = (raw) => {
     if (!raw) return "";
     const d = new Date(raw);
@@ -659,6 +716,7 @@
     const avatarEl = $("#accountAvatar");
     if (avatarEl) {
       avatarEl.textContent = initials(activeMailbox?.name || (state.mailboxId ? state.user?.display_name : "All mailboxes"));
+      attachGravatarAvatar(avatarEl, activeMailbox?.email || state.user?.email, 80);
     }
 
     const composeFrom = $("#composeFrom");
@@ -697,6 +755,8 @@
         <button id="popSignOut" type="button" class="btn-ghost btn-danger-ghost" style="width:100%;justify-content:center">Sign out</button>
       </div>
     `;
+    const popAvatarEl = pop.querySelector(".account-head .row-avatar");
+    if (popAvatarEl) attachGravatarAvatar(popAvatarEl, activeBox?.email || state.user?.email, 88);
 
     const aliasList = $("#aliasList", pop);
     const allMailboxes = document.createElement("button");
@@ -1346,6 +1406,7 @@
       avatar.className = "row-avatar";
       const displaySender = t.isDraft ? "Draft" : (t.participants || "Unknown");
       avatar.textContent = initials(displaySender);
+      if (!t.isDraft) attachGravatarAvatar(avatar, t.sender_email, 64);
 
       const main = document.createElement("div");
       main.className = "row-main";
@@ -2181,23 +2242,37 @@
     if (!emailImageIsSmall(image) || !image.complete || !image.naturalWidth || !image.naturalHeight) return;
     if (image.dataset.hpsaGreyInvert === "done") return;
 
+    // Analyse through a CORS-enabled probe: the displayed image was fetched
+    // without crossorigin, so drawing it directly would taint the canvas even
+    // when the host sends Access-Control-Allow-Origin.
+    const source = image.currentSrc || image.getAttribute("src") || image.getAttribute("data-src") || "";
+    if (!source) return;
     try {
-      const canvas = image.ownerDocument.createElement("canvas");
-      const scale = Math.min(1, 128 / image.naturalWidth, 128 / image.naturalHeight);
-      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-      const context = canvas.getContext("2d", { willReadFrequently: true });
-      if (!context) return;
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const frame = context.getImageData(0, 0, canvas.width, canvas.height);
-      const data = frame.data;
-      const paletteColours = [];
-      for (let p = 0; p < data.length; p += 4) {
-        if (data[p + 3] < 24) continue;
-        paletteColours.push({ r: data[p], g: data[p + 1], b: data[p + 2] });
-      }
-      if (!emailGreyPaletteIsEligible(paletteColours)) return;
-      emailMarkGreyInvert(image);
+      const probe = new Image();
+      probe.crossOrigin = "anonymous";
+      probe.onload = () => {
+        try {
+          const canvas = image.ownerDocument.createElement("canvas");
+          const scale = Math.min(1, 128 / probe.naturalWidth, 128 / probe.naturalHeight);
+          canvas.width = Math.max(1, Math.round(probe.naturalWidth * scale));
+          canvas.height = Math.max(1, Math.round(probe.naturalHeight * scale));
+          const context = canvas.getContext("2d", { willReadFrequently: true });
+          if (!context) return;
+          context.drawImage(probe, 0, 0, canvas.width, canvas.height);
+          const frame = context.getImageData(0, 0, canvas.width, canvas.height);
+          const data = frame.data;
+          const paletteColours = [];
+          for (let p = 0; p < data.length; p += 4) {
+            if (data[p + 3] < 24) continue;
+            paletteColours.push({ r: data[p], g: data[p + 1], b: data[p + 2] });
+          }
+          if (!emailGreyPaletteIsEligible(paletteColours)) return;
+          emailMarkGreyInvert(image);
+        } catch (_) {
+          // Unreadable probe images remain unchanged.
+        }
+      };
+      probe.src = source;
     } catch (_) {
       // Cross-origin or unreadable images remain unchanged.
     }
@@ -2232,7 +2307,7 @@
   }
 
   function emailProcessImageForInvert(image) {
-    if (!emailImageIsSmall(image) || image.dataset.hpsaGreyInvert === "done") return;
+    if (image.dataset.hpsaGreyInvert === "done") return;
     const source = (image.getAttribute("src") || image.getAttribute("data-src") || "").toLowerCase();
     if (!(/\.png(?:[?#]|$)/i.test(source) || source.startsWith("data:image/png") ||
           /\.svg(?:[?#]|$)/i.test(source) || source.startsWith("data:image/svg+xml"))) return;
@@ -2544,6 +2619,8 @@
           </div>
         </div>
       `;
+      const msgAvatarEl = msgHeader.querySelector(".msg-avatar");
+      if (msgAvatarEl) attachGravatarAvatar(msgAvatarEl, msg.from_email, 76);
       msgHeader.addEventListener("click", () => {
         if (state.expandedMessageIndexes.has(index)) state.expandedMessageIndexes.delete(index);
         else state.expandedMessageIndexes.add(index);

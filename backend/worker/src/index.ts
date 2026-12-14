@@ -1071,6 +1071,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     const before = url.searchParams.get("before") || "";
     const rows = await env.DB.prepare(`SELECT t.id,t.mailbox_id,t.subject,t.snippet,t.last_message_at,t.message_count,t.is_read,t.is_starred,t.is_important,t.is_archived,t.is_trashed,
       p.participants,p.attachment_count,
+      (SELECT m3.from_email FROM messages m3 WHERE m3.thread_id=t.id AND m3.user_id=t.user_id ORDER BY m3.sent_at DESC LIMIT 1) AS sender_email,
       (SELECT GROUP_CONCAT(DISTINCT a.file_name) FROM attachments a JOIN messages m ON a.message_id=m.id WHERE m.thread_id=t.id AND m.user_id=t.user_id LIMIT 3) AS attachment_names
       FROM threads t
       LEFT JOIN (

@@ -578,6 +578,16 @@ input[type="checkbox"] {
   flex-shrink: 0;
 }
 
+.row-avatar img,
+.msg-avatar img,
+.avatar-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  display: block;
+}
+
 .hpsa-row.unread .row-avatar {
   background: var(--accent);
   color: var(--on-accent);
