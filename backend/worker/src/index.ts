@@ -388,14 +388,14 @@ function insertSignatureHtml(bodyHtml: string, signatureHtml: string): string {
       break;
     }
   }
-  if (cut < 0) return bodyHtml + "<br><br>" + signatureHtml;
+  if (cut < 0) return bodyHtml + "<br>" + signatureHtml;
   // Compose appends a hardcoded <br> before the quoted block; keep it after
   // the signature so the order reads: message, signature, break, quote.
   const before = bodyHtml.slice(0, cut);
   const breaks = before.match(/(?:<br\s*\/?>|\s|&nbsp;)+$/i);
   const tail = breaks ? breaks[0] : "";
   const head = before.slice(0, before.length - tail.length);
-  return head + "<br><br>" + signatureHtml + tail + bodyHtml.slice(cut);
+  return head + "<br>" + signatureHtml + tail + bodyHtml.slice(cut);
 }
 
 function insertSignatureText(bodyText: string, signatureText: string): string {
