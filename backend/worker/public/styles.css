@@ -1053,34 +1053,39 @@ input[type="checkbox"] {
 
 .email-html-content {
   display: block;
+  position: relative;
   box-sizing: border-box;
   width: 100%;
   max-width: 100%;
   min-width: 0;
   margin: 0 auto;
   padding: 0 8px;
+  overflow: hidden;
   overflow-wrap: anywhere;
   color: var(--text);
   font: 14px/1.55 system-ui, -apple-system, Arial, sans-serif;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
 }
 
-.email-html-content,
-.email-html-content * {
+.email-html-scale {
+  display: flow-root;
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
   box-sizing: border-box;
-  max-width: 100%;
+  transform-origin: top left;
 }
 
-.email-html-content img,
-.email-html-content video,
-.email-html-content canvas {
-  max-width: 100% !important;
+.email-html-scale,
+.email-html-scale * {
+  box-sizing: border-box;
+  max-width: none;
+}
+
+.email-html-scale img,
+.email-html-scale video,
+.email-html-scale canvas {
   height: auto !important;
-}
-
-.email-html-content table {
-  max-width: 100% !important;
 }
 
 .email-html-content pre {
@@ -2433,15 +2438,9 @@ input[type="checkbox"] {
 :root[data-theme="light"] select { color-scheme:light; }
 
 
-/* Email bodies render in the page without a nested browsing context. */
+/* Fit wide email layouts to the available message/editor width. */
 @media (max-width: 767px) {
-  .msg-body-wrap > .email-html-content {
-    width: 100%;
-    max-width: 100%;
-    padding-right: 8px;
-    padding-left: 8px;
-  }
-
+  .msg-body-wrap > .email-html-content,
   .compose-editor .email-html-content {
     width: 100%;
     max-width: 100%;
