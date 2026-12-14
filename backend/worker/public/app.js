@@ -2089,8 +2089,22 @@
     }
   }
 
-  function emailInvertSmallInlineSvg(svg) {
+  const emailOriginalSvgColours = new WeakMap();
+
+  function emailInvertSmallInlineSvg(svg, enabled) {
     const rect = svg.getBoundingClientRect();
+    if (!enabled) {
+      [svg, ...svg.querySelectorAll("*")].forEach(node => {
+        const original = emailOriginalSvgColours.get(node);
+        if (!original) return;
+        ["fill", "stroke"].forEach(attr => {
+          if (original[attr] === null) node.removeAttribute(attr);
+          else node.setAttribute(attr, original[attr]);
+        });
+        emailOriginalSvgColours.delete(node);
+      });
+      return;
+    }
     if (!(rect.height > 0 && rect.height <= 60)) return;
     const nodes = [svg, ...svg.querySelectorAll("*")];
     const colourAttrs = ["fill", "stroke"];
@@ -2114,6 +2128,12 @@
     colours.forEach(item => {
       const { r, g, b } = item.rgba;
       if (Math.max(r, g, b) - Math.min(r, g, b) > 18) return;
+      if (!emailOriginalSvgColours.has(item.node)) {
+        emailOriginalSvgColours.set(item.node, {
+          fill: item.node.hasAttribute("fill") ? item.node.getAttribute("fill") : null,
+          stroke: item.node.hasAttribute("stroke") ? item.node.getAttribute("stroke") : null
+        });
+      }
       item.node.setAttribute(item.attr, `rgb(${255-r}, ${255-g}, ${255-b})`);
     });
   }
@@ -2155,7 +2175,7 @@
     const images = [...rootEl.querySelectorAll("img")];
     const inlineSvgs = [...rootEl.querySelectorAll("svg")];
     if (enabled) {
-      inlineSvgs.forEach(emailInvertSmallInlineSvg);
+      inlineSvgs.forEach(svg => emailInvertSmallInlineSvg(svg, true));
       images.forEach(image => {
         if (!emailImageIsSmall(image)) return;
         const source = (image.getAttribute("src") || image.getAttribute("data-src") || "").toLowerCase();
@@ -2165,6 +2185,7 @@
         else image.addEventListener("load", () => emailInvertSmallRaster(image), { once: true });
       });
     } else {
+      inlineSvgs.forEach(svg => emailInvertSmallInlineSvg(svg, false));
       images.forEach(image => {
         const original = emailOriginalImageSources.get(image);
         if (original !== undefined) {
