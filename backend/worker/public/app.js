@@ -3117,65 +3117,80 @@
 
   async function handleSend(e) {
     e.preventDefault();
-    const btn = $("#composeSendBtn");
-    const payload = getComposePayload();
-    if (!payload.to.length) {
-      $("#composeError").textContent = "Add at least one recipient.";
-      return;
-    }
-    if (!payload.subject && !payload.bodyText) {
-      $("#composeError").textContent = "Add a subject or message body.";
-      return;
-    }
 
-    // Validate email addresses
-    const allRecipients = [...payload.to, ...payload.cc, ...payload.bcc];
-    const emailValidation = validateEmailAddresses(allRecipients);
-    if (!emailValidation.valid) {
-      $("#composeError").textContent = `Invalid email address(es): ${emailValidation.invalid.join(", ")}`;
-      return;
-    }
+    // Let the browser paint the closed compose window before preparing the
+    // potentially large quoted HTML body.
+    closeCompose();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
 
-    // Validate attachment sizes
-    if (state.compose.attachments.length > 0) {
-      const totalSize = state.compose.attachments.reduce((sum, a) => sum + (a.size || 0), 0);
-      if (totalSize > MAX_TOTAL_ATTACHMENTS) {
-        $("#composeError").textContent = "Total attachment size exceeds 20MB limit.";
+    const reopenWithError = (message) => {
+      $("#hpsaCompose").classList.add("open");
+      document.body.classList.add("compose-open");
+      $("#composeError").textContent = message;
+    };
+
+    try {
+      const payload = getComposePayload();
+      if (!payload.to.length) {
+        reopenWithError("Add at least one recipient.");
         return;
       }
-    }
+      if (!payload.subject && !payload.bodyText) {
+        reopenWithError("Add a subject or message body.");
+        return;
+      }
 
-    const pendingAttachments = state.compose.attachments.slice();
-    const pendingThreadId = state.compose.threadId || "";
-    const pendingDraftId = state.compose.draftId || "";
-    const sendBody = {
-      mailboxId: payload.mailboxId,
-      to: payload.to,
-      cc: payload.cc,
-      bcc: payload.bcc,
-      subject: payload.subject,
-      bodyText: payload.bodyText || "(see HTML body)",
-      bodyHtml: payload.bodyHtml,
-      ...(payload.threadId ? { threadId: payload.threadId } : {}),
-      ...(pendingDraftId ? { draftId: pendingDraftId } : {}),
-      ...(pendingAttachments.length ? { attachmentIds: pendingAttachments.map((a) => a.id) } : {})
-    };
-    closeCompose();
-    notify("Sending…");
-    request("/send", { method: "POST", body: JSON.stringify(sendBody) })
-      .then(async () => {
-        notify("Message sent.");
-        if (state.activeThreadId && pendingThreadId === state.activeThreadId) {
-          await openThread(state.activeThreadId, { silent: true });
+      const allRecipients = [...payload.to, ...payload.cc, ...payload.bcc];
+      const emailValidation = validateEmailAddresses(allRecipients);
+      if (!emailValidation.valid) {
+        reopenWithError(`Invalid email address(es): ${emailValidation.invalid.join(", ")}`);
+        return;
+      }
+
+      const pendingAttachments = state.compose.attachments.slice();
+      if (pendingAttachments.length > 0) {
+        const totalSize = pendingAttachments.reduce((sum, attachment) => sum + (attachment.size || 0), 0);
+        if (totalSize > MAX_TOTAL_ATTACHMENTS) {
+          reopenWithError("Total attachment size exceeds 20MB limit.");
+          return;
         }
-        if (state.folder === "sent" || state.folder === "drafts") {
-          await loadMessages();
-        }
-      })
-      .catch((error) => {
-        notify("Send failed: " + error.message, true);
-        restoreComposeAfterFailedSend(sendBody, pendingAttachments, pendingThreadId, pendingDraftId);
-      });
+      }
+
+      const pendingThreadId = state.compose.threadId || "";
+      const pendingDraftId = state.compose.draftId || "";
+      const sendBody = {
+        mailboxId: payload.mailboxId,
+        to: payload.to,
+        cc: payload.cc,
+        bcc: payload.bcc,
+        subject: payload.subject,
+        bodyText: payload.bodyText || "(see HTML body)",
+        bodyHtml: payload.bodyHtml,
+        ...(payload.threadId ? { threadId: payload.threadId } : {}),
+        ...(pendingDraftId ? { draftId: pendingDraftId } : {}),
+        ...(pendingAttachments.length ? { attachmentIds: pendingAttachments.map((attachment) => attachment.id) } : {})
+      };
+
+      notify("Sending…");
+      request("/send", { method: "POST", body: JSON.stringify(sendBody) })
+        .then(async () => {
+          notify("Message sent.");
+          if (state.activeThreadId && pendingThreadId === state.activeThreadId) {
+            await openThread(state.activeThreadId, { silent: true });
+          }
+          if (state.folder === "sent" || state.folder === "drafts") {
+            await loadMessages();
+          }
+        })
+        .catch((error) => {
+          notify("Send failed: " + error.message, true);
+          restoreComposeAfterFailedSend(sendBody, pendingAttachments, pendingThreadId, pendingDraftId);
+        });
+    } catch (error) {
+      const message = error && error.message ? error.message : "Unable to prepare message.";
+      reopenWithError(message);
+      notify(message, true);
+    }
   }
 
   function restoreComposeAfterFailedSend(sendBody, attachments, threadId, draftId) {
