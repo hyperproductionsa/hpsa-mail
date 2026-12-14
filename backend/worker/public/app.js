@@ -2256,7 +2256,7 @@
       const background = emailDarkColor(computed.backgroundColor, "background");
       if (background) element.style.setProperty("background-color", background, "important");
       if (computed.backgroundImage && computed.backgroundImage !== "none" &&
-          /gradient\\(/i.test(computed.backgroundImage)) {
+          /gradient\(/i.test(computed.backgroundImage)) {
         const gradient = emailDarkGradient(computed.backgroundImage);
         if (gradient !== computed.backgroundImage) {
           element.style.setProperty("background-image", gradient, "important");
