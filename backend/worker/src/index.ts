@@ -333,28 +333,35 @@ async function sha256HexBytes(value: ArrayBuffer | Uint8Array): Promise<string> 
 // Per-sender signatures, keyed by lowercase email or "*@domain" wildcard.
 // Uses direct asset/link URLs — never Gmail-proxied ci3.googleusercontent.com
 // URLs, which expire and route through Google's redirector.
-const HPSA_SIGNATURE_HTML = `<table cellpadding="0" cellspacing="0" border="0" data-hpsa-signature="true" style="font-family:Arial,sans-serif;vertical-align:middle;border-collapse:collapse"><tbody><tr><td style="padding-right:20px;vertical-align:middle;width:100px"><a href="https://hyperproduction.co.za/" target="_blank"><img src="https://hyperproduction.co.za/logo/HPSA-opique.png" alt="Hyper Production (SA)" width="100" height="100" style="display:block;border:0;width:100px;height:100px"></a></td><td style="border-left:1px solid #000000;height:100px;padding:0"></td><td style="padding-left:20px;vertical-align:middle"><div style="font-weight:bold;font-size:20px;color:#000000;letter-spacing:-0.5px;line-height:1.1">Demo Department</div><div style="font-size:13px;color:#666666;margin-bottom:4px">Hyper Production (SA)</div><div style="font-size:12px;margin-bottom:10px"><a href="https://hyperproduction.co.za/" style="color:#000000;font-weight:bold;text-decoration:none" target="_blank">www.hyperproduction.co.za</a></div><table cellpadding="0" cellspacing="0" border="0"><tbody><tr><td style="padding-right:10px"><a href="https://facebook.com/hyperproductionsa" target="_blank"><img src="https://hyperproduction.co.za/logo/facebook.png" width="16" height="16" style="display:block;border:0" alt="Facebook"></a></td><td style="padding-right:10px"><a href="https://instagram.com/hyperprosa" target="_blank"><img src="https://hyperproduction.co.za/logo/instagram.png" width="16" height="16" style="display:block;border:0" alt="Instagram"></a></td><td style="padding-right:10px"><a href="https://wa.me/27815723081" target="_blank"><img src="https://hyperproduction.co.za/logo/whatsapp.png" width="16" height="16" style="display:block;border:0" alt="WhatsApp"></a></td><td style="padding-right:10px"><a href="https://youtube.com/@hyperproductionsa" target="_blank"><img src="https://hyperproduction.co.za/logo/youtube.png" width="16" height="16" style="display:block;border:0" alt="YouTube"></a></td></tr></tbody></table></td></tr></tbody></table>`;
-const HPSA_SIGNATURE_TEXT = "-- \nDemo Department\nHyper Production (SA)\nwww.hyperproduction.co.za\n+27 81 572 3081";
-const SIGNATURE_TEXT_MARKER = "-- \nDemo Department";
+const SIGNATURE_TEXT_MARKER = 'data-hpsa-signature="true"';
 
-const MAILBOX_SIGNATURES: Record<string, { html: string; text: string }> = {
-  "*@hyperproduction.co.za": { html: HPSA_SIGNATURE_HTML, text: HPSA_SIGNATURE_TEXT }
+function hpsaSignatureHtml(name: string, subtitle: string): string {
+  return `<div data-hpsa-signature="true"><div><b>Best,</b></div><br><table cellpadding="0" cellspacing="0" border="0" style="font-family:Arial,sans-serif;vertical-align:middle;border-collapse:collapse"><tbody><tr><td style="padding-right:20px;vertical-align:middle;width:100px"><a href="https://hyperproduction.co.za/" target="_blank"><img src="https://hyperproduction.co.za/logo/HPSA-opique.png" alt="Hyper Production (SA)" width="100" height="100" style="display:block;border:0;width:100px;height:100px"></a></td><td style="border-left:1px solid #000000;height:100px;padding:0"></td><td style="padding-left:20px;vertical-align:middle"><div style="font-weight:bold;font-size:20px;color:#000000;letter-spacing:-0.5px;line-height:1.1">${name}</div><div style="font-size:13px;color:#666666;margin-bottom:4px">${subtitle}</div><div style="font-size:12px;margin-bottom:10px"><a href="https://hyperproduction.co.za/" style="color:#000000;font-weight:bold;text-decoration:none" target="_blank">www.hyperproduction.co.za</a></div><table cellpadding="0" cellspacing="0" border="0"><tbody><tr><td style="padding-right:10px"><a href="https://facebook.com/hyperproductionsa" target="_blank"><img src="https://hyperproduction.co.za/logo/facebook.png" width="16" height="16" style="display:block;border:0" alt="Facebook"></a></td><td style="padding-right:10px"><a href="https://instagram.com/hyperprosa" target="_blank"><img src="https://hyperproduction.co.za/logo/instagram.png" width="16" height="16" style="display:block;border:0" alt="Instagram"></a></td><td style="padding-right:10px"><a href="https://wa.me/27815448083" target="_blank"><img src="https://hyperproduction.co.za/logo/whatsapp.png" width="16" height="16" style="display:block;border:0" alt="WhatsApp"></a></td><td style="padding-right:10px"><a href="https://youtube.com/@hyperproductionsa" target="_blank"><img src="https://hyperproduction.co.za/logo/youtube.png" width="16" height="16" style="display:block;border:0" alt="YouTube"></a></td></tr></tbody></table></td></tr></tbody></table></div>`;
+}
+
+const MAILBOX_SIGNATURES: Record<string, string> = {
+  "contact@hyperproduction.co.za": hpsaSignatureHtml("Hyper Production (SA)", "General Enquiries"),
+  "demo@hyperproduction.co.za": hpsaSignatureHtml("Demo Department", "Hyper Production (SA)"),
+  "legal@hyperproduction.co.za": hpsaSignatureHtml("Legal Department", "Hyper Production (SA)"),
+  "info@hyperproduction.co.za": hpsaSignatureHtml("Mahlogonolo Dinake", "A&R | Manager"),
+  "shop@hyperproduction.co.za": hpsaSignatureHtml("Mahlogonolo Dinake", "Shop Owner"),
+  "promo@hyperproduction.co.za": hpsaSignatureHtml("Promo Department", "Hyper Production (SA)"),
+  "services@hyperproduction.co.za": hpsaSignatureHtml("Service Department", "Hyper Production (SA)"),
+  "*@hyperproduction.co.za": hpsaSignatureHtml("Hyper Production (SA)", "General Enquiries")
 };
 
-async function mailboxSignatureFor(env: Env, email: string): Promise<{ html: string; text: string } | null> {
+async function mailboxSignatureFor(env: Env, mailboxId: string, email: string): Promise<string | null> {
   const clean = email.trim().toLowerCase();
   const domain = clean.split("@")[1] || "";
-  // KV wins so signatures can be edited without a deploy. Keys:
-  //   sig:{email}:html / sig:{email}:text   (exact address)
-  //   sig:*@{domain}:html / :text           (domain wildcard)
+  // KV wins so signatures can be edited without a deploy. Keys, in priority order:
+  //   sig:{mailboxId}:html                 (stable per-mailbox ID)
+  //   sig:{email}:html                     (exact address)
+  //   sig:*@{domain}:html                  (domain wildcard)
   if (env.SIGNATURES) {
-    for (const key of [clean, domain ? "*@" + domain : ""]) {
+    for (const key of [mailboxId, clean, domain ? "*@" + domain : ""]) {
       if (!key) continue;
       const html = await env.SIGNATURES.get(`sig:${key}:html`);
-      if (html) {
-        const text = await env.SIGNATURES.get(`sig:${key}:text`);
-        return { html, text: text || "" };
-      }
+      if (html) return html;
     }
   }
   return MAILBOX_SIGNATURES[clean] || (domain ? MAILBOX_SIGNATURES["*@" + domain] || null : null);
@@ -1298,12 +1305,12 @@ async function api(request: Request, env: Env): Promise<Response> {
     let bodyHtml = ensureQuoteSeparator(typeof input.bodyHtml === "string" ? input.bodyHtml : "");
     if (!mailboxId || !to.length || (!subject.trim() && !bodyText.trim())) return fail("A sender mailbox, at least one recipient, and message content are required");
     if (to.length + cc.length + bcc.length > 100) return fail("A maximum of 100 recipients is allowed",413);
-    const mailbox = await env.DB.prepare("SELECT email,name FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(mailboxId,userId).first<{email:string;name:string}>();
+    const mailbox = await env.DB.prepare("SELECT id,email,name FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(mailboxId,userId).first<{id:string;email:string;name:string}>();
     if (!mailbox) return fail("Mailbox not found",404);
-    const signature = await mailboxSignatureFor(env, mailbox.email);
+    const signature = await mailboxSignatureFor(env, mailbox.id, mailbox.email);
     if (signature) {
-      bodyHtml = insertSignatureHtml(bodyHtml, signature.html);
-      if (signature.text.trim()) bodyText = insertSignatureText(bodyText, signature.text);
+      bodyHtml = insertSignatureHtml(bodyHtml, signature);
+      bodyText = insertSignatureText(bodyText, signature);
     }
     const allRecipients = [...to,...cc,...bcc];
     if (allRecipients.some(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return fail("One or more recipient addresses are invalid");
