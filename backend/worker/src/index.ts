@@ -368,27 +368,34 @@ async function mailboxSignatureFor(env: Env, mailboxId: string, email: string): 
 }
 
 const QUOTE_HTML_MARKERS = [
-  '<div class="gmail_quote"', "gmail_quote_container", "hpsa-quote-container",
-  "yahoo_quoted", "protonmail_quote", "<blockquote", "data-hpsa-trimmed-quote",
-  "data-hpsa-forwarded-message"
+  "gmail_quote", "hpsa-quote-container", "yahoo_quoted", "protonmail_quote",
+  "blockquote", "data-hpsa-trimmed-quote", "data-hpsa-forwarded-message"
 ];
+const QUOTE_HTML_TAG = /<[a-zA-Z][^<>]*>/g;
 
 // Signatures belong after the sender's own text but before any quoted reply.
 function insertSignatureHtml(bodyHtml: string, signatureHtml: string): string {
   if (bodyHtml.includes('data-hpsa-signature="true"') || bodyHtml.includes('data-smartmail="gmail_signature"')) return bodyHtml;
+  // Find the first quote-related *tag* — markers must not match inside
+  // attribute values, or the cut lands mid-tag and leaks raw markup.
   let cut = -1;
-  for (const marker of QUOTE_HTML_MARKERS) {
-    const at = bodyHtml.indexOf(marker);
-    if (at >= 0 && (cut < 0 || at < cut)) cut = at;
+  QUOTE_HTML_TAG.lastIndex = 0;
+  let tagMatch;
+  while ((tagMatch = QUOTE_HTML_TAG.exec(bodyHtml))) {
+    const tag = tagMatch[0].toLowerCase();
+    if (QUOTE_HTML_MARKERS.some(marker => tag.includes(marker))) {
+      cut = tagMatch.index;
+      break;
+    }
   }
-  if (cut < 0) return bodyHtml + "<br>" + signatureHtml;
+  if (cut < 0) return bodyHtml + "<br><br>" + signatureHtml;
   // Compose appends a hardcoded <br> before the quoted block; keep it after
   // the signature so the order reads: message, signature, break, quote.
   const before = bodyHtml.slice(0, cut);
   const breaks = before.match(/(?:<br\s*\/?>|\s|&nbsp;)+$/i);
   const tail = breaks ? breaks[0] : "";
   const head = before.slice(0, before.length - tail.length);
-  return head + "<br>" + signatureHtml + tail + bodyHtml.slice(cut);
+  return head + "<br><br>" + signatureHtml + tail + bodyHtml.slice(cut);
 }
 
 function insertSignatureText(bodyText: string, signatureText: string): string {
