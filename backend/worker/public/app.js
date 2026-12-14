@@ -2115,11 +2115,10 @@
     return `rgba(${r}, ${g}, ${b}, ${rgba.a})`;
   }
 
-  const emailOriginalImageSources = new WeakMap();
-
   function emailImageIsSmall(image) {
-    const rect = image.getBoundingClientRect();
-    const height = rect.height || image.height || image.naturalHeight || 0;
+    // clientHeight is the layout size and ignores ancestor transforms, so a
+    // large logo shrunk by fitEmailHtmlToWidth's scale() is not misclassified.
+    const height = image.clientHeight || image.getBoundingClientRect().height || image.height || image.naturalHeight || 0;
     return height > 0 && height <= 60;
   }
 
@@ -2144,6 +2143,27 @@
     return hasGrey;
   }
 
+  const EMAIL_GREY_INVERT_FILTER = "invert(1) hue-rotate(180deg)";
+  const emailOriginalMediaFilters = new WeakMap();
+
+  function emailRestoreGreyInvert(element) {
+    const original = emailOriginalMediaFilters.get(element);
+    if (original !== undefined) {
+      if (original) element.style.filter = original;
+      else element.style.removeProperty("filter");
+      emailOriginalMediaFilters.delete(element);
+    }
+    delete element.dataset.hpsaGreyInvert;
+  }
+
+  function emailMarkGreyInvert(element) {
+    if (!emailOriginalMediaFilters.has(element)) {
+      emailOriginalMediaFilters.set(element, element.style.filter || "");
+    }
+    element.style.filter = EMAIL_GREY_INVERT_FILTER;
+    element.dataset.hpsaGreyInvert = "done";
+  }
+
   function emailInvertSmallRaster(image) {
     if (!emailImageIsSmall(image) || !image.complete || !image.naturalWidth || !image.naturalHeight) return;
     if (image.dataset.hpsaGreyInvert === "done") return;
@@ -2164,67 +2184,47 @@
         paletteColours.push({ r: data[p], g: data[p + 1], b: data[p + 2] });
       }
       if (!emailGreyPaletteIsEligible(paletteColours)) return;
-
-      for (let p = 0; p < data.length; p += 4) {
-        if (data[p + 3] < 24) continue;
-        const r = data[p], g = data[p + 1], b = data[p + 2];
-        if (Math.max(r, g, b) - Math.min(r, g, b) > 18) continue;
-        data[p] = 255 - r;
-        data[p + 1] = 255 - g;
-        data[p + 2] = 255 - b;
-      }
-
-      context.putImageData(frame, 0, 0);
-      if (!emailOriginalImageSources.has(image)) {
-        emailOriginalImageSources.set(image, image.getAttribute("src"));
-      }
-      image.src = canvas.toDataURL("image/png");
-      image.dataset.hpsaGreyInvert = "done";
+      emailMarkGreyInvert(image);
     } catch (_) {
       // Cross-origin or unreadable images remain unchanged.
     }
   }
 
-  const emailOriginalSvgColours = new WeakMap();
+  function emailSvgPaletteIsEligible(svg) {
+    const view = svg.ownerDocument.defaultView;
+    if (!view) return false;
+    const colours = [];
+    [svg, ...svg.querySelectorAll("*")].forEach(node => {
+      const computed = view.getComputedStyle(node);
+      ["fill", "stroke"].forEach(property => {
+        const value = computed.getPropertyValue(property);
+        if (!value || value === "none" || /^url\(/i.test(value)) return;
+        const rgba = emailColorToRgba(value);
+        if (rgba && rgba.a > 0) colours.push(rgba);
+      });
+    });
+    return emailGreyPaletteIsEligible(colours);
+  }
 
   function emailInvertSmallInlineSvg(svg, enabled) {
-    const rect = svg.getBoundingClientRect();
     if (!enabled) {
-      [svg, ...svg.querySelectorAll("*")].forEach(node => {
-        const original = emailOriginalSvgColours.get(node);
-        if (!original) return;
-        ["fill", "stroke"].forEach(attr => {
-          if (original[attr] === null) node.removeAttribute(attr);
-          else node.setAttribute(attr, original[attr]);
-        });
-        emailOriginalSvgColours.delete(node);
-      });
+      emailRestoreGreyInvert(svg);
       return;
     }
-    if (!(rect.height > 0 && rect.height <= 60)) return;
-    const nodes = [svg, ...svg.querySelectorAll("*")];
-    const colourAttrs = ["fill", "stroke"];
-    const colours = [];
-    nodes.forEach(node => colourAttrs.forEach(attr => {
-      const value = node.getAttribute(attr);
-      if (value && value !== "none" && value !== "currentColor" && !/^url\(/i.test(value)) {
-        const rgba = emailColorToRgba(value);
-        if (rgba && rgba.a > 0) colours.push({ node, attr, value, rgba });
-      }
-    }));
-    if (!emailGreyPaletteIsEligible(colours.map(item => item.rgba))) return;
+    if (svg.dataset.hpsaGreyInvert === "done") return;
+    const height = svg.clientHeight || svg.getBoundingClientRect().height;
+    if (!(height > 0 && height <= 60)) return;
+    if (!emailSvgPaletteIsEligible(svg)) return;
+    emailMarkGreyInvert(svg);
+  }
 
-    colours.forEach(item => {
-      const { r, g, b } = item.rgba;
-      if (Math.max(r, g, b) - Math.min(r, g, b) > 18) return;
-      if (!emailOriginalSvgColours.has(item.node)) {
-        emailOriginalSvgColours.set(item.node, {
-          fill: item.node.hasAttribute("fill") ? item.node.getAttribute("fill") : null,
-          stroke: item.node.hasAttribute("stroke") ? item.node.getAttribute("stroke") : null
-        });
-      }
-      item.node.setAttribute(item.attr, `rgb(${255-r}, ${255-g}, ${255-b})`);
-    });
+  function emailProcessImageForInvert(image) {
+    if (!emailImageIsSmall(image) || image.dataset.hpsaGreyInvert === "done") return;
+    const source = (image.getAttribute("src") || image.getAttribute("data-src") || "").toLowerCase();
+    if (!(/\.png(?:[?#]|$)/i.test(source) || source.startsWith("data:image/png") ||
+          /\.svg(?:[?#]|$)/i.test(source) || source.startsWith("data:image/svg+xml"))) return;
+    if (image.complete) emailInvertSmallRaster(image);
+    else image.addEventListener("load", () => emailInvertSmallRaster(image), { once: true });
   }
 
   function emailDarkGradient(value) {
@@ -2276,24 +2276,10 @@
     const inlineSvgs = [...rootEl.querySelectorAll("svg")];
     if (enabled) {
       inlineSvgs.forEach(svg => emailInvertSmallInlineSvg(svg, true));
-      images.forEach(image => {
-        if (!emailImageIsSmall(image)) return;
-        const source = (image.getAttribute("src") || image.getAttribute("data-src") || "").toLowerCase();
-        if (!(/\.png(?:[?#]|$)/i.test(source) || source.startsWith("data:image/png") ||
-              /\.svg(?:[?#]|$)/i.test(source) || source.startsWith("data:image/svg+xml"))) return;
-        if (image.complete) emailInvertSmallRaster(image);
-        else image.addEventListener("load", () => emailInvertSmallRaster(image), { once: true });
-      });
+      images.forEach(emailProcessImageForInvert);
     } else {
       inlineSvgs.forEach(svg => emailInvertSmallInlineSvg(svg, false));
-      images.forEach(image => {
-        const original = emailOriginalImageSources.get(image);
-        if (original !== undefined) {
-          image.setAttribute("src", original || "");
-          emailOriginalImageSources.delete(image);
-        }
-        delete image.dataset.hpsaGreyInvert;
-      });
+      images.forEach(image => emailRestoreGreyInvert(image));
     }
   }
 
@@ -2342,6 +2328,12 @@
         button.setAttribute('aria-expanded', String(expanding));
         button.setAttribute('aria-label', expanding ? 'Hide quoted text' : 'Show quoted text');
         button.title = expanding ? 'Hide quoted text' : 'Show quoted text';
+        if (expanding && rootEl.dataset.theme === 'dark') {
+          parts.forEach((part) => {
+            part.querySelectorAll('img').forEach(emailProcessImageForInvert);
+            part.querySelectorAll('svg').forEach((svg) => emailInvertSmallInlineSvg(svg, true));
+          });
+        }
       });
       parts[0].before(button);
     }
