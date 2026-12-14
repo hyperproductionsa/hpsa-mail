@@ -329,6 +329,58 @@ async function sha256HexBytes(value: ArrayBuffer | Uint8Array): Promise<string> 
   return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+// Per-sender signatures, keyed by lowercase email or "*@domain" wildcard.
+// Uses direct asset/link URLs — never Gmail-proxied ci3.googleusercontent.com
+// URLs, which expire and route through Google's redirector.
+const HPSA_SIGNATURE_HTML = `<div dir="ltr" data-smartmail="gmail_signature"><table cellpadding="0" cellspacing="0" border="0" style="font-family:Arial,sans-serif;vertical-align:middle;border-collapse:collapse"><tbody><tr><td style="padding-right:20px;vertical-align:middle;width:100px"><a href="https://hyperproduction.co.za/" target="_blank"><img src="https://hyperproduction.co.za/logo/HPSA-opique.png" alt="Hyper Production (SA)" width="100" height="100" style="display:block;border:0px;width:100px;height:100px"></a></td><td style="border-left:1px solid rgb(0,0,0);height:100px;padding:0px"></td><td style="padding-left:20px;vertical-align:middle"><div style="font-weight:bold;font-size:20px;color:rgb(0,0,0);letter-spacing:-0.5px;line-height:1.1">Demo Department</div><div style="font-size:13px;color:rgb(102,102,102);margin-bottom:4px">Hyper Production (SA)</div><div style="font-size:12px;margin-bottom:10px"><a href="https://hyperproduction.co.za/" style="color:rgb(0,0,0);font-weight:bold" target="_blank">www.hyperproduction.co.za</a></div><table cellpadding="0" cellspacing="0" border="0"><tbody><tr><td style="padding-right:10px"><a href="https://facebook.com/hyperpoductionsa" target="_blank"><img src="https://hyperproduction.co.za/logo/facebook.png" width="16" height="16" style="display:block;border:0px" alt="Facebook"></a></td><td style="padding-right:10px"><a href="https://instagram.com/hyperprosa" target="_blank"><img src="https://hyperproduction.co.za/logo/instagram.png" width="16" height="16" style="display:block;border:0px" alt="Instagram"></a></td><td style="padding-right:10px"><a href="https://wa.me/27815723081" target="_blank"><img src="https://hyperproduction.co.za/logo/whatsapp.png" width="16" height="16" style="display:block;border:0px" alt="WhatsApp"></a></td><td style="padding-right:10px"><a href="https://youtube.com/@hyperproductionsa" target="_blank"><img src="https://hyperproduction.co.za/logo/youtube.png" width="16" height="16" style="display:block;border:0px" alt="YouTube"></a></td></tr></tbody></table></td></tr></tbody></table></div>`;
+const HPSA_SIGNATURE_TEXT = "-- \nDemo Department\nHyper Production (SA)\nwww.hyperproduction.co.za\n+27 81 572 3081";
+const SIGNATURE_TEXT_MARKER = "-- \nDemo Department";
+
+const MAILBOX_SIGNATURES: Record<string, { html: string; text: string }> = {
+  "*@hyperproduction.co.za": { html: HPSA_SIGNATURE_HTML, text: HPSA_SIGNATURE_TEXT }
+};
+
+function mailboxSignatureFor(email: string): { html: string; text: string } | null {
+  const clean = email.trim().toLowerCase();
+  const domain = clean.split("@")[1] || "";
+  return MAILBOX_SIGNATURES[clean] || (domain ? MAILBOX_SIGNATURES["*@" + domain] || null : null);
+}
+
+const QUOTE_HTML_MARKERS = [
+  '<div class="gmail_quote"', "gmail_quote_container", "hpsa-quote-container",
+  "yahoo_quoted", "protonmail_quote", "<blockquote", "data-hpsa-trimmed-quote",
+  "data-hpsa-forwarded-message"
+];
+
+// Signatures belong after the sender's own text but before any quoted reply.
+function insertSignatureHtml(bodyHtml: string, signatureHtml: string): string {
+  if (bodyHtml.includes('data-smartmail="gmail_signature"')) return bodyHtml;
+  let cut = -1;
+  for (const marker of QUOTE_HTML_MARKERS) {
+    const at = bodyHtml.indexOf(marker);
+    if (at >= 0 && (cut < 0 || at < cut)) cut = at;
+  }
+  if (cut < 0) return bodyHtml + "<br><br>" + signatureHtml;
+  return bodyHtml.slice(0, cut) + "<br>" + signatureHtml + "<br><br>" + bodyHtml.slice(cut);
+}
+
+function insertSignatureText(bodyText: string, signatureText: string): string {
+  if (bodyText.includes(SIGNATURE_TEXT_MARKER)) return bodyText;
+  if (!bodyText.trim()) return signatureText;
+  const lines = bodyText.split("\n");
+  let cut = lines.length;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^On .{1,200} wrote:/.test(line) || line.startsWith("---------- Forwarded message") || line.startsWith("> ")) {
+      cut = i;
+      break;
+    }
+  }
+  const before = lines.slice(0, cut).join("\n").replace(/\s+$/, "");
+  const after = lines.slice(cut).join("\n");
+  return before + "\n\n" + signatureText + "\n\n" + after;
+}
+
 function postalRecipientEntries(value: unknown): Array<{ address: string; name: string }> {
   const list = Array.isArray(value) ? value : value ? [value] : [];
   const result: Array<{ address: string; name: string }> = [];
@@ -1228,12 +1280,17 @@ async function api(request: Request, env: Env): Promise<Response> {
     const cc = Array.isArray(input.cc) ? input.cc.filter((value): value is string => typeof value === "string").map(value => value.trim()).filter(Boolean) : [];
     const bcc = Array.isArray(input.bcc) ? input.bcc.filter((value): value is string => typeof value === "string").map(value => value.trim()).filter(Boolean) : [];
     const subject = typeof input.subject === "string" ? input.subject : "";
-    const bodyText = typeof input.bodyText === "string" ? input.bodyText : "";
-    const bodyHtml = ensureQuoteSeparator(typeof input.bodyHtml === "string" ? input.bodyHtml : "");
+    let bodyText = typeof input.bodyText === "string" ? input.bodyText : "";
+    let bodyHtml = ensureQuoteSeparator(typeof input.bodyHtml === "string" ? input.bodyHtml : "");
     if (!mailboxId || !to.length || (!subject.trim() && !bodyText.trim())) return fail("A sender mailbox, at least one recipient, and message content are required");
     if (to.length + cc.length + bcc.length > 100) return fail("A maximum of 100 recipients is allowed",413);
     const mailbox = await env.DB.prepare("SELECT email,name FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(mailboxId,userId).first<{email:string;name:string}>();
     if (!mailbox) return fail("Mailbox not found",404);
+    const signature = mailboxSignatureFor(mailbox.email);
+    if (signature) {
+      bodyHtml = insertSignatureHtml(bodyHtml, signature.html);
+      bodyText = insertSignatureText(bodyText, signature.text);
+    }
     const allRecipients = [...to,...cc,...bcc];
     if (allRecipients.some(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return fail("One or more recipient addresses are invalid");
     const attachmentIds = [...new Set((Array.isArray(input.attachmentIds) ? input.attachmentIds : []).filter((value): value is string => typeof value === "string" && value.length > 0))];
