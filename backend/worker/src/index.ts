@@ -347,7 +347,12 @@ const QUOTE_HTML_TAG = /<[a-zA-Z][^<>]*>/g;
 
 // Find the start of quoted content so duplicate detection only examines
 // the newly composed message, never signatures preserved in quoted history.
+// The attribution ("On ... wrote:") is part of the quote too. It can sit
+// inside a wrapper whose class is detected earlier, so prefer its own tag.
 function htmlQuoteStart(bodyHtml: string): number {
+  const attribution = /<(?:div|p|span)\\b[^>]*(?:gmail_attr|hpsa-quote-attribution|data-role=["']quote-attribution["'])[^>]*>/i.exec(bodyHtml);
+  if (attribution && attribution.index !== undefined) return attribution.index;
+
   QUOTE_HTML_TAG.lastIndex = 0;
   let tagMatch: RegExpExecArray | null;
   while ((tagMatch = QUOTE_HTML_TAG.exec(bodyHtml))) {
