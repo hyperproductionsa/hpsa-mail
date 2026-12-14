@@ -2628,7 +2628,6 @@
           const emailContent = createEmailHtmlContainer(msg.body_html);
           bodyWrap.append(emailContent);
           fitEmailHtmlToWidth(emailContent);
-          setEmailDarkMode(emailContent, effectiveTheme === "dark");
         } else {
           const plainEl = document.createElement("div");
           plainEl.className = "msg-plain";
@@ -2683,6 +2682,16 @@
     });
 
     host.append(stack);
+
+    // Dark-mode colour transforms need computed styles, which only resolve
+    // once the email DOM is connected — running them while detached leaves
+    // stylesheet-driven colours (and the processed-element bookkeeping)
+    // permanently untransformed.
+    if (effectiveTheme === "dark") {
+      host.querySelectorAll(".email-html-content").forEach((root) => {
+        setEmailDarkMode(root, true);
+      });
+    }
 
     // Sticky bottom action bar (Gmail-style)
     if (messages.length) {
