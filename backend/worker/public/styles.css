@@ -1098,12 +1098,6 @@ input[type="checkbox"] {
   height: auto !important;
 }
 
-.email-html-scale img[data-hpsa-sig-logo] {
-  width: 100px !important;
-  height: 100px !important;
-  max-width: none !important;
-}
-
 .email-html-content pre {
   white-space: pre-wrap !important;
   overflow-wrap: anywhere !important;
