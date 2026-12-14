@@ -336,7 +336,7 @@ async function sha256HexBytes(value: ArrayBuffer | Uint8Array): Promise<string> 
 const SIGNATURE_TEXT_MARKER = 'data-hpsa-signature="true"';
 
 function hpsaSignatureHtml(name: string, subtitle: string): string {
-  return `<div data-hpsa-signature="true"><div><b>Best,</b></div><br><table cellpadding="0" cellspacing="0" border="0" style="font-family:Arial,sans-serif;vertical-align:middle;border-collapse:collapse"><tbody><tr><td style="padding-right:20px;vertical-align:middle;width:100px"><a href="https://hyperproduction.co.za/" target="_blank"><img src="https://hyperproduction.co.za/logo/HPSA-opique.png" alt="Hyper Production (SA)" width="100" height="100" style="display:block;border:0;width:100px;height:100px"></a></td><td style="border-left:1px solid #000000;height:100px;padding:0"></td><td style="padding-left:20px;vertical-align:middle"><div style="font-weight:bold;font-size:20px;color:#000000;letter-spacing:-0.5px;line-height:1.1">${name}</div><div style="font-size:13px;color:#666666;margin-bottom:4px">${subtitle}</div><div style="font-size:12px;margin-bottom:10px"><a href="https://hyperproduction.co.za/" style="color:#000000;font-weight:bold;text-decoration:none" target="_blank">www.hyperproduction.co.za</a></div><table cellpadding="0" cellspacing="0" border="0"><tbody><tr><td style="padding-right:10px"><a href="https://facebook.com/hyperproductionsa" target="_blank"><img src="https://hyperproduction.co.za/logo/facebook.png" width="16" height="16" style="display:block;border:0" alt="Facebook"></a></td><td style="padding-right:10px"><a href="https://instagram.com/hyperprosa" target="_blank"><img src="https://hyperproduction.co.za/logo/instagram.png" width="16" height="16" style="display:block;border:0" alt="Instagram"></a></td><td style="padding-right:10px"><a href="https://wa.me/27815448083" target="_blank"><img src="https://hyperproduction.co.za/logo/whatsapp.png" width="16" height="16" style="display:block;border:0" alt="WhatsApp"></a></td><td style="padding-right:10px"><a href="https://youtube.com/@hyperproductionsa" target="_blank"><img src="https://hyperproduction.co.za/logo/youtube.png" width="16" height="16" style="display:block;border:0" alt="YouTube"></a></td></tr></tbody></table></td></tr></tbody></table></div>`;
+  return `<div data-hpsa-signature="true"><br><div><b>Best,</b></div><br><table cellpadding="0" cellspacing="0" border="0" style="font-family:Arial,sans-serif;vertical-align:middle;border-collapse:collapse"><tbody><tr><td style="padding-right:20px;vertical-align:middle;width:100px"><a href="https://hyperproduction.co.za/" target="_blank"><img src="https://hyperproduction.co.za/logo/HPSA-opique.png" alt="Hyper Production (SA)" width="100" height="100" style="display:block;border:0;width:100px;height:100px"></a></td><td style="border-left:1px solid #000000;height:100px;padding:0"></td><td style="padding-left:20px;vertical-align:middle"><div style="font-weight:bold;font-size:20px;color:#000000;letter-spacing:-0.5px;line-height:1.1">${name}</div><div style="font-size:13px;color:#666666;margin-bottom:4px">${subtitle}</div><div style="font-size:12px;margin-bottom:10px"><a href="https://hyperproduction.co.za/" style="color:#000000;font-weight:bold;text-decoration:none" target="_blank">www.hyperproduction.co.za</a></div><table cellpadding="0" cellspacing="0" border="0"><tbody><tr><td style="padding-right:10px"><a href="https://facebook.com/hyperproductionsa" target="_blank"><img src="https://hyperproduction.co.za/logo/facebook.png" width="16" height="16" style="display:block;border:0" alt="Facebook"></a></td><td style="padding-right:10px"><a href="https://instagram.com/hyperprosa" target="_blank"><img src="https://hyperproduction.co.za/logo/instagram.png" width="16" height="16" style="display:block;border:0" alt="Instagram"></a></td><td style="padding-right:10px"><a href="https://wa.me/27815448083" target="_blank"><img src="https://hyperproduction.co.za/logo/whatsapp.png" width="16" height="16" style="display:block;border:0" alt="WhatsApp"></a></td><td style="padding-right:10px"><a href="https://youtube.com/@hyperproductionsa" target="_blank"><img src="https://hyperproduction.co.za/logo/youtube.png" width="16" height="16" style="display:block;border:0" alt="YouTube"></a></td></tr></tbody></table></td></tr></tbody></table></div>`;
 }
 
 const MAILBOX_SIGNATURES: Record<string, string> = {
@@ -382,7 +382,13 @@ function insertSignatureHtml(bodyHtml: string, signatureHtml: string): string {
     if (at >= 0 && (cut < 0 || at < cut)) cut = at;
   }
   if (cut < 0) return bodyHtml + "<br><br>" + signatureHtml;
-  return bodyHtml.slice(0, cut) + "<br>" + signatureHtml + "<br><br>" + bodyHtml.slice(cut);
+  // Compose appends a hardcoded <br> before the quoted block; keep it after
+  // the signature so the order reads: message, signature, break, quote.
+  const before = bodyHtml.slice(0, cut);
+  const breaks = before.match(/(?:<br\s*\/?>|\s|&nbsp;)+$/i);
+  const tail = breaks ? breaks[0] : "";
+  const head = before.slice(0, before.length - tail.length);
+  return head + "<br><br>" + signatureHtml + tail + bodyHtml.slice(cut);
 }
 
 function insertSignatureText(bodyText: string, signatureText: string): string {
@@ -891,6 +897,36 @@ async function api(request: Request, env: Env): Promise<Response> {
     } catch (error) {
       console.error(JSON.stringify({event:"health_check_failed",message:error instanceof Error ? error.message : "unknown"}));
       return json({ ok: false, service: "hpsa-mail-api", database: "unavailable", version: 1 }, 503);
+    }
+  }
+
+  // CORS image proxy for dark-mode palette inspection: hosts that don't send
+  // Access-Control-Allow-Origin (e.g. self-hosted logos) would otherwise be
+  // unreadable to canvas. Restricted to image responses, 5MB cap.
+  if (method === "GET" && path === "/api/img-proxy") {
+    const target = url.searchParams.get("u") || "";
+    let parsed: URL;
+    try { parsed = new URL(target); } catch { return fail("Bad image URL", 400); }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return fail("Bad image URL", 400);
+    try {
+      const upstream = await fetch(parsed.toString(), {
+        headers: { "user-agent": "hpsa-mail-img-proxy" },
+        redirect: "follow"
+      });
+      if (!upstream.ok) return fail("Upstream image unavailable", 502);
+      const type = upstream.headers.get("content-type") || "";
+      if (!type.toLowerCase().startsWith("image/")) return fail("Not an image", 415);
+      const bytes = await upstream.arrayBuffer();
+      if (bytes.byteLength > 5 * 1024 * 1024) return fail("Image too large", 413);
+      return new Response(bytes, {
+        headers: {
+          "content-type": type,
+          "access-control-allow-origin": "*",
+          "cache-control": "public, max-age=86400"
+        }
+      });
+    } catch {
+      return fail("Image fetch failed", 502);
     }
   }
 

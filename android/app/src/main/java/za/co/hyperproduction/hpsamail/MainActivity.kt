@@ -466,6 +466,7 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
             } else {
               if (lightness > 0.55) lightness = 0.34;
               else if (lightness > 0.22) lightness = 0.30;
+              else if (lightness < 0.20) lightness = 0.74;
             }
             var rgb = emailHslToRgb({ h: hsl.h, s: hsl.s, l: Math.max(0, Math.min(1, lightness)) });
             return 'rgba(' + rgb[0] + ', ' + rgb[1] + ', ' + rgb[2] + ', ' + rgba.a + ')';
@@ -551,8 +552,12 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
               if (!(/\.png(?:[?#]|$)/.test(source) || source.indexOf('data:image/png') === 0 ||
                     /\.svg(?:[?#]|$)/.test(source) || source.indexOf('data:image/svg') === 0)) return;
               if (image.classList.contains('email-dark-logo')) return;
-              var inspect = function() {
-                if (!image.naturalWidth || !image.naturalHeight) return;
+              var inspect = function(viaProxy) {
+                var source = image.currentSrc || image.src || '';
+                var isSvg = /\.svg(?:[?#]|$)/.test(source) || source.indexOf('data:image/svg') === 0;
+                // SVGs without intrinsic dimensions report naturalWidth 0; the
+                // rendered-size gate still applies so don't require natural size.
+                if ((!image.naturalWidth || !image.naturalHeight) && !isSvg) return;
                 var height = image.clientHeight || image.getBoundingClientRect().height || image.height || image.naturalHeight || 0;
                 if (!(height > 0 && height <= 120)) return;
                 // Analyse through a CORS-enabled probe so Gmail-proxied images
@@ -563,9 +568,11 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
                   probe.onload = function() {
                     try {
                       var canvas = document.createElement('canvas');
-                      var scale = Math.min(1, 96 / probe.naturalWidth, 96 / probe.naturalHeight);
-                      canvas.width = Math.max(1, Math.round(probe.naturalWidth * scale));
-                      canvas.height = Math.max(1, Math.round(probe.naturalHeight * scale));
+                      var naturalWidth = probe.naturalWidth || 300;
+                      var naturalHeight = probe.naturalHeight || 150;
+                      var scale = Math.min(1, 96 / naturalWidth, 96 / naturalHeight);
+                      canvas.width = Math.max(1, Math.round(naturalWidth * scale));
+                      canvas.height = Math.max(1, Math.round(naturalHeight * scale));
                       var context = canvas.getContext('2d', { willReadFrequently: true });
                       if (!context) return;
                       context.drawImage(probe, 0, 0, canvas.width, canvas.height);
@@ -580,13 +587,22 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
                       // Cross-origin images that cannot be inspected are left unchanged.
                     }
                   };
-                  probe.src = image.currentSrc || image.src;
+                  probe.onerror = function() {
+                    // Hosts without CORS headers fail the direct probe; retry once
+                    // through the worker's image proxy, which re-serves the bytes
+                    // with Access-Control-Allow-Origin: *.
+                    if (viaProxy || source.indexOf('data:') === 0) return;
+                    inspect(true);
+                  };
+                  probe.src = viaProxy
+                    ? 'https://hpsa-mail.hyperproductionsa.workers.dev/api/img-proxy?u=' + encodeURIComponent(source)
+                    : source;
                 } catch (_) {
                   // Unreadable images remain unchanged.
                 }
               };
-              if (image.complete) inspect();
-              else image.addEventListener('load', inspect, { once: true });
+              if (image.complete) inspect(false);
+              else image.addEventListener('load', function() { inspect(false); }, { once: true });
             });
           }
           function applyGmailDarkMode(rootEl) {

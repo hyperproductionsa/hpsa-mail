@@ -2181,6 +2181,7 @@
     } else {
       if (lightness > 0.55) lightness = 0.34;
       else if (lightness > 0.22) lightness = 0.30;
+      else if (lightness < 0.20) lightness = 0.74;
     }
     const [r, g, b] = emailHslToRgb({
       ...hsl,
@@ -2238,14 +2239,13 @@
     element.dataset.hpsaGreyInvert = "done";
   }
 
-  function emailInvertSmallRaster(image) {
-    if (!emailImageIsSmall(image) || !image.complete || !image.naturalWidth || !image.naturalHeight) return;
-    if (image.dataset.hpsaGreyInvert === "done") return;
-
-    // Analyse through a CORS-enabled probe: the displayed image was fetched
-    // without crossorigin, so drawing it directly would taint the canvas even
-    // when the host sends Access-Control-Allow-Origin.
+  function emailInvertSmallRaster(image, viaProxy) {
     const source = image.currentSrc || image.getAttribute("src") || image.getAttribute("data-src") || "";
+    const isSvg = /\.svg(?:[?#]|$)/i.test(source) || source.startsWith("data:image/svg");
+    // SVGs without intrinsic dimensions report naturalWidth 0; the rendered
+    // size gate above still applies, so don't require natural size for them.
+    if (!emailImageIsSmall(image) || !image.complete || (!image.naturalWidth && !isSvg)) return;
+    if (image.dataset.hpsaGreyInvert === "done") return;
     if (!source) return;
     try {
       const probe = new Image();
@@ -2253,9 +2253,11 @@
       probe.onload = () => {
         try {
           const canvas = image.ownerDocument.createElement("canvas");
-          const scale = Math.min(1, 128 / probe.naturalWidth, 128 / probe.naturalHeight);
-          canvas.width = Math.max(1, Math.round(probe.naturalWidth * scale));
-          canvas.height = Math.max(1, Math.round(probe.naturalHeight * scale));
+          const naturalWidth = probe.naturalWidth || 300;
+          const naturalHeight = probe.naturalHeight || 150;
+          const scale = Math.min(1, 128 / naturalWidth, 128 / naturalHeight);
+          canvas.width = Math.max(1, Math.round(naturalWidth * scale));
+          canvas.height = Math.max(1, Math.round(naturalHeight * scale));
           const context = canvas.getContext("2d", { willReadFrequently: true });
           if (!context) return;
           context.drawImage(probe, 0, 0, canvas.width, canvas.height);
@@ -2272,7 +2274,19 @@
           // Unreadable probe images remain unchanged.
         }
       };
-      probe.src = source;
+      probe.onerror = () => {
+        // Hosts without CORS headers fail the direct probe; retry once through
+        // the worker's image proxy, which re-serves the bytes with ACAO:*.
+        if (viaProxy || source.startsWith("data:")) return;
+        try {
+          emailInvertSmallRaster(image, true);
+        } catch (_) { /* give up */ }
+      };
+      if (viaProxy) {
+        probe.src = "/api/img-proxy?u=" + encodeURIComponent(source);
+      } else {
+        probe.src = source;
+      }
     } catch (_) {
       // Cross-origin or unreadable images remain unchanged.
     }
@@ -2301,7 +2315,7 @@
     }
     if (svg.dataset.hpsaGreyInvert === "done") return;
     const height = svg.clientHeight || svg.getBoundingClientRect().height;
-    if (!(height > 0 && height <= 60)) return;
+    if (!(height > 0 && height <= 120)) return;
     if (!emailSvgPaletteIsEligible(svg)) return;
     emailMarkGreyInvert(svg);
   }
