@@ -9,3 +9,9 @@ android/app/google-services.json
 # Android Studio / local signing secrets
 android/local.properties
 android/.idea/
+
+# Qwen Code internal state
+.qwen/
+
+# Local binaries
+android/app/Qwen-Code-Desktop-x64.exe

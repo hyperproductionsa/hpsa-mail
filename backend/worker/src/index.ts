@@ -344,6 +344,57 @@ const QUOTE_HTML_MARKERS = [
   "blockquote", "data-hpsa-trimmed-quote", "data-hpsa-forwarded-message"
 ];
 const QUOTE_HTML_TAG = /<[a-zA-Z][^<>]*>/g;
+const TRAILING_BREAKS = /(?:<br\s*\/?>|\s|&nbsp;)+$/i;
+const TRAILING_EMPTY_BLOCK = /<(?:div|p|span|section)\b[^>]*>(?:<br\s*\/?>|\s|&nbsp;)*<\/(?:div|p|span|section)>\s*$/i;
+
+// Strip trailing breaks and empty paragraph elements so the inserted
+// separator is the only spacing left at the join point.
+function stripTrailingBreaks(value: string): string {
+  let next = value;
+  for (;;) {
+    const trimmed = next.replace(TRAILING_BREAKS, "").replace(TRAILING_EMPTY_BLOCK, "");
+    if (trimmed === next) return next;
+    next = trimmed;
+  }
+}
+
+// Stored signatures may carry their own leading/trailing breaks and empty
+// lines; remove them so each join point is exactly one blank line.
+function trimSignatureBreaks(value: string): string {
+  const leadingBreaks = /^(?:(?:\s|&nbsp;)|<br\s*\/?>)+/i;
+  const leadingEmptyBlock = /\s*<(?:div|p|span|section)\b[^>]*>(?:<br\s*\/?>|\s|&nbsp;)*<\/(?:div|p|span|section)>/i;
+  let next = value;
+  for (;;) {
+    const trimmed = next.replace(leadingBreaks, "").replace(leadingEmptyBlock, "").replace(TRAILING_BREAKS, "").replace(TRAILING_EMPTY_BLOCK, "");
+    if (trimmed === next) return next;
+    next = trimmed;
+  }
+}
+
+// A block-level tag already ends its own line, so one break yields one blank
+// line after it, while inline content needs two.
+function blankLineAfter(value: string): string {
+  return /<\/(?:div|p|blockquote|table|thead|tbody|tr|td|th|li|ul|ol|dl|dt|dd|section|article|figure|h[1-6])\s*>$/i.test(value)
+    ? "<br>"
+    : "<br><br>";
+}
+
+// A quote element directly preceded by its attribution line ("On … wrote:")
+// starts at that attribution; otherwise the signature would land between
+// the attribution and the quoted message.
+function quoteStartWithAttribution(bodyHtml: string, quoteIndex: number): number {
+  const before = stripTrailingBreaks(bodyHtml.slice(0, quoteIndex));
+  const close = /<\/div\s*>$/i.exec(before);
+  if (!close || close.index === undefined) return quoteIndex;
+  const open = before.lastIndexOf("<div", close.index);
+  if (open < 0) return quoteIndex;
+  const openEnd = before.indexOf(">", open);
+  if (openEnd < 0 || openEnd > close.index || before.slice(openEnd + 1, close.index).includes("</div")) return quoteIndex;
+  const divHtml = before.slice(open, close.index + close[0].length);
+  const divText = divHtml.replace(/<[^>]+>/g, "").replace(/&nbsp;/gi, " ").trim();
+  if (/^on .{0,300} wrote:$/i.test(divText) || /gmail_attr|hpsa-quote-attribution/i.test(divHtml)) return open;
+  return quoteIndex;
+}
 
 // Find the outer quote wrapper, not the attribution inside it. This keeps
 // the signature before the entire collapsed Show/Hide quoted-text section.
@@ -351,40 +402,38 @@ function htmlQuoteStart(bodyHtml: string): number {
   // Prefer the explicit collapsed-quote wrapper used by the composer. The
   // signature must be inserted before this element, never between its
   // attribution and its Show/Hide control or quoted message.
-  const collapsed = /<details\\b[^>]*data-hpsa-trimmed-quote\\s*=\\s*["']true["'][^>]*>/i.exec(bodyHtml);
+  const collapsed = /<details\b[^>]*data-hpsa-trimmed-quote\s*=\s*["']true["'][^>]*>/i.exec(bodyHtml);
   if (collapsed?.index !== undefined) return collapsed.index;
 
   // Some imported replies have no details wrapper. In that case use the
   // outer quote container before considering inner blockquotes.
-  const container = /<(?:div|section)\\b[^>]*(?:hpsa-quote-container|gmail_quote_container|yahoo_quoted|protonmail_quote)[^>]*>/i.exec(bodyHtml);
-  if (container?.index !== undefined) return container.index;
+  const container = /<(?:div|section)\b[^>]*(?:hpsa-quote-container|gmail_quote_container|yahoo_quoted|protonmail_quote)[^>]*>/i.exec(bodyHtml);
+  if (container?.index !== undefined) return quoteStartWithAttribution(bodyHtml, container.index);
 
   QUOTE_HTML_TAG.lastIndex = 0;
   let tagMatch: RegExpExecArray | null;
   while ((tagMatch = QUOTE_HTML_TAG.exec(bodyHtml))) {
     const tag = tagMatch[0].toLowerCase();
-    if (QUOTE_HTML_MARKERS.some(marker => tag.includes(marker))) return tagMatch.index;
+    if (QUOTE_HTML_MARKERS.some(marker => tag.includes(marker))) return quoteStartWithAttribution(bodyHtml, tagMatch.index);
   }
   return -1;
 }
 
-// Signatures belong after the sender's own text but before any quoted reply.
+// Signatures belong after the sender's own text but before any quoted reply,
+// separated from both by exactly one blank line.
 function insertSignatureHtml(bodyHtml: string, signatureHtml: string): string {
   const cut = htmlQuoteStart(bodyHtml);
   const newMessage = cut < 0 ? bodyHtml : bodyHtml.slice(0, cut);
   if (newMessage.includes('data-hpsa-signature="true"') || newMessage.includes('data-smartmail="gmail_signature"')) return bodyHtml;
 
-  // KV signatures may carry their own leading breaks. Strip those and add
-  // one consistent separator so the reply body does not accumulate blank lines.
-  const cleanSignature = signatureHtml.replace(/^(?:(?:\s|&nbsp;)|<br\s*\/?>)+/i, "");
-  if (cut < 0) return bodyHtml.replace(/(?:<br\s*\/?>|\s|&nbsp;)+$/i, "") + "<br>" + cleanSignature;
-
-  // Keep the compose separator with the quote, not between the reply and signature.
-  const before = bodyHtml.slice(0, cut);
-  const breaks = before.match(/(?:<br\s*\/?>|\s|&nbsp;)+$/i);
-  const tail = breaks ? breaks[0] : "";
-  const head = before.slice(0, before.length - tail.length);
-  return head + "<br>" + cleanSignature + tail + bodyHtml.slice(cut);
+  const cleanSignature = trimSignatureBreaks(signatureHtml);
+  if (!cleanSignature) return bodyHtml;
+  if (cut < 0) {
+    const head = stripTrailingBreaks(bodyHtml);
+    return head + (head ? blankLineAfter(head) : "") + cleanSignature;
+  }
+  const head = stripTrailingBreaks(bodyHtml.slice(0, cut));
+  return head + (head ? blankLineAfter(head) : "") + cleanSignature + blankLineAfter(cleanSignature) + bodyHtml.slice(cut);
 }
 
 function insertSignatureText(bodyText: string, signatureText: string): string {
@@ -400,9 +449,10 @@ function insertSignatureText(bodyText: string, signatureText: string): string {
   const before = lines.slice(0, cut).join("\n").replace(/\s+$/, "");
   // Only a signature in the newly written section suppresses insertion.
   if (before.includes(SIGNATURE_TEXT_MARKER) || before.includes("data-smartmail=\"gmail_signature\"")) return bodyText;
-  if (!bodyText.trim()) return signatureText;
+  const cleanSignature = signatureText.replace(/^(?:(?:\s|&nbsp;)|<br\s*\/?>)+/i, "").replace(/(?:(?:\s|&nbsp;)|<br\s*\/?>)+$/i, "");
+  if (!bodyText.trim()) return cleanSignature;
   const after = lines.slice(cut).join("\n");
-  return before + "\n\n" + signatureText + (after ? "\n\n" + after : "");
+  return before + "\n\n" + cleanSignature + (after ? "\n\n" + after : "");
 }
 
 function postalRecipientEntries(value: unknown): Array<{ address: string; name: string }> {
