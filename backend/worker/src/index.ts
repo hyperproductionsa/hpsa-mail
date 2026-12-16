@@ -421,12 +421,28 @@ function htmlQuoteStart(bodyHtml: string): number {
 
 // Signatures belong after the sender's own text but before any quoted reply,
 // separated from both by exactly one blank line.
+// Strip our internal wrapper divs so recipients only see the clean table.
+// Our clients add these back for fit-zoom; Gmail shouldn't get them.
+function stripSignatureWrappers(signatureHtml: string): string {
+  // Extract the table from inside the wrapper divs
+  const tableMatch = /<table\b[^>]*>[\s\S]*?<\/table>/i.exec(signatureHtml);
+  if (tableMatch) {
+    return `<div data-hpsa-signature="true">${tableMatch[0]}</div>`;
+  }
+  // Fallback: just remove the wrapper divs by class
+  return signatureHtml
+    .replace(/<div[^>]*data-hpsa-sig-outer[^>]*>/gi, "")
+    .replace(/<\/div>\s*(?=<\/div>\s*$)/gi, "")
+    .replace(/<div[^>]*data-hpsa-sig[^>]*>/gi, "")
+    .replace(/<\/div>\s*(?=<\/div>\s*$)/gi, "");
+}
+
 function insertSignatureHtml(bodyHtml: string, signatureHtml: string): string {
   const cut = htmlQuoteStart(bodyHtml);
   const newMessage = cut < 0 ? bodyHtml : bodyHtml.slice(0, cut);
   if (newMessage.includes('data-hpsa-signature="true"') || newMessage.includes('data-smartmail="gmail_signature"')) return bodyHtml;
 
-  const cleanSignature = trimSignatureBreaks(signatureHtml);
+  const cleanSignature = trimSignatureBreaks(stripSignatureWrappers(signatureHtml));
   if (!cleanSignature) return bodyHtml;
   if (cut < 0) {
     const head = stripTrailingBreaks(bodyHtml);
