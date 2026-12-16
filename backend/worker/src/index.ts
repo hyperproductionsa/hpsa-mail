@@ -440,7 +440,12 @@ function stripSignatureWrappers(signatureHtml: string): string {
 function insertSignatureHtml(bodyHtml: string, signatureHtml: string): string {
   const cut = htmlQuoteStart(bodyHtml);
   const newMessage = cut < 0 ? bodyHtml : bodyHtml.slice(0, cut);
-  if (newMessage.includes('data-hpsa-signature="true"') || newMessage.includes('data-smartmail="gmail_signature"')) return bodyHtml;
+  // Only skip if the signature marker is near the end of the new message,
+  // indicating it was pasted/typed in this compose session. A signature
+  // appearing elsewhere (e.g., in a quoted reply) should not suppress insertion.
+  const trimmed = stripTrailingBreaks(newMessage);
+  const tail = trimmed.slice(-500); // Check last 500 chars for signature marker
+  if (tail.includes('data-hpsa-signature="true"') || tail.includes('data-smartmail="gmail_signature"')) return bodyHtml;
 
   const cleanSignature = trimSignatureBreaks(stripSignatureWrappers(signatureHtml));
   if (!cleanSignature) return bodyHtml;
@@ -463,8 +468,9 @@ function insertSignatureText(bodyText: string, signatureText: string): string {
     }
   }
   const before = lines.slice(0, cut).join("\n").replace(/\s+$/, "");
-  // Only a signature in the newly written section suppresses insertion.
-  if (before.includes(SIGNATURE_TEXT_MARKER) || before.includes("data-smartmail=\"gmail_signature\"")) return bodyText;
+  // Only skip if the signature marker is near the end of the newly written section.
+  const beforeTail = before.slice(-500);
+  if (beforeTail.includes(SIGNATURE_TEXT_MARKER) || beforeTail.includes("data-smartmail=\"gmail_signature\"")) return bodyText;
   const cleanSignature = signatureText.replace(/^(?:(?:\s|&nbsp;)|<br\s*\/?>)+/i, "").replace(/(?:(?:\s|&nbsp;)|<br\s*\/?>)+$/i, "");
   if (!bodyText.trim()) return cleanSignature;
   const after = lines.slice(cut).join("\n");
