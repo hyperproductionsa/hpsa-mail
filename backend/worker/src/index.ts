@@ -332,7 +332,6 @@ async function sha256HexBytes(value: ArrayBuffer | Uint8Array): Promise<string> 
 
 // Signatures are stored and managed exclusively in the SIGNATURES KV namespace.
 // The mailbox ID is the only supported key: sig:{mailboxId}:html.
-const SIGNATURE_TEXT_MARKER = 'data-hpsa-signature="true"';
 
 async function mailboxSignatureFor(env: Env, mailboxId: string): Promise<string | null> {
   if (!env.SIGNATURES) return null;
@@ -440,13 +439,6 @@ function stripSignatureWrappers(signatureHtml: string): string {
 function insertSignatureHtml(bodyHtml: string, signatureHtml: string): string {
   const cut = htmlQuoteStart(bodyHtml);
   const newMessage = cut < 0 ? bodyHtml : bodyHtml.slice(0, cut);
-  // Only skip if the signature marker is near the end of the new message,
-  // indicating it was pasted/typed in this compose session. A signature
-  // appearing elsewhere (e.g., in a quoted reply) should not suppress insertion.
-  const trimmed = stripTrailingBreaks(newMessage);
-  const tail = trimmed.slice(-500); // Check last 500 chars for signature marker
-  if (tail.includes('data-hpsa-signature="true"') || tail.includes('data-smartmail="gmail_signature"')) return bodyHtml;
-
   const cleanSignature = trimSignatureBreaks(stripSignatureWrappers(signatureHtml));
   if (!cleanSignature) return bodyHtml;
   if (cut < 0) {
@@ -468,9 +460,6 @@ function insertSignatureText(bodyText: string, signatureText: string): string {
     }
   }
   const before = lines.slice(0, cut).join("\n").replace(/\s+$/, "");
-  // Only skip if the signature marker is near the end of the newly written section.
-  const beforeTail = before.slice(-500);
-  if (beforeTail.includes(SIGNATURE_TEXT_MARKER) || beforeTail.includes("data-smartmail=\"gmail_signature\"")) return bodyText;
   const cleanSignature = signatureText.replace(/^(?:(?:\s|&nbsp;)|<br\s*\/?>)+/i, "").replace(/(?:(?:\s|&nbsp;)|<br\s*\/?>)+$/i, "");
   if (!bodyText.trim()) return cleanSignature;
   const after = lines.slice(cut).join("\n");
