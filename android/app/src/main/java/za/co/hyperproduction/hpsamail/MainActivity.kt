@@ -702,6 +702,14 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
           }
           // Signature blocks have a fixed 520px design width; zoom them down as
           // a unit so the logo, divider and text shrink proportionally.
+          function wrapSignatureBlocks(rootEl) {
+            if (!rootEl || !rootEl.querySelectorAll) return;
+            Array.prototype.forEach.call(rootEl.querySelectorAll('[data-hpsa-signature="true"]'), function(sig) {
+              if (sig.querySelector('[data-hpsa-sig-outer]')) return;
+              var content = sig.innerHTML;
+              sig.innerHTML = '<div data-hpsa-sig-outer style="width:100%"><div data-hpsa-sig style="width:max-content">' + content + '</div></div>';
+            });
+          }
           function fitSignatureBlocks(rootEl) {
             if (!rootEl || !rootEl.querySelectorAll) return;
             Array.prototype.forEach.call(rootEl.querySelectorAll('[data-hpsa-sig-outer]'), function(outer) {
@@ -731,11 +739,14 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
           }
           var rootEl = document.getElementById('hpsa-email-root') || document.body;
           attachGmailQuoteToggles(rootEl, $compose, $darkMode);
+          wrapSignatureBlocks(rootEl);
           fitSignatureBlocks(rootEl);
           if (!window.__hpsaSigFitBound) {
             window.__hpsaSigFitBound = true;
             window.addEventListener('resize', function() {
-              fitSignatureBlocks(document.getElementById('hpsa-email-root') || document.body);
+              var root = document.getElementById('hpsa-email-root') || document.body;
+              wrapSignatureBlocks(root);
+              fitSignatureBlocks(root);
             });
           }
         })();

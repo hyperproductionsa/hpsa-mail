@@ -2118,6 +2118,7 @@
         if (!useZoom) container.style.height = "auto";
       }
 
+      wrapSignatureBlocks(container);
       fitSignatureBlocks(container);
     };
     const schedule = () => {
@@ -2143,6 +2144,17 @@
   // Signature blocks have a fixed 520px design width; zoom them down as a
   // unit so the logo, divider and text all shrink proportionally on narrow
   // screens instead of the cells compressing independently.
+  // Wrap clean signature tables with our fit-zoom divs for display.
+  // Signatures in D1 are now clean (no wrapper divs) to avoid Gmail width issues.
+  function wrapSignatureBlocks(rootEl) {
+    if (!rootEl || !rootEl.querySelectorAll) return;
+    rootEl.querySelectorAll('[data-hpsa-signature="true"]').forEach((sig) => {
+      if (sig.querySelector('[data-hpsa-sig-outer]')) return; // Already wrapped
+      const content = sig.innerHTML;
+      sig.innerHTML = `<div data-hpsa-sig-outer style="width:100%"><div data-hpsa-sig style="width:max-content">${content}</div></div>`;
+    });
+  }
+
   function fitSignatureBlocks(rootEl) {
     if (!rootEl || !rootEl.querySelectorAll) return;
     rootEl.querySelectorAll("[data-hpsa-sig-outer]").forEach((outer) => {
