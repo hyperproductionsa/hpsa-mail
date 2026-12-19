@@ -2612,7 +2612,7 @@ private fun emailHtmlDocument(source: String, dark: Boolean, compose: Boolean = 
     val bodyOverflow = if (compose) "overflow: visible !important;" else "overflow: hidden !important;"
     return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="$colorScheme"><meta http-equiv="Content-Security-Policy" content="$contentSecurityPolicy"><style>
         html,body{width:100%!important;height:auto!important;min-height:0!important;margin:0!important;padding:0!important;$bodyOverflow background:transparent!important;color:$foreground;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;color-scheme:$colorScheme}
-        #hpsa-email-root{display:block;width:100%!important;min-width:0!important;max-width:100%!important;margin:0!important;padding:${if (compose) "0" else "0 16px 8px 16px"};box-sizing:border-box!important;overflow-wrap:anywhere;word-break:break-word}*,*::before,*::after{box-sizing:border-box;max-width:100%;min-width:0}img,video,svg{max-width:100%!important;height:auto!important;object-fit:contain}[data-hpsa-sig-outer],[data-hpsa-sig-outer] *{max-width:none!important;min-width:0!important}table{max-width:100%!important;border-collapse:collapse}td,th{min-width:0!important;max-width:100%!important;overflow-wrap:anywhere;word-break:break-word}pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}[width]{max-width:100%!important}
+        #hpsa-email-root{display:block;width:100%!important;min-width:0!important;max-width:100%!important;margin:0!important;padding:${if (compose) "0" else "0 2px 8px 2px"};box-sizing:border-box!important;overflow-wrap:anywhere;word-break:break-word}*,*::before,*::after{box-sizing:border-box;max-width:100%;min-width:0}img,video,svg{max-width:100%!important;height:auto!important;object-fit:contain}[data-hpsa-sig-outer],[data-hpsa-sig-outer] *{max-width:none!important;min-width:0!important}table{max-width:100%!important;border-collapse:collapse}td,th{min-width:0!important;max-width:100%!important;overflow-wrap:anywhere;word-break:break-word}pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}[width]{max-width:100%!important}
         a{overflow-wrap:anywhere}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}#hpsa-email-root[data-theme="dark"] .hpsa-no-bg-light-text{color:#e3e3e3!important}.hpsa-native-quote-level{display:block;width:100%;margin:0;padding:0}.hpsa-native-quote-level>.hpsa-quote-attribution{display:block;margin:0;padding:0;font:14px/20px system-ui,-apple-system,Arial,sans-serif}.hpsa-native-quote-level>blockquote{margin:0 0 4px 0!important;padding:0 0 0 9px!important;border-left:1px solid #9aa0a6!important;overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:0!important;padding-left:9px!important;border-left:1px solid #9aa0a6!important;overflow-wrap:anywhere}.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote,.gmail_quote_container *,.hpsa-quote-container *,.gmail_quote *,.yahoo_quoted *,.protonmail_quote *,blockquote *{font-size:inherit!important}.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote,.gmail_quote_container *,.hpsa-quote-container *,.gmail_quote *,.yahoo_quoted *,.protonmail_quote *,blockquote *{color:inherit!important}.gmail_quote_container a,.hpsa-quote-container a,.gmail_quote a,.yahoo_quoted a,.protonmail_quote a,blockquote a{color:${if (emailDark) "#8ab4f8" else "#1a73e8"}!important}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:6px 0;padding:2px 0;border:0;border-radius:0;background:transparent;color:${if (emailDark) "#8ab4f8" else "#1a73e8"};font:inherit;font-size:13px;font-weight:500;line-height:1.5;text-align:left;cursor:pointer}.hpsa-quote-toggle[data-compose="true"]{padding:1px 0}.hpsa-quoted-content[hidden],[hidden]{display:none!important}${if (compose) "#hpsa-email-root{font-size:16px!important}#hpsa-email-root *{font-size:inherit!important}" else ""}
     </style></head><body><div id="hpsa-email-root">$quotesCollapsed</div><script nonce="$scriptNonce">$enhancementScript</script></body></html>"""
 }
@@ -2653,6 +2653,7 @@ private fun EmailHtmlBody(html: String, dark: Boolean, compose: Boolean = false,
                     @android.webkit.JavascriptInterface
                     fun onContentHeightChanged(cssHeight: Float) {
                         post {
+                            if (!isAttachedToWindow) return@post
                             if (!cssHeight.isFinite() || cssHeight <= 0f) return@post
                             val targetHeightDp = cssHeight.toInt().coerceIn(10, 100000)
                             if (contentHeightDp.intValue != targetHeightDp) {
@@ -2674,7 +2675,9 @@ private fun EmailHtmlBody(html: String, dark: Boolean, compose: Boolean = false,
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView, url: String) {
                         super.onPageFinished(view, url)
-                        view.evaluateJavascript("if(window.hpsaReportHeight)window.hpsaReportHeight();", null)
+                        if (view.isAttachedToWindow) {
+                            view.evaluateJavascript("if(window.hpsaReportHeight)window.hpsaReportHeight();", null)
+                        }
                     }
 
                     @Suppress("DEPRECATION")
@@ -2701,9 +2704,12 @@ private fun EmailHtmlBody(html: String, dark: Boolean, compose: Boolean = false,
             }
         },
         onRelease = { view ->
-            view.stopLoading()
-            view.loadUrl("about:blank")
-            view.destroy()
+            runCatching {
+                view.stopLoading()
+                view.loadUrl("about:blank")
+                view.removeJavascriptInterface("HpsaEmailSize")
+                view.webViewClient = object : WebViewClient() {}
+            }
         }
     )
 }
