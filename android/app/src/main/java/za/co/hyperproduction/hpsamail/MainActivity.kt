@@ -775,9 +775,9 @@ private fun quoteAsHtml(node: QuoteNode, mode: ComposeMode = ComposeMode.Reply, 
     val body = message.bodyHtml?.let(::sanitizeEmailFragment)
         ?: plainTextAsLinkedHtml(message.body.trim())
     if (mode == ComposeMode.Forward) {
-        return """<div><br></div><div class="gmail_quote" style="margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex"><div style="padding-top:8px;color:#555">---------- Forwarded message ---------<br>From: ${escapeMailHtml(message.sender)} &lt;${escapeMailHtml(message.email)}&gt;<br>Date: ${escapeMailHtml(message.attributionDate)}<br>Subject: ${escapeMailHtml(subject)}</div><br>$body</div>"""
+        return """<div class="gmail_quote" style="margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex"><div style="padding-top:8px;color:#555">---------- Forwarded message ---------<br>From: ${escapeMailHtml(message.sender)} &lt;${escapeMailHtml(message.email)}&gt;<br>Date: ${escapeMailHtml(message.attributionDate)}<br>Subject: ${escapeMailHtml(subject)}</div><br>$body</div>"""
     }
-    return """<br><br>${nestedQuoteChainAsHtml(node)}"""
+    return nestedQuoteChainAsHtml(node)
 }
 
 private fun splitQuotedPlainText(value: String): Pair<String, String> {
@@ -3087,6 +3087,18 @@ private fun ComposeScreen(
             kotlinx.coroutines.delay(900)
             runCatching {
                 withContext(Dispatchers.IO) {
+                    val sigHtml = signatureHtml
+                    val sigText = if (!sigHtml.isNullOrBlank()) {
+                        // Simple HTML-to-text conversion for plain-text body
+                        sigHtml
+                            .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+                            .replace(Regex("<[^>]+>"), "")
+                            .replace(Regex("&nbsp;"), " ")
+                            .replace(Regex("&amp;"), "&")
+                            .replace(Regex("&lt;"), "<")
+                            .replace(Regex("&gt;"), ">")
+                            .trim()
+                    } else null
                     MailApi.saveDraft(
                         context, effectiveMailboxId, id = draftId,
                         to = selectedRecipients.map { it.first },
@@ -3094,9 +3106,11 @@ private fun ComposeScreen(
                         bcc = bcc.split(",").map { it.trim() }.filter { it.isNotBlank() },
                         subject = subject,
                         bodyHtml = composeBodyHtml(body, boldActive, italicActive, underlineActive, strikeActive, listActive) +
-                            (signatureHtml?.let { "<br>$it" } ?: "") +
-                            (quote?.let { quoteAsHtml(it, currentMode, initialSubject) } ?: ""),
-                        bodyText = body + (quote?.let { "\n\n" + quoteAsPlainText(it, currentMode, initialSubject) } ?: ""),
+                            (sigHtml?.let { "<div><br></div>$it" } ?: "") +
+                            (quote?.let { "<div><br></div>" + quoteAsHtml(it, currentMode, initialSubject) } ?: ""),
+                        bodyText = body +
+                            (sigText?.let { "\n\n$it" } ?: "") +
+                            (quote?.let { "\n\n" + quoteAsPlainText(it, currentMode, initialSubject) } ?: ""),
                         attachments = uploadedAttachments.map { it.first },
                         threadId = threadId
                     )
@@ -3192,8 +3206,8 @@ private fun ComposeScreen(
                         selectedRecipients.joinToString(", ") { it.first }.trim(), cc, bcc, subject.trim(),
                         body.trim(), quote, uploadedAttachments.map { it.first }, draftId,
                         composeBodyHtml(body.trim(), boldActive, italicActive, underlineActive, strikeActive, listActive) +
-                            (signatureHtml?.let { "<br>$it" } ?: "") +
-                            (quote?.let { quoteAsHtml(it, currentMode, initialSubject) } ?: "")
+                            (signatureHtml?.let { "<div><br></div>$it" } ?: "") +
+                            (quote?.let { "<div><br></div>" + quoteAsHtml(it, currentMode, initialSubject) } ?: "")
                     )
                 },
                 enabled = !sending && !attachmentBusy && selectedRecipients.isNotEmpty() && (body.isNotBlank() || subject.isNotBlank())

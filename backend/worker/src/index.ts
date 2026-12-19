@@ -330,12 +330,21 @@ async function sha256HexBytes(value: ArrayBuffer | Uint8Array): Promise<string> 
   return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-// Signatures are stored and managed exclusively in the SIGNATURES KV namespace.
-// The mailbox ID is the only supported key: sig:{mailboxId}:html.
-
-async function mailboxSignatureFor(env: Env, mailboxId: string): Promise<string | null> {
+// Signatures are stored and managed in the SIGNATURES KV namespace.
+// Lookup order: sig:{mailboxId}:html -> sig:{email}:html -> sig:*@{domain}:html.
+async function mailboxSignatureFor(env: Env, mailboxId: string, mailboxEmail?: string): Promise<string | null> {
   if (!env.SIGNATURES) return null;
-  return await env.SIGNATURES.get(`sig:${mailboxId}:html`);
+  const byId = await env.SIGNATURES.get(`sig:${mailboxId}:html`);
+  if (byId) return byId;
+  const normalizedEmail = (mailboxEmail || "").trim().toLowerCase();
+  if (!normalizedEmail) return null;
+  const byEmail = await env.SIGNATURES.get(`sig:${normalizedEmail}:html`);
+  if (byEmail) return byEmail;
+  const domain = normalizedEmail.split("@")[1];
+  if (domain) {
+    return await env.SIGNATURES.get(`sig:*@${domain}:html`);
+  }
+  return null;
 }
 
 
@@ -1084,9 +1093,9 @@ async function api(request: Request, env: Env): Promise<Response> {
   if (method === "GET" && path === "/api/signature") {
     const mailboxId = url.searchParams.get("mailboxId");
     if (!mailboxId) return fail("mailboxId required", 400);
-    const mailbox = await env.DB.prepare("SELECT id FROM mailboxes WHERE id=? AND user_id=?").bind(mailboxId, userId).first();
+    const mailbox = await env.DB.prepare("SELECT id, email FROM mailboxes WHERE id=? AND user_id=?").bind(mailboxId, userId).first<{ id: string; email: string }>();
     if (!mailbox) return fail("Mailbox not found", 404);
-    const signature = await mailboxSignatureFor(env, mailboxId);
+    const signature = await mailboxSignatureFor(env, mailbox.id, mailbox.email);
     return json({ html: signature || "" });
   }
 

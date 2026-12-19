@@ -521,6 +521,9 @@
         document.removeEventListener("keydown", onKey, true);
       };
     });
+    $("#composeFrom").addEventListener("change", () => {
+      applyComposeSignature($("#composeFrom").value, { forceInsert: true });
+    });
     $("#composeExpandBtn").addEventListener("click", () => {
       composeDock.classList.toggle("expanded");
     });
@@ -2954,7 +2957,7 @@
       const fromEmail = message.from_email
         ? `${fromName ? ", " : ""}&lt;<a href="mailto:${esc(message.from_email)}">${esc(message.from_email)}</a>&gt;`
         : "";
-      const quoted = `<br><details data-hpsa-trimmed-quote="true"><summary aria-label="Show quoted text">Show quoted text</summary><div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">On ${esc(formatFullDate(message.sent_at || message.received_at))} ${esc(fromName)}${fromEmail} wrote:<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:9px;border-left:1px solid #9aa0a6;color:#a4a49b">${sanitizedQuotedEmailMarkup(message.body_html || plainTextAsEmailHtml(message.body_text || ""))}</blockquote></div></details>`;
+      const quoted = `<div><br></div><details data-hpsa-trimmed-quote="true"><summary aria-label="Show quoted text">Show quoted text</summary><div class="gmail_quote gmail_quote_container hpsa-quote-container"><div dir="ltr" class="gmail_attr hpsa-quote-attribution" data-role="quote-attribution">On ${esc(formatFullDate(message.sent_at || message.received_at))} ${esc(fromName)}${fromEmail} wrote:<br></div><blockquote class="gmail_quote hpsa-quoted-message" style="margin:4px 0 0 0;padding-left:9px;border-left:1px solid #9aa0a6;color:#a4a49b">${sanitizedQuotedEmailMarkup(message.body_html || plainTextAsEmailHtml(message.body_text || ""))}</blockquote></div></details>`;
       $("#composeEditor").innerHTML = quoted;
     } else if (mode === "forward" && message && thread) {
       $("#composeTitle").textContent = "Forward";
@@ -2974,43 +2977,10 @@
       setEmailDarkMode(root, effectiveTheme === "dark");
     });
 
-    // Fetch and insert signature for the selected mailbox
+    // Fetch and insert signature for the selected mailbox (skip auto-insert on existing drafts unless alias changes)
     const mailboxId = $("#composeFrom").value || state.preferredSendMailboxId || state.mailboxes[0]?.id;
-    if (mailboxId) {
-      request("/signature?mailboxId=" + encodeURIComponent(mailboxId))
-        .then((sig) => {
-          if (sig && sig.html) {
-            const editor = $("#composeEditor");
-            // Find the quote block and insert signature immediately before it
-            const quoteEl = editor.querySelector('[data-hpsa-trimmed-quote]') ||
-                           editor.querySelector('.gmail_quote_container') ||
-                           editor.querySelector('.hpsa-quote-container') ||
-                           editor.querySelector('.yahoo_quoted') ||
-                           editor.querySelector('.protonmail_quote') ||
-                           editor.querySelector('blockquote.gmail_quote') ||
-                           editor.querySelector('blockquote');
-            if (quoteEl) {
-              // Insert before the quote with spacing: body / blank / signature / quote
-              const spacer = document.createElement("div");
-              spacer.innerHTML = "<br>" + sig.html;
-              quoteEl.parentNode.insertBefore(spacer, quoteEl);
-            } else {
-              // No quote: append to end with a break before
-              const current = editor.innerHTML.trim();
-              if (current) {
-                editor.innerHTML = current + "<br>" + sig.html;
-              } else {
-                editor.innerHTML = sig.html;
-              }
-            }
-            editor.querySelectorAll(".email-html-content").forEach((root) => {
-              wrapComposerQuotedContent(root);
-              fitEmailHtmlToWidth(root);
-              setEmailDarkMode(root, effectiveTheme === "dark");
-            });
-          }
-        })
-        .catch(() => {}); // Silently fail if signature fetch fails
+    if (mailboxId && mode !== "draft") {
+      applyComposeSignature(mailboxId);
     }
 
     renderComposeAttachments();
@@ -3018,6 +2988,81 @@
     document.body.classList.add("compose-open");
     if (mode === "new" || mode === "forward") $("#composeTo").focus();
     else $("#composeEditor").focus();
+  }
+
+  const signatureCache = new Map();
+  let signatureRequestSeq = 0;
+
+  function findOwnComposeSignature(editor) {
+    const quoteSelector = '[data-hpsa-trimmed-quote], .gmail_quote_container, .hpsa-quote-container, .yahoo_quoted, .protonmail_quote, blockquote';
+    const candidates = editor.querySelectorAll('[data-hpsa-signature="true"]');
+    for (const el of candidates) {
+      if (!el.closest(quoteSelector)) {
+        return el.closest('[data-hpsa-sig-wrap="true"]') || el;
+      }
+    }
+    return null;
+  }
+
+  async function applyComposeSignature(mailboxId, { forceInsert = false } = {}) {
+    const editor = $("#composeEditor");
+    const dock = $("#hpsaCompose");
+    if (!editor || !mailboxId) return;
+
+    const seq = ++signatureRequestSeq;
+    let html = "";
+    try {
+      if (signatureCache.has(mailboxId)) {
+        html = signatureCache.get(mailboxId) || "";
+      } else {
+        const sig = await request("/signature?mailboxId=" + encodeURIComponent(mailboxId));
+        html = (sig && sig.html) ? sig.html : "";
+        signatureCache.set(mailboxId, html);
+      }
+    } catch {
+      return;
+    }
+
+    if (seq !== signatureRequestSeq || !dock?.classList.contains("open")) return;
+    if ($("#composeFrom")?.value && $("#composeFrom").value !== mailboxId) return;
+
+    const existingSig = findOwnComposeSignature(editor);
+    if (existingSig) {
+      if (!html) {
+        existingSig.remove();
+      } else {
+        const holder = document.createElement("div");
+        holder.innerHTML = html;
+        const replacement = holder.firstElementChild;
+        if (replacement) {
+          existingSig.replaceWith(replacement);
+        }
+      }
+      return;
+    }
+
+    if (!html) return;
+    if (state.compose.mode === "draft" && !forceInsert) return;
+
+    const quoteEl = editor.querySelector('[data-hpsa-trimmed-quote]') ||
+      editor.querySelector('.gmail_quote_container') ||
+      editor.querySelector('.hpsa-quote-container') ||
+      editor.querySelector('.yahoo_quoted') ||
+      editor.querySelector('.protonmail_quote') ||
+      editor.querySelector('blockquote.gmail_quote') ||
+      editor.querySelector('blockquote');
+
+    if (quoteEl) {
+      const fragment = document.createElement("div");
+      fragment.innerHTML = `<div><br></div>${html}<div><br></div>`;
+      while (fragment.firstChild) {
+        quoteEl.parentNode.insertBefore(fragment.firstChild, quoteEl);
+      }
+    } else if (!editor.textContent.trim() && !editor.querySelector("img, table")) {
+      editor.innerHTML = `<div><br></div>${html}<div><br></div>`;
+    } else {
+      editor.insertAdjacentHTML("beforeend", `<div><br></div>${html}<div><br></div>`);
+    }
   }
 
   function closeCompose() {
