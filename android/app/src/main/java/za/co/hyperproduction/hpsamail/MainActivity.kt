@@ -3022,17 +3022,20 @@ private fun ComposeScreen(
         )
     }
     var body by remember(draft) { mutableStateOf(draft?.optString("body_text").orEmpty()) }
-    var signatureHtml by remember(effectiveMailboxId, draft) { mutableStateOf<String?>(null) }
+    var signatureHtml by remember(effectiveMailboxId) { mutableStateOf<String?>(null) }
     var uploadedAttachments by remember(draft) { mutableStateOf(draftAttachmentPairs(draft)) }
 
-    // Fetch signature HTML when compose opens (not for drafts which already have it)
-    LaunchedEffect(effectiveMailboxId, draft) {
-        if (draft == null && effectiveMailboxId.isNotBlank()) {
+    // Fetch signature HTML whenever compose opens or the sender alias changes
+    LaunchedEffect(effectiveMailboxId) {
+        if (effectiveMailboxId.isNotBlank()) {
+            signatureHtml = null
             runCatching {
                 withContext(Dispatchers.IO) {
                     MailApi.signature(context, effectiveMailboxId)
                 }
             }.onSuccess { signatureHtml = it }
+        } else {
+            signatureHtml = null
         }
     }
 
@@ -3202,13 +3205,30 @@ private fun ComposeScreen(
             }
             IconButton(
                 onClick = {
-                    if (!sending) onSend(
-                        selectedRecipients.joinToString(", ") { it.first }.trim(), cc, bcc, subject.trim(),
-                        body.trim(), quote, uploadedAttachments.map { it.first }, draftId,
-                        composeBodyHtml(body.trim(), boldActive, italicActive, underlineActive, strikeActive, listActive) +
-                            (signatureHtml?.let { "<div><br></div>$it" } ?: "") +
-                            (quote?.let { "<div><br></div>" + quoteAsHtml(it, currentMode, initialSubject) } ?: "")
-                    )
+                    if (!sending) {
+                        val sigHtml = signatureHtml
+                        val sigText = if (!sigHtml.isNullOrBlank()) {
+                            sigHtml
+                                .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+                                .replace(Regex("<[^>]+>"), "")
+                                .replace(Regex("&nbsp;"), " ")
+                                .replace(Regex("&amp;"), "&")
+                                .replace(Regex("&lt;"), "<")
+                                .replace(Regex("&gt;"), ">")
+                                .trim()
+                        } else null
+                        val trimmedBody = body.trim()
+                        val fullPlainBody = if (!sigText.isNullOrBlank() && !trimmedBody.contains(sigText)) {
+                            if (trimmedBody.isEmpty()) sigText else "$trimmedBody\n\n$sigText"
+                        } else trimmedBody
+                        onSend(
+                            selectedRecipients.joinToString(", ") { it.first }.trim(), cc, bcc, subject.trim(),
+                            fullPlainBody, quote, uploadedAttachments.map { it.first }, draftId,
+                            composeBodyHtml(trimmedBody, boldActive, italicActive, underlineActive, strikeActive, listActive) +
+                                (sigHtml?.let { "<div><br></div>$it" } ?: "") +
+                                (quote?.let { "<div><br></div>" + quoteAsHtml(it, currentMode, initialSubject) } ?: "")
+                        )
+                    }
                 },
                 enabled = !sending && !attachmentBusy && selectedRecipients.isNotEmpty() && (body.isNotBlank() || subject.isNotBlank())
             ) {
@@ -3479,6 +3499,15 @@ private fun ComposeScreen(
                     }
                 }
             )
+            if (!signatureHtml.isNullOrBlank()) {
+                Spacer(Modifier.height(12.dp))
+                EmailHtmlBody(
+                    signatureHtml!!,
+                    MaterialTheme.colorScheme.background == Color.Black,
+                    compose = true,
+                    quoteControls = false
+                )
+            }
             if (quote != null) {
                 Row(
                     Modifier.fillMaxWidth().height(32.dp),
