@@ -348,4 +348,13 @@ object MailApi {
         invalidateCachePrefix(context, "thread_detail_")
         return result
     }
+
+    fun signature(context: Context, mailboxId: String): String? {
+        return try {
+            val result = requestObject(context, "GET", "/api/signature?mailboxId=$mailboxId")
+            result.optString("html").takeIf { it.isNotBlank() }
+        } catch (e: Exception) {
+            null
+        }
+    }
 }

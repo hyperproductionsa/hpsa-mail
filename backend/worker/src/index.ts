@@ -338,133 +338,7 @@ async function mailboxSignatureFor(env: Env, mailboxId: string): Promise<string 
   return await env.SIGNATURES.get(`sig:${mailboxId}:html`);
 }
 
-const QUOTE_HTML_MARKERS = [
-  "gmail_quote", "hpsa-quote-container", "yahoo_quoted", "protonmail_quote",
-  "blockquote", "data-hpsa-trimmed-quote", "data-hpsa-forwarded-message"
-];
-const QUOTE_HTML_TAG = /<[a-zA-Z][^<>]*>/g;
-const TRAILING_BREAKS = /(?:<br\s*\/?>|\s|&nbsp;)+$/i;
-const TRAILING_EMPTY_BLOCK = /<(?:div|p|span|section)\b[^>]*>(?:<br\s*\/?>|\s|&nbsp;)*<\/(?:div|p|span|section)>\s*$/i;
 
-// Strip trailing breaks and empty paragraph elements so the inserted
-// separator is the only spacing left at the join point.
-function stripTrailingBreaks(value: string): string {
-  let next = value;
-  for (;;) {
-    const trimmed = next.replace(TRAILING_BREAKS, "").replace(TRAILING_EMPTY_BLOCK, "");
-    if (trimmed === next) return next;
-    next = trimmed;
-  }
-}
-
-// Stored signatures may carry their own leading/trailing breaks and empty
-// lines; remove them so each join point is exactly one blank line.
-function trimSignatureBreaks(value: string): string {
-  const leadingBreaks = /^(?:(?:\s|&nbsp;)|<br\s*\/?>)+/i;
-  const leadingEmptyBlock = /\s*<(?:div|p|span|section)\b[^>]*>(?:<br\s*\/?>|\s|&nbsp;)*<\/(?:div|p|span|section)>/i;
-  let next = value;
-  for (;;) {
-    const trimmed = next.replace(leadingBreaks, "").replace(leadingEmptyBlock, "").replace(TRAILING_BREAKS, "").replace(TRAILING_EMPTY_BLOCK, "");
-    if (trimmed === next) return next;
-    next = trimmed;
-  }
-}
-
-// A block-level tag already ends its own line, so one break yields one blank
-// line after it, while inline content needs two.
-function blankLineAfter(value: string): string {
-  return /<\/(?:div|p|blockquote|table|thead|tbody|tr|td|th|li|ul|ol|dl|dt|dd|section|article|figure|h[1-6])\s*>$/i.test(value)
-    ? "<br>"
-    : "<br><br>";
-}
-
-// A quote element directly preceded by its attribution line ("On … wrote:")
-// starts at that attribution; otherwise the signature would land between
-// the attribution and the quoted message.
-function quoteStartWithAttribution(bodyHtml: string, quoteIndex: number): number {
-  const before = stripTrailingBreaks(bodyHtml.slice(0, quoteIndex));
-  const close = /<\/div\s*>$/i.exec(before);
-  if (!close || close.index === undefined) return quoteIndex;
-  const open = before.lastIndexOf("<div", close.index);
-  if (open < 0) return quoteIndex;
-  const openEnd = before.indexOf(">", open);
-  if (openEnd < 0 || openEnd > close.index || before.slice(openEnd + 1, close.index).includes("</div")) return quoteIndex;
-  const divHtml = before.slice(open, close.index + close[0].length);
-  const divText = divHtml.replace(/<[^>]+>/g, "").replace(/&nbsp;/gi, " ").trim();
-  if (/^on .{0,300} wrote:$/i.test(divText) || /gmail_attr|hpsa-quote-attribution/i.test(divHtml)) return open;
-  return quoteIndex;
-}
-
-// Find the outer quote wrapper, not the attribution inside it. This keeps
-// the signature before the entire collapsed Show/Hide quoted-text section.
-function htmlQuoteStart(bodyHtml: string): number {
-  // Prefer the explicit collapsed-quote wrapper used by the composer. The
-  // signature must be inserted before this element, never between its
-  // attribution and its Show/Hide control or quoted message.
-  const collapsed = /<details\b[^>]*data-hpsa-trimmed-quote\s*=\s*["']true["'][^>]*>/i.exec(bodyHtml);
-  if (collapsed?.index !== undefined) return collapsed.index;
-
-  // Some imported replies have no details wrapper. In that case use the
-  // outer quote container before considering inner blockquotes.
-  const container = /<(?:div|section)\b[^>]*(?:hpsa-quote-container|gmail_quote_container|yahoo_quoted|protonmail_quote)[^>]*>/i.exec(bodyHtml);
-  if (container?.index !== undefined) return quoteStartWithAttribution(bodyHtml, container.index);
-
-  QUOTE_HTML_TAG.lastIndex = 0;
-  let tagMatch: RegExpExecArray | null;
-  while ((tagMatch = QUOTE_HTML_TAG.exec(bodyHtml))) {
-    const tag = tagMatch[0].toLowerCase();
-    if (QUOTE_HTML_MARKERS.some(marker => tag.includes(marker))) return quoteStartWithAttribution(bodyHtml, tagMatch.index);
-  }
-  return -1;
-}
-
-// Signatures belong after the sender's own text but before any quoted reply,
-// separated from both by exactly one blank line.
-// Strip our internal wrapper divs so recipients only see the clean table.
-// Our clients add these back for fit-zoom; Gmail shouldn't get them.
-function stripSignatureWrappers(signatureHtml: string): string {
-  // Extract the table from inside the wrapper divs
-  const tableMatch = /<table\b[^>]*>[\s\S]*?<\/table>/i.exec(signatureHtml);
-  if (tableMatch) {
-    return `<div data-hpsa-signature="true">${tableMatch[0]}</div>`;
-  }
-  // Fallback: just remove the wrapper divs by class
-  return signatureHtml
-    .replace(/<div[^>]*data-hpsa-sig-outer[^>]*>/gi, "")
-    .replace(/<\/div>\s*(?=<\/div>\s*$)/gi, "")
-    .replace(/<div[^>]*data-hpsa-sig[^>]*>/gi, "")
-    .replace(/<\/div>\s*(?=<\/div>\s*$)/gi, "");
-}
-
-function insertSignatureHtml(bodyHtml: string, signatureHtml: string): string {
-  const cut = htmlQuoteStart(bodyHtml);
-  const newMessage = cut < 0 ? bodyHtml : bodyHtml.slice(0, cut);
-  const cleanSignature = trimSignatureBreaks(stripSignatureWrappers(signatureHtml));
-  if (!cleanSignature) return bodyHtml;
-  if (cut < 0) {
-    const head = stripTrailingBreaks(bodyHtml);
-    return head + (head ? blankLineAfter(head) : "") + cleanSignature;
-  }
-  const head = stripTrailingBreaks(bodyHtml.slice(0, cut));
-  return head + (head ? blankLineAfter(head) : "") + cleanSignature + blankLineAfter(cleanSignature) + bodyHtml.slice(cut);
-}
-
-function insertSignatureText(bodyText: string, signatureText: string): string {
-  const lines = bodyText.split("\n");
-  let cut = lines.length;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (/^On .{1,200} wrote:/.test(line) || line.startsWith("---------- Forwarded message") || line.startsWith("> ")) {
-      cut = i;
-      break;
-    }
-  }
-  const before = lines.slice(0, cut).join("\n").replace(/\s+$/, "");
-  const cleanSignature = signatureText.replace(/^(?:(?:\s|&nbsp;)|<br\s*\/?>)+/i, "").replace(/(?:(?:\s|&nbsp;)|<br\s*\/?>)+$/i, "");
-  if (!bodyText.trim()) return cleanSignature;
-  const after = lines.slice(cut).join("\n");
-  return before + "\n\n" + cleanSignature + (after ? "\n\n" + after : "");
-}
 
 function postalRecipientEntries(value: unknown): Array<{ address: string; name: string }> {
   const list = Array.isArray(value) ? value : value ? [value] : [];
@@ -1207,6 +1081,15 @@ async function api(request: Request, env: Env): Promise<Response> {
     return json(rows.results);
   }
 
+  if (method === "GET" && path === "/api/signature") {
+    const mailboxId = url.searchParams.get("mailboxId");
+    if (!mailboxId) return fail("mailboxId required", 400);
+    const mailbox = await env.DB.prepare("SELECT id FROM mailboxes WHERE id=? AND user_id=?").bind(mailboxId, userId).first();
+    if (!mailbox) return fail("Mailbox not found", 404);
+    const signature = await mailboxSignatureFor(env, mailboxId);
+    return json({ html: signature || "" });
+  }
+
   if (method === "GET" && path === "/api/folders") {
     const rows = await env.DB.prepare("SELECT id,name,system_key FROM folders WHERE user_id=? ORDER BY created_at").bind(userId).all();
     return json(rows.results);
@@ -1401,11 +1284,6 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (to.length + cc.length + bcc.length > 100) return fail("A maximum of 100 recipients is allowed",413);
     const mailbox = await env.DB.prepare("SELECT id,email,name FROM mailboxes WHERE id=? AND user_id=? AND is_enabled=1").bind(mailboxId,userId).first<{id:string;email:string;name:string}>();
     if (!mailbox) return fail("Mailbox not found",404);
-    const signature = await mailboxSignatureFor(env, mailbox.id);
-    if (signature) {
-      bodyHtml = insertSignatureHtml(bodyHtml, signature);
-      bodyText = insertSignatureText(bodyText, signature);
-    }
     const allRecipients = [...to,...cc,...bcc];
     if (allRecipients.some(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return fail("One or more recipient addresses are invalid");
     const attachmentIds = [...new Set((Array.isArray(input.attachmentIds) ? input.attachmentIds : []).filter((value): value is string => typeof value === "string" && value.length > 0))];

@@ -2974,6 +2974,45 @@
       setEmailDarkMode(root, effectiveTheme === "dark");
     });
 
+    // Fetch and insert signature for the selected mailbox
+    const mailboxId = $("#composeFrom").value || state.preferredSendMailboxId || state.mailboxes[0]?.id;
+    if (mailboxId) {
+      request("/signature?mailboxId=" + encodeURIComponent(mailboxId))
+        .then((sig) => {
+          if (sig && sig.html) {
+            const editor = $("#composeEditor");
+            // Find the quote block and insert signature immediately before it
+            const quoteEl = editor.querySelector('[data-hpsa-trimmed-quote]') ||
+                           editor.querySelector('.gmail_quote_container') ||
+                           editor.querySelector('.hpsa-quote-container') ||
+                           editor.querySelector('.yahoo_quoted') ||
+                           editor.querySelector('.protonmail_quote') ||
+                           editor.querySelector('blockquote.gmail_quote') ||
+                           editor.querySelector('blockquote');
+            if (quoteEl) {
+              // Insert before the quote with spacing: body / blank / signature / quote
+              const spacer = document.createElement("div");
+              spacer.innerHTML = "<br>" + sig.html;
+              quoteEl.parentNode.insertBefore(spacer, quoteEl);
+            } else {
+              // No quote: append to end with a break before
+              const current = editor.innerHTML.trim();
+              if (current) {
+                editor.innerHTML = current + "<br>" + sig.html;
+              } else {
+                editor.innerHTML = sig.html;
+              }
+            }
+            editor.querySelectorAll(".email-html-content").forEach((root) => {
+              wrapComposerQuotedContent(root);
+              fitEmailHtmlToWidth(root);
+              setEmailDarkMode(root, effectiveTheme === "dark");
+            });
+          }
+        })
+        .catch(() => {}); // Silently fail if signature fetch fails
+    }
+
     renderComposeAttachments();
     dock.classList.add("open");
     document.body.classList.add("compose-open");

@@ -3022,7 +3022,20 @@ private fun ComposeScreen(
         )
     }
     var body by remember(draft) { mutableStateOf(draft?.optString("body_text").orEmpty()) }
+    var signatureHtml by remember(effectiveMailboxId, draft) { mutableStateOf<String?>(null) }
     var uploadedAttachments by remember(draft) { mutableStateOf(draftAttachmentPairs(draft)) }
+
+    // Fetch signature HTML when compose opens (not for drafts which already have it)
+    LaunchedEffect(effectiveMailboxId, draft) {
+        if (draft == null && effectiveMailboxId.isNotBlank()) {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    MailApi.signature(context, effectiveMailboxId)
+                }
+            }.onSuccess { signatureHtml = it }
+        }
+    }
+
     var attachmentBusy by remember { mutableStateOf(false) }
     val maxAttachmentSize = 5 * 1024 * 1024 // 5MB per file
     val maxTotalAttachments = 20 * 1024 * 1024 // 20MB total
@@ -3069,7 +3082,7 @@ private fun ComposeScreen(
     var listActive by remember { mutableStateOf(false) }
 
 
-    LaunchedEffect(effectiveMailboxId, selectedRecipients.toList(), cc, bcc, subject, body, uploadedAttachments, currentMode, discarded, sending, boldActive, italicActive, underlineActive, strikeActive, listActive) {
+    LaunchedEffect(effectiveMailboxId, selectedRecipients.toList(), cc, bcc, subject, body, signatureHtml, uploadedAttachments, currentMode, discarded, sending, boldActive, italicActive, underlineActive, strikeActive, listActive) {
         if (!discarded && !sending && effectiveMailboxId.isNotBlank() && (selectedRecipients.isNotEmpty() || subject.isNotBlank() || body.isNotBlank())) {
             kotlinx.coroutines.delay(900)
             runCatching {
@@ -3081,6 +3094,7 @@ private fun ComposeScreen(
                         bcc = bcc.split(",").map { it.trim() }.filter { it.isNotBlank() },
                         subject = subject,
                         bodyHtml = composeBodyHtml(body, boldActive, italicActive, underlineActive, strikeActive, listActive) +
+                            (signatureHtml?.let { "<br>$it" } ?: "") +
                             (quote?.let { quoteAsHtml(it, currentMode, initialSubject) } ?: ""),
                         bodyText = body + (quote?.let { "\n\n" + quoteAsPlainText(it, currentMode, initialSubject) } ?: ""),
                         attachments = uploadedAttachments.map { it.first },
@@ -3178,6 +3192,7 @@ private fun ComposeScreen(
                         selectedRecipients.joinToString(", ") { it.first }.trim(), cc, bcc, subject.trim(),
                         body.trim(), quote, uploadedAttachments.map { it.first }, draftId,
                         composeBodyHtml(body.trim(), boldActive, italicActive, underlineActive, strikeActive, listActive) +
+                            (signatureHtml?.let { "<br>$it" } ?: "") +
                             (quote?.let { quoteAsHtml(it, currentMode, initialSubject) } ?: "")
                     )
                 },
