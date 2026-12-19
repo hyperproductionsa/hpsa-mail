@@ -598,95 +598,71 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
             setEmailDarkMode(rootEl, true);
             inspectEmailLogoImages(rootEl);
           }
+          window.hpsaReportHeight = function() {
+            var root = document.getElementById('hpsa-email-root');
+            if (!root) return;
+            var rect = root.getBoundingClientRect();
+            var height = Math.ceil(rect.height || root.offsetHeight || 0);
+            if (height > 0 && window.HpsaEmailSize) {
+              window.HpsaEmailSize.onContentHeightChanged(height);
+            }
+          };
+
           function attachGmailQuoteToggles(rootEl, compose, dark) {
-            // Match webmail's DOM-based quote detection. Regex-wrapping blockquotes
-            // breaks on nested markup and can leave the full history exposed.
-            var doc = rootEl.ownerDocument;
-            var quoteBlocks = Array.prototype.slice.call(rootEl.querySelectorAll('blockquote'));
-            function quoteDepth(el) {
-              var count = 0, parent = el.parentElement;
-              while (parent && parent !== rootEl) {
-                if (parent.tagName === 'BLOCKQUOTE') count++;
-                parent = parent.parentElement;
-              }
-              return count;
-            }
-            quoteBlocks.sort(function(a, b) { return quoteDepth(b) - quoteDepth(a); }).forEach(function(quote) {
-              if (!quote.isConnected || (quote.parentElement && quote.parentElement.tagName === 'DETAILS')) return;
-              var attribution = quote.previousElementSibling;
-              var hideAttribution = attribution && (
-                attribution.classList.contains('gmail_attr') ||
-                attribution.classList.contains('hpsa-quote-attribution') ||
-                /On .{1,240} wrote:/i.test(attribution.textContent || '')
-              );
-              var details = doc.createElement('details');
-              details.setAttribute('data-hpsa-trimmed-quote', 'true');
-              var summary = doc.createElement('summary');
-              summary.textContent = 'Show quoted text';
-              summary.setAttribute('aria-label', 'Show quoted text');
-              (hideAttribution ? attribution : quote).replaceWith(details);
-              details.appendChild(summary);
-              if (hideAttribution) details.appendChild(attribution);
-              details.appendChild(quote);
-              details.addEventListener('toggle', function() {
-                summary.textContent = details.open ? 'Hide quoted text' : 'Show quoted text';
-                if (details.open && dark && !compose) inspectEmailLogoImages(details);
-              });
+            if (!$quoteControls) return;
+            var quoteSelector = '.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote';
+            var quotes = Array.prototype.filter.call(rootEl.querySelectorAll(quoteSelector), function(quote) {
+              return !(quote.parentElement && quote.parentElement.closest(quoteSelector));
             });
-            var quoteDetails = Array.prototype.slice.call(rootEl.querySelectorAll('details[data-hpsa-trimmed-quote],details.hpsa-trimmed-quote'));
-            function depth(el) {
-              var count = 0, parent = el.parentElement;
-              while (parent && parent !== rootEl) { if (parent.matches('details[data-hpsa-trimmed-quote],details.hpsa-trimmed-quote')) count++; parent = parent.parentElement; }
-              return count;
-            }
-            quoteDetails.sort(function(a, b) { return depth(b) - depth(a); }).forEach(function(details) {
-              if (!details.isConnected) return;
-              var contents = Array.prototype.slice.call(details.childNodes).filter(function(child) {
-                return !(child.nodeType === 1 && child.tagName === 'SUMMARY');
-              });
-              var parent = details.parentNode;
-              var fragment = document.createDocumentFragment();
-              contents.forEach(function(child) { fragment.appendChild(child); });
-              parent.replaceChild(fragment, details);
-            });
-            if ($quoteControls) {
-              var quoteSelector = '.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote';
-              var quotes = Array.prototype.filter.call(rootEl.querySelectorAll(quoteSelector), function(quote) {
-                return !(quote.parentElement && quote.parentElement.closest(quoteSelector));
-              });
-              if (quotes.length && !rootEl.dataset.hpsaToggleBound) {
-                rootEl.dataset.hpsaToggleBound = 'true';
-                var parts = [];
-                quotes.forEach(function(quote) {
-                  var previous = quote.previousElementSibling;
-                  var hasAttribution = previous && (previous.classList.contains('gmail_attr') ||
-                    previous.classList.contains('hpsa-quote-attribution') || /On .{1,240} wrote:/i.test(previous.textContent || ''));
-                  if (hasAttribution && parts.indexOf(previous) < 0) parts.push(previous);
-                  if (parts.indexOf(quote) < 0) parts.push(quote);
-                });
-                var button = document.createElement('button');
-                button.type = 'button';
-                button.className = 'hpsa-quote-toggle';
-                button.setAttribute('data-compose', String(compose));
-                button.setAttribute('aria-expanded', 'false');
-                button.setAttribute('aria-label', 'Show quoted text');
-                button.textContent = 'Show quoted text';
-                parts.forEach(function(part) { part.hidden = true; });
-                button.addEventListener('click', function() {
-                  var expanded = parts.some(function(part) { return part.hidden; });
-                  parts.forEach(function(part) { part.hidden = !expanded; });
-                  if (expanded && dark && !compose) parts.forEach(function(part) { inspectEmailLogoImages(part); });
-                  button.setAttribute('aria-expanded', String(expanded));
-                  button.setAttribute('aria-label', expanded ? 'Hide quoted text' : 'Show quoted text');
-                  button.title = expanded ? 'Hide quoted text' : 'Show quoted text';
-                  button.textContent = expanded ? 'Hide quoted text' : 'Show quoted text';
-                });
-                parts[0].parentNode.insertBefore(button, parts[0]);
+            if (!quotes.length || rootEl.dataset.hpsaToggleBound) return;
+            rootEl.dataset.hpsaToggleBound = 'true';
+
+            quotes.forEach(function(quote) {
+              var parts = [];
+              var prev = quote.previousElementSibling;
+              while (prev && (prev.tagName === 'BR' || (prev.textContent && !prev.textContent.trim()))) {
+                prev = prev.previousElementSibling;
               }
-            }
+              if (prev) {
+                var txt = (prev.textContent || '').trim();
+                if (prev.classList.contains('gmail_attr') ||
+                    prev.classList.contains('hpsa-quote-attribution') ||
+                    /On\s+[\s\S]{1,300}\s+wrote:/i.test(txt) ||
+                    /From:[\s\S]{1,300}Subject:/i.test(txt) ||
+                    /----------\s*Forwarded message\s*----------/i.test(txt) ||
+                    /[-_]{2,}\s*Original Message\s*[-_]{2,}/i.test(txt)) {
+                  parts.push(prev);
+                }
+              }
+              parts.push(quote);
+
+              var button = document.createElement('button');
+              button.type = 'button';
+              button.className = 'hpsa-quote-toggle';
+              button.setAttribute('data-compose', String(compose));
+              button.setAttribute('aria-expanded', 'false');
+              button.setAttribute('aria-label', 'Show quoted text');
+              button.textContent = 'Show quoted text';
+
+              parts.forEach(function(part) { part.hidden = true; });
+
+              button.addEventListener('click', function() {
+                var expanded = parts.some(function(part) { return part.hidden; });
+                parts.forEach(function(part) { part.hidden = !expanded; });
+                if (expanded && dark && !compose) parts.forEach(function(part) { inspectEmailLogoImages(part); });
+                button.setAttribute('aria-expanded', String(expanded));
+                button.setAttribute('aria-label', expanded ? 'Hide quoted text' : 'Show quoted text');
+                button.title = expanded ? 'Hide quoted text' : 'Show quoted text';
+                button.textContent = expanded ? 'Hide quoted text' : 'Show quoted text';
+                window.hpsaReportHeight();
+              });
+
+              parts[0].parentNode.insertBefore(button, parts[0]);
+            });
+
             var darkModeApplied = false;
             window.hpsaSetEmailDarkMode = function(enabled) {
-              var shouldDarken = enabled && !compose;
+              var shouldDarken = enabled;
               if (shouldDarken === darkModeApplied) return;
               rootEl.dataset.theme = shouldDarken ? 'dark' : 'light';
               if (shouldDarken) applyGmailDarkMode(rootEl);
@@ -700,54 +676,20 @@ private fun emailViewerEnhancementScript(dark: Boolean, compose: Boolean, quoteC
             };
             if (dark) window.hpsaSetEmailDarkMode(true);
           }
-          // Signature blocks have a fixed 520px design width; zoom them down as
-          // a unit so the logo, divider and text shrink proportionally.
-          function wrapSignatureBlocks(rootEl) {
-            if (!rootEl || !rootEl.querySelectorAll) return;
-            Array.prototype.forEach.call(rootEl.querySelectorAll('[data-hpsa-signature="true"]'), function(sig) {
-              if (sig.querySelector('[data-hpsa-sig-outer]')) return;
-              var content = sig.innerHTML;
-              sig.innerHTML = '<div data-hpsa-sig-outer style="width:100%"><div data-hpsa-sig style="width:max-content">' + content + '</div></div>';
-            });
-          }
-          function fitSignatureBlocks(rootEl) {
-            if (!rootEl || !rootEl.querySelectorAll) return;
-            Array.prototype.forEach.call(rootEl.querySelectorAll('[data-hpsa-sig-outer]'), function(outer) {
-              var inner = outer.firstElementChild;
-              if (!inner) return;
-              inner.style.zoom = '';
-              inner.style.transform = 'none';
-              var naturalWidth = inner.offsetWidth;
-              var naturalHeight = inner.offsetHeight;
-              if (!naturalWidth) return;
-              var available = outer.clientWidth;
-              var scale = available ? Math.min(1, available / naturalWidth) : 1;
-              if (scale >= 0.999) {
-                outer.style.height = '';
-                outer.style.overflow = '';
-                return;
-              }
-              if ('zoom' in document.documentElement.style) {
-                inner.style.zoom = String(scale);
-              } else {
-                inner.style.transform = 'scale(' + scale + ')';
-                inner.style.transformOrigin = 'top left';
-                outer.style.height = Math.ceil(naturalHeight * scale) + 'px';
-                outer.style.overflow = 'hidden';
-              }
-            });
-          }
           var rootEl = document.getElementById('hpsa-email-root') || document.body;
           attachGmailQuoteToggles(rootEl, $compose, $darkMode);
-          wrapSignatureBlocks(rootEl);
-          fitSignatureBlocks(rootEl);
-          if (!window.__hpsaSigFitBound) {
-            window.__hpsaSigFitBound = true;
-            window.addEventListener('resize', function() {
-              var root = document.getElementById('hpsa-email-root') || document.body;
-              wrapSignatureBlocks(root);
-              fitSignatureBlocks(root);
-            });
+          window.hpsaReportHeight();
+          if (window.__hpsaSizeObserver) window.__hpsaSizeObserver.disconnect();
+          window.__hpsaSizeObserver = new ResizeObserver(window.hpsaReportHeight);
+          window.__hpsaSizeObserver.observe(document.documentElement);
+          if (document.body) window.__hpsaSizeObserver.observe(document.body);
+          if (rootEl) window.__hpsaSizeObserver.observe(rootEl);
+          document.querySelectorAll('img, video').forEach(function(el) {
+            el.addEventListener('load', window.hpsaReportHeight);
+            el.addEventListener('error', window.hpsaReportHeight);
+          });
+          if (document.fonts && document.fonts.ready) {
+            document.fonts.ready.then(window.hpsaReportHeight);
           }
         })();
     """.trimIndent()
@@ -1255,14 +1197,32 @@ private fun HpsaMailApp(
         LaunchedEffect(authenticated) {
             val workManager = androidx.work.WorkManager.getInstance(context)
             if (authenticated) {
+                // Register any token cached by MailFirebaseMessagingService before login
+                val cachedFcmToken = context.getSharedPreferences("hpsa_mail_fcm_cache", android.content.Context.MODE_PRIVATE)
+                    .getString("fcm_token", null)
+                if (!cachedFcmToken.isNullOrBlank()) {
+                    kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                        runCatching {
+                            MailApi.registerDeviceToken(context, cachedFcmToken)
+                            MailApi.accountPreferences(context, "hpsa_mail_push")?.edit()?.putString("token", cachedFcmToken)?.apply()
+                        }
+                    }
+                }
                 runCatching {
                     com.google.firebase.messaging.FirebaseMessaging.getInstance().token
-                        .addOnSuccessListener { fcmToken ->
-                            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-                                runCatching {
-                                    MailApi.registerDeviceToken(context, fcmToken)
-                                    MailApi.accountPreferences(context, "hpsa_mail_push")?.edit()?.putString("token", fcmToken)?.apply()
+                        .addOnCompleteListener { task ->
+                            if (task.isSuccessful) {
+                                val fcmToken = task.result
+                                if (!fcmToken.isNullOrBlank()) {
+                                    kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                                        runCatching {
+                                            MailApi.registerDeviceToken(context, fcmToken)
+                                            MailApi.accountPreferences(context, "hpsa_mail_push")?.edit()?.putString("token", fcmToken)?.apply()
+                                        }
+                                    }
                                 }
+                            } else {
+                                android.util.Log.w("MainActivity", "Failed to fetch FCM registration token", task.exception)
                             }
                         }
                 }
@@ -2649,11 +2609,11 @@ private fun emailHtmlDocument(source: String, dark: Boolean, compose: Boolean = 
     val enhancementScript = emailViewerEnhancementScript(emailDark, compose, quoteControls)
     val scriptNonce = java.util.UUID.randomUUID().toString().replace("-", "")
     val contentSecurityPolicy = "default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src https: data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; script-src 'nonce-$scriptNonce'"
-    val bodyPadding = if (compose) "0" else "12px"
+    val bodyOverflow = if (compose) "overflow: visible !important;" else "overflow: hidden !important;"
     return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="$colorScheme"><meta http-equiv="Content-Security-Policy" content="$contentSecurityPolicy"><style>
-        html,body{width:100%;min-width:0;min-height:100%;margin:0;background:transparent!important;color:$foreground;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;color-scheme:$colorScheme;overflow-x:hidden}
-        body{width:100%;min-width:0;padding:$bodyPadding;overflow-x:hidden}#hpsa-email-root{display:block;width:100%;min-width:0;max-width:100%;overflow-wrap:anywhere}*,*::before,*::after{box-sizing:border-box;max-width:100%;min-width:0}img,video,svg{max-width:100%!important;height:auto!important}[data-hpsa-sig-outer],[data-hpsa-sig-outer] *{max-width:none!important;min-width:0!important}table{max-width:100%!important;min-width:0!important;border-collapse:collapse}td,th{min-width:0!important;max-width:100%!important;overflow-wrap:anywhere;word-break:break-word}pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}[width]{max-width:100%!important}
-        a{overflow-wrap:anywhere}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}#hpsa-email-root[data-theme="dark"] .hpsa-no-bg-light-text{color:#e3e3e3!important}.hpsa-native-quote-level{display:block;width:100%;margin:0;padding:0}.hpsa-native-quote-level>.hpsa-quote-attribution{display:block;margin:0;padding:0;font:14px/20px system-ui,-apple-system,Arial,sans-serif}.hpsa-native-quote-level>blockquote{margin:0 0 4px 0!important;padding:0 0 0 9px!important;border-left:1px solid #9aa0a6!important;overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:0!important;padding-left:9px!important;border-left:1px solid #9aa0a6!important;overflow-wrap:anywhere}.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote,.gmail_quote_container *,.hpsa-quote-container *,.gmail_quote *,.yahoo_quoted *,.protonmail_quote *,blockquote *{font-size:inherit!important}.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote,.gmail_quote_container *,.hpsa-quote-container *,.gmail_quote *,.yahoo_quoted *,.protonmail_quote *,blockquote *{color:inherit!important}.gmail_quote_container a,.hpsa-quote-container a,.gmail_quote a,.yahoo_quoted a,.protonmail_quote a,blockquote a{color:${if (emailDark) "#8ab4f8" else "#1a73e8"}!important}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:0;padding:0 8px;border:1px solid rgba(128,134,139,.45);border-radius:12px;background:transparent;color:${if (emailDark) "#c4c7c5" else "#444746"};font:inherit;font-size:12px;line-height:1.5;vertical-align:baseline;cursor:pointer}.hpsa-quote-toggle[data-compose="true"]{padding:1px 8px}.hpsa-quote-toggle[data-compose="false"]{display:block;width:100%;margin:4px 0;padding:0;border:0;border-radius:0;background:transparent;color:${if (emailDark) "#8ab4f8" else "#1a73e8"};font-size:13px;line-height:1.5;text-align:left;cursor:pointer}.hpsa-quoted-content[hidden],[hidden]{display:none!important}${if (compose) "#hpsa-email-root{font-size:16px!important}#hpsa-email-root *{font-size:inherit!important}" else ""}
+        html,body{width:100%!important;height:auto!important;min-height:0!important;margin:0!important;padding:0!important;$bodyOverflow background:transparent!important;color:$foreground;font:14px/1.55 system-ui,-apple-system,Arial,sans-serif;overflow-wrap:anywhere;color-scheme:$colorScheme}
+        #hpsa-email-root{display:block;width:100%!important;min-width:0!important;max-width:100%!important;margin:0!important;padding:${if (compose) "0" else "0 16px 8px 16px"};box-sizing:border-box!important;overflow-wrap:anywhere;word-break:break-word}*,*::before,*::after{box-sizing:border-box;max-width:100%;min-width:0}img,video,svg{max-width:100%!important;height:auto!important;object-fit:contain}[data-hpsa-sig-outer],[data-hpsa-sig-outer] *{max-width:none!important;min-width:0!important}table{max-width:100%!important;border-collapse:collapse}td,th{min-width:0!important;max-width:100%!important;overflow-wrap:anywhere;word-break:break-word}pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}[width]{max-width:100%!important}
+        a{overflow-wrap:anywhere}#hpsa-email-root[data-theme="dark"] img.email-dark-logo{filter:brightness(0) invert(1)!important}#hpsa-email-root[data-theme="dark"] .hpsa-light-bg-default-text{color:#202124!important}#hpsa-email-root[data-theme="dark"] .hpsa-no-bg-light-text{color:#e3e3e3!important}.hpsa-native-quote-level{display:block;width:100%;margin:0;padding:0}.hpsa-native-quote-level>.hpsa-quote-attribution{display:block;margin:0;padding:0;font:14px/20px system-ui,-apple-system,Arial,sans-serif}.hpsa-native-quote-level>blockquote{margin:0 0 4px 0!important;padding:0 0 0 9px!important;border-left:1px solid #9aa0a6!important;overflow-wrap:anywhere}blockquote{max-width:100%;margin-left:0!important;padding-left:9px!important;border-left:1px solid #9aa0a6!important;overflow-wrap:anywhere}.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote,.gmail_quote_container *,.hpsa-quote-container *,.gmail_quote *,.yahoo_quoted *,.protonmail_quote *,blockquote *{font-size:inherit!important}.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote,.gmail_quote_container *,.hpsa-quote-container *,.gmail_quote *,.yahoo_quoted *,.protonmail_quote *,blockquote *{color:inherit!important}.gmail_quote_container a,.hpsa-quote-container a,.gmail_quote a,.yahoo_quoted a,.protonmail_quote a,blockquote a{color:${if (emailDark) "#8ab4f8" else "#1a73e8"}!important}.hpsa-quote-toggle{display:inline-block;max-width:100%;margin:6px 0;padding:2px 0;border:0;border-radius:0;background:transparent;color:${if (emailDark) "#8ab4f8" else "#1a73e8"};font:inherit;font-size:13px;font-weight:500;line-height:1.5;text-align:left;cursor:pointer}.hpsa-quote-toggle[data-compose="true"]{padding:1px 0}.hpsa-quoted-content[hidden],[hidden]{display:none!important}${if (compose) "#hpsa-email-root{font-size:16px!important}#hpsa-email-root *{font-size:inherit!important}" else ""}
     </style></head><body><div id="hpsa-email-root">$quotesCollapsed</div><script nonce="$scriptNonce">$enhancementScript</script></body></html>"""
 }
 
@@ -2670,39 +2630,37 @@ private fun openEmailLink(context: android.content.Context, value: String): Bool
 @Composable
 private fun EmailHtmlBody(html: String, dark: Boolean, compose: Boolean = false, quoteControls: Boolean = true) {
     val document = remember(html, dark, compose, quoteControls) { emailHtmlDocument(html, dark, compose, quoteControls) }
-    // Compose must own the WebView's measured height. Updating only the native
-    // LayoutParams can leave AndroidView measured at its original 120dp height.
-    val contentHeightDp = remember(document) { mutableIntStateOf(120) }
+    val contentHeightDp = remember(document) { mutableIntStateOf(100) }
     AndroidView(
         modifier = Modifier.fillMaxWidth().height(contentHeightDp.intValue.dp),
         factory = { context ->
             WebView(context).apply {
+                setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                isVerticalScrollBarEnabled = false
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = android.view.View.OVER_SCROLL_NEVER
                 layoutParams = android.view.ViewGroup.LayoutParams(
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    (120 * resources.displayMetrics.density).toInt()
+                    (100 * resources.displayMetrics.density).toInt()
                 )
-                // The only executable script is our nonce-protected viewer helper;
-                // message-provided scripts are removed by sanitizeEmailFragment.
                 settings.javaScriptEnabled = true
-                settings.useWideViewPort = true
+                settings.useWideViewPort = false
                 settings.loadWithOverviewMode = false
+                settings.domStorageEnabled = true
                 settings.textZoom = 100
                 addJavascriptInterface(object {
                     @android.webkit.JavascriptInterface
                     fun onContentHeightChanged(cssHeight: Float) {
                         post {
                             if (!cssHeight.isFinite() || cssHeight <= 0f) return@post
-                            // With the device-width viewport, WebView CSS pixels map to dp.
-                            // Updating Compose state forces AndroidView to be remeasured.
-                            val targetHeightDp = cssHeight.toInt().coerceIn(120, 100000)
+                            val targetHeightDp = cssHeight.toInt().coerceIn(10, 100000)
                             if (contentHeightDp.intValue != targetHeightDp) {
                                 contentHeightDp.intValue = targetHeightDp
                             }
                         }
                     }
                 }, "HpsaEmailSize")
-                settings.domStorageEnabled = false
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
                 settings.setSupportMultipleWindows(false)
@@ -2716,42 +2674,7 @@ private fun EmailHtmlBody(html: String, dark: Boolean, compose: Boolean = false,
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView, url: String) {
                         super.onPageFinished(view, url)
-                        view.evaluateJavascript(
-                            """
-                            (function() {
-                              const report = function() {
-                                const root = document.getElementById('hpsa-email-root') || document.body;
-                                const height = Math.max(
-                                  document.documentElement ? document.documentElement.scrollHeight : 0,
-                                  document.body ? document.body.scrollHeight : 0,
-                                  root ? root.scrollHeight : 0,
-                                  root ? root.getBoundingClientRect().height : 0
-                                );
-                                if (window.HpsaEmailSize && height > 0) {
-                                  window.HpsaEmailSize.onContentHeightChanged(height);
-                                }
-                              };
-                              if (window.__hpsaSizeObserver) window.__hpsaSizeObserver.disconnect();
-                              window.__hpsaSizeObserver = new ResizeObserver(report);
-                              window.__hpsaSizeObserver.observe(document.documentElement);
-                              if (document.body) window.__hpsaSizeObserver.observe(document.body);
-                              const root = document.getElementById('hpsa-email-root');
-                              if (root) window.__hpsaSizeObserver.observe(root);
-                              document.querySelectorAll('img, video').forEach(function(el) {
-                                el.addEventListener('load', report);
-                                el.addEventListener('error', report);
-                              });
-                              if (document.fonts && document.fonts.ready) {
-                                document.fonts.ready.then(report);
-                              }
-                              report();
-                              setTimeout(report, 100);
-                              setTimeout(report, 500);
-                              setTimeout(report, 1500);
-                            })();
-                            """.trimIndent(),
-                            null
-                        )
+                        view.evaluateJavascript("if(window.hpsaReportHeight)window.hpsaReportHeight();", null)
                     }
 
                     @Suppress("DEPRECATION")
@@ -2903,7 +2826,7 @@ private fun ThreadScreen(
                                 Text(if (showQuotedText) "Hide quoted text" else "Show quoted text",
                                     color = quotedLabelColor, fontSize = 13.sp)
                             }
-                            if (showQuotedText) EmailHtmlBody(nestedQuoteChainAsHtml(message.quoted), MaterialTheme.colorScheme.background == Color.Black)
+                            if (showQuotedText) EmailHtmlBody(nestedQuoteChainAsHtml(message.quoted), MaterialTheme.colorScheme.background == Color.Black, quoteControls = false)
                         }
                         message.attachments.forEach { attachment ->
                             Row(

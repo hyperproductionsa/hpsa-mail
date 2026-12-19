@@ -92,7 +92,7 @@
     document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
       meta.content = selected === "dark" ? "#000000" : "#ffffff";
     });
-    document.querySelectorAll(".email-html-content").forEach((root) => {
+    document.querySelectorAll(".email-html-content, #composeEditor [data-hpsa-signature='true']").forEach((root) => {
       setEmailDarkMode(root, selected === "dark");
     });
   }
@@ -2034,19 +2034,66 @@
     });
   }
 
+  function findQuoteParts(quotes) {
+    const parts = [];
+    const seen = new Set();
+    const addPart = (el) => {
+      if (el && !seen.has(el)) {
+        seen.add(el);
+        parts.push(el);
+      }
+    };
+    quotes.forEach((quote) => {
+      const skipped = [];
+      let prev = quote.previousSibling;
+      while (prev) {
+        if (prev.nodeType === Node.TEXT_NODE) {
+          const text = (prev.nodeValue || "").trim();
+          if (!text) {
+            prev = prev.previousSibling;
+            continue;
+          }
+          if (/^On .{1,240} wrote:$/is.test(text)) {
+            const attrDiv = quote.ownerDocument.createElement("div");
+            attrDiv.className = "hpsa-quote-attribution";
+            attrDiv.textContent = text;
+            prev.replaceWith(attrDiv);
+            addPart(attrDiv);
+            skipped.reverse().forEach(addPart);
+          }
+          break;
+        }
+        if (prev.nodeType === Node.ELEMENT_NODE) {
+          const isEmptySpacer = prev.tagName === "BR" || (!prev.textContent?.trim() && !prev.querySelector("img,table,blockquote"));
+          if (isEmptySpacer) {
+            skipped.push(prev);
+            prev = prev.previousSibling;
+            continue;
+          }
+          const text = (prev.textContent || "").trim();
+          const isAttribution =
+            prev.classList.contains("gmail_attr") ||
+            prev.classList.contains("hpsa-quote-attribution") ||
+            /^On .{1,240} wrote:$/is.test(text);
+          if (isAttribution) {
+            addPart(prev);
+            skipped.reverse().forEach(addPart);
+          }
+          break;
+        }
+        break;
+      }
+      addPart(quote);
+    });
+    return parts;
+  }
+
   function wrapComposerQuotedContent(root) {
     const selector = '.gmail_quote_container,.hpsa-quote-container,.gmail_quote,.yahoo_quoted,.protonmail_quote,blockquote';
     const quotes = Array.from(root.querySelectorAll(selector))
       .filter((quote) => !quote.parentElement?.closest(selector));
     if (!quotes.length) return;
-    const parts = [...new Set(quotes.flatMap((quote) => {
-      const previous = quote.previousElementSibling;
-      const includesAttribution = previous && (
-        previous.classList.contains('gmail_attr') || previous.classList.contains('hpsa-quote-attribution') ||
-        /On .{1,240} wrote:/i.test(previous.textContent || '')
-      );
-      return includesAttribution ? [previous, quote] : [quote];
-    }))];
+    const parts = findQuoteParts(quotes);
     const details = root.ownerDocument.createElement('details');
     details.setAttribute('data-hpsa-trimmed-quote', 'true');
     const summary = root.ownerDocument.createElement('summary');
@@ -2448,14 +2495,7 @@
       .filter((quote) => !quote.parentElement?.closest(quoteSelector));
     if (quotes.length && !rootEl.dataset.hpsaToggleBound) {
       rootEl.dataset.hpsaToggleBound = 'true';
-      const parts = [...new Set(quotes.flatMap((quote) => {
-        const previous = quote.previousElementSibling;
-        const hasAttribution = previous && (
-          previous.classList.contains('gmail_attr') || previous.classList.contains('hpsa-quote-attribution') ||
-          /On .{1,240} wrote:/i.test(previous.textContent || '')
-        );
-        return hasAttribution ? [previous, quote] : [quote];
-      }))];
+      const parts = findQuoteParts(quotes);
       const button = doc.createElement('button');
       button.type = 'button';
       button.className = 'hpsa-quote-toggle';
@@ -3026,42 +3066,50 @@
     if (seq !== signatureRequestSeq || !dock?.classList.contains("open")) return;
     if ($("#composeFrom")?.value && $("#composeFrom").value !== mailboxId) return;
 
+    let activeSigEl = null;
     const existingSig = findOwnComposeSignature(editor);
     if (existingSig) {
       if (!html) {
         existingSig.remove();
-      } else {
-        const holder = document.createElement("div");
-        holder.innerHTML = html;
-        const replacement = holder.firstElementChild;
-        if (replacement) {
-          existingSig.replaceWith(replacement);
-        }
+        return;
       }
-      return;
+      const holder = document.createElement("div");
+      holder.innerHTML = html;
+      const replacement = holder.firstElementChild;
+      if (replacement) {
+        existingSig.replaceWith(replacement);
+        activeSigEl = replacement;
+      }
+    } else {
+      if (!html) return;
+      if (state.compose.mode === "draft" && !forceInsert) return;
+
+      const quoteEl = editor.querySelector('[data-hpsa-trimmed-quote]') ||
+        editor.querySelector('.gmail_quote_container') ||
+        editor.querySelector('.hpsa-quote-container') ||
+        editor.querySelector('.yahoo_quoted') ||
+        editor.querySelector('.protonmail_quote') ||
+        editor.querySelector('blockquote.gmail_quote') ||
+        editor.querySelector('blockquote');
+
+      const holder = document.createElement("div");
+      holder.innerHTML = `<div><br></div>${html}<div><br></div>`;
+      activeSigEl = holder.querySelector('[data-hpsa-signature="true"]');
+
+      if (quoteEl) {
+        while (holder.firstChild) {
+          quoteEl.parentNode.insertBefore(holder.firstChild, quoteEl);
+        }
+      } else if (!editor.textContent.trim() && !editor.querySelector("img, table")) {
+        editor.replaceChildren();
+        while (holder.firstChild) editor.append(holder.firstChild);
+      } else {
+        while (holder.firstChild) editor.append(holder.firstChild);
+      }
     }
 
-    if (!html) return;
-    if (state.compose.mode === "draft" && !forceInsert) return;
-
-    const quoteEl = editor.querySelector('[data-hpsa-trimmed-quote]') ||
-      editor.querySelector('.gmail_quote_container') ||
-      editor.querySelector('.hpsa-quote-container') ||
-      editor.querySelector('.yahoo_quoted') ||
-      editor.querySelector('.protonmail_quote') ||
-      editor.querySelector('blockquote.gmail_quote') ||
-      editor.querySelector('blockquote');
-
-    if (quoteEl) {
-      const fragment = document.createElement("div");
-      fragment.innerHTML = `<div><br></div>${html}<div><br></div>`;
-      while (fragment.firstChild) {
-        quoteEl.parentNode.insertBefore(fragment.firstChild, quoteEl);
-      }
-    } else if (!editor.textContent.trim() && !editor.querySelector("img, table")) {
-      editor.innerHTML = `<div><br></div>${html}<div><br></div>`;
-    } else {
-      editor.insertAdjacentHTML("beforeend", `<div><br></div>${html}<div><br></div>`);
+    if (activeSigEl && effectiveTheme === "dark") {
+      setEmailDarkMode(activeSigEl, true);
     }
   }
 
@@ -3142,7 +3190,7 @@
     // The live editor carries render-only mutations (dark-mode !important
     // styles, fit zoom). Restore originals, clone while clean, then re-apply
     // so recipients never receive our display styles.
-    const darkRoots = [...editor.querySelectorAll(".email-html-content")];
+    const darkRoots = [...editor.querySelectorAll(".email-html-content, [data-hpsa-signature='true']")];
     const wasDark = effectiveTheme === "dark" && darkRoots.length > 0;
     if (wasDark) darkRoots.forEach((root) => setEmailDarkMode(root, false));
     const fullBody = editor.cloneNode(true);
