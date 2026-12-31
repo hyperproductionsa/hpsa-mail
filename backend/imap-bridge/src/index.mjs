@@ -14,6 +14,10 @@ const imapServer = createImapServer({ config, tlsCredentials, workerClient, uidS
 const smtpsServer = createSmtpSubmissionServer({ config, tlsCredentials, workerClient, secure: true });
 const smtpStartTlsServer = createSmtpSubmissionServer({ config, tlsCredentials, workerClient, secure: false });
 
+imapServer.on("error", (err) => console.error("[IMAPS] Error:", err?.message || err));
+smtpsServer.on("error", (err) => console.error("[SMTPS] Error:", err?.message || err));
+smtpStartTlsServer.on("error", (err) => console.error("[SMTP ] Error:", err?.message || err));
+
 imapServer.listen(config.imapsPort, config.bindHost, () => {
   console.log(`[IMAPS] Listening on ${config.bindHost}:${config.imapsPort}`);
 });
