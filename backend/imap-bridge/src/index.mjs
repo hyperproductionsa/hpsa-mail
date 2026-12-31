@@ -10,7 +10,7 @@ const tlsCredentials = loadTlsCredentials(config);
 const uidStore = new UidStore(config.dataDir);
 const workerClient = new WorkerClient(config.workerUrl);
 
-const imapServer = createImapServer({ tlsCredentials, workerClient, uidStore });
+const imapServer = createImapServer({ config, tlsCredentials, workerClient, uidStore });
 const smtpsServer = createSmtpSubmissionServer({ config, tlsCredentials, workerClient, secure: true });
 const smtpStartTlsServer = createSmtpSubmissionServer({ config, tlsCredentials, workerClient, secure: false });
 

@@ -29,14 +29,9 @@ export function createSmtpSubmissionServer({ config, tlsCredentials, workerClien
         return callback(new Error("Missing credentials"));
       }
       workerClient
-        .login(email, password)
-        .then(async (loginRes) => {
-          const mailboxes = await workerClient.getMailboxes(loginRes.token);
-          session.hpsaAuth = {
-            token: loginRes.token,
-            user: loginRes.user,
-            mailboxes: Array.isArray(mailboxes) ? mailboxes : []
-          };
+        .loginWithAliasSupport(email, password, config.primaryLoginEmail)
+        .then((authRes) => {
+          session.hpsaAuth = authRes;
           callback(null, { user: email });
         })
         .catch((err) => {
@@ -60,6 +55,7 @@ export function createSmtpSubmissionServer({ config, tlsCredentials, workerClien
           const requestedFrom = fromAddresses[0] || (session.envelope?.mailFrom?.address || "").toLowerCase();
           const mailbox =
             authState.mailboxes.find((m) => String(m.email || "").toLowerCase() === requestedFrom) ||
+            authState.activeMailbox ||
             authState.mailboxes.find((m) => m.is_primary) ||
             authState.mailboxes[0];
 

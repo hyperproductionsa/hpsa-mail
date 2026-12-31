@@ -45,6 +45,7 @@ export function loadConfig() {
     tlsCertPath: (process.env.TLS_CERT_PATH || "").trim(),
     tlsKeyPath: (process.env.TLS_KEY_PATH || "").trim(),
     injectKvSignature: (process.env.INJECT_KV_SIGNATURE || "true").toLowerCase() !== "false",
+    primaryLoginEmail: (process.env.PRIMARY_LOGIN_EMAIL || "").trim().toLowerCase(),
     dataDir: resolve(process.env.DATA_DIR || join(BRIDGE_ROOT, "data")),
     certsDir: resolve(process.env.CERTS_DIR || join(BRIDGE_ROOT, "certs"))
   };

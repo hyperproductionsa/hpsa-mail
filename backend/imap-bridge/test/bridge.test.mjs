@@ -226,9 +226,9 @@ test("IMAPS and SMTPS bridge end-to-end with KV signature injection", async () =
   });
   const uidStore = new UidStore(join(tmpDir, "data"));
   const workerClient = new WorkerClient(`http://127.0.0.1:${mock.port}`);
-  const config = { injectKvSignature: true };
+  const config = { injectKvSignature: true, primaryLoginEmail: "contact@hyperproduction.co.za" };
 
-  const imapServer = createImapServer({ tlsCredentials, workerClient, uidStore });
+  const imapServer = createImapServer({ config, tlsCredentials, workerClient, uidStore });
   const smtpsServer = createSmtpSubmissionServer({ config, tlsCredentials, workerClient, secure: true });
 
   await new Promise((r) => imapServer.listen(0, "127.0.0.1", r));
@@ -286,6 +286,23 @@ test("IMAPS and SMTPS bridge end-to-end with KV signature injection", async () =
     assert.equal(mock.state.sent[0].mailboxId, "mb2");
     assert.ok(mock.state.sent[0].bodyHtml.includes("Demo Dept Signature"));
     assert.ok(mock.state.sent[0].bodyHtml.includes('data-hpsa-signature="true"'));
+
+    // 3. Test alias login over IMAPS + SMTPS using primary account password
+    const aliasClient = await imapSession(imapPort);
+    const aliasLoginRes = await aliasClient.cmd("B1", 'LOGIN "demo@hyperproduction.co.za" "secret123"');
+    assert.match(aliasLoginRes[aliasLoginRes.length - 1], /^B1 OK/);
+    await aliasClient.cmd("B2", "LOGOUT");
+    aliasClient.socket.destroy();
+
+    await smtpSendRaw(smtpsPort, {
+      user: "demo@hyperproduction.co.za",
+      pass: "secret123",
+      from: "demo@hyperproduction.co.za",
+      to: "client2@example.org",
+      rawMsg
+    });
+    assert.equal(mock.state.sent.length, 2);
+    assert.equal(mock.state.sent[1].mailboxId, "mb2");
   } finally {
     client?.socket?.destroy();
     imapServer.close();

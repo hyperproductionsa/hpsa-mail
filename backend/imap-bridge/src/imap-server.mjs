@@ -188,7 +188,7 @@ function filterHeaderFields(headerStr, wantedFields) {
 /**
  * Create an IMAPS (TLS) server backed by the HPSA Mail Worker API.
  */
-export function createImapServer({ tlsCredentials, workerClient, uidStore }) {
+export function createImapServer({ config = {}, tlsCredentials, workerClient, uidStore }) {
   return tls.createServer(
     {
       key: tlsCredentials.key,
@@ -199,6 +199,7 @@ export function createImapServer({ tlsCredentials, workerClient, uidStore }) {
         authenticated: false,
         token: "",
         email: "",
+        activeMailboxId: "",
         selectedFolder: null,
         readOnly: false,
         items: [],
@@ -219,8 +220,12 @@ export function createImapServer({ tlsCredentials, workerClient, uidStore }) {
 
       let buffer = "";
 
+      function folderUidKey(folderDef) {
+        return `${session.activeMailboxId || "unified"}:${folderDef.imapName}`;
+      }
+
       async function loadFolderItems(folderDef) {
-        const threads = await workerClient.listAllThreads(session.token, folderDef.workerFolder, 300);
+        const threads = await workerClient.listAllThreads(session.token, folderDef.workerFolder, 300, session.activeMailboxId);
         const rawMessages = [];
 
         // Fetch thread details in bounded batches to avoid overwhelming Worker
@@ -248,7 +253,7 @@ export function createImapServer({ tlsCredentials, workerClient, uidStore }) {
         });
 
         const uidMap = uidStore.assignBatch(
-          folderDef.imapName,
+          folderUidKey(folderDef),
           rawMessages.map((r) => r.message.id)
         );
 
@@ -420,8 +425,8 @@ export function createImapServer({ tlsCredentials, workerClient, uidStore }) {
             }
             const items = await loadFolderItems(folderDef);
             const unseen = items.filter((it) => !it.thread.is_read && !it.message.is_read).length;
-            const uidValidity = uidStore.getUidValidity(folderDef.imapName);
-            const uidNext = uidStore.getNextUid(folderDef.imapName);
+            const uidValidity = uidStore.getUidValidity(folderUidKey(folderDef));
+            const uidNext = uidStore.getNextUid(folderUidKey(folderDef));
             const requested = (args[1] || "(MESSAGES UNSEEN UIDNEXT UIDVALIDITY)").toUpperCase();
             const parts = [];
             if (requested.includes("MESSAGES")) parts.push(`MESSAGES ${items.length}`);
@@ -443,8 +448,8 @@ export function createImapServer({ tlsCredentials, workerClient, uidStore }) {
             session.selectedFolder = folderDef;
             session.readOnly = cmd === "EXAMINE";
             session.items = await loadFolderItems(folderDef);
-            const uidValidity = uidStore.getUidValidity(folderDef.imapName);
-            const uidNext = uidStore.getNextUid(folderDef.imapName);
+            const uidValidity = uidStore.getUidValidity(folderUidKey(folderDef));
+            const uidNext = uidStore.getNextUid(folderUidKey(folderDef));
             const firstUnseen = session.items.find((it) => !it.thread.is_read && !it.message.is_read);
 
             send(`* ${session.items.length} EXISTS`);
@@ -688,10 +693,11 @@ export function createImapServer({ tlsCredentials, workerClient, uidStore }) {
 
       async function loginUser(tag, email, password) {
         try {
-          const res = await workerClient.login(email, password);
+          const res = await workerClient.loginWithAliasSupport(email, password, config.primaryLoginEmail);
           session.authenticated = true;
           session.token = res.token;
           session.email = email;
+          session.activeMailboxId = res.activeMailbox?.id || "";
           send(`${tag} OK [CAPABILITY IMAP4rev1 AUTH=PLAIN IDLE NAMESPACE UIDPLUS MOVE] Logged in`);
         } catch (err) {
           send(`${tag} NO [AUTHENTICATIONFAILED] ${err?.message || "Invalid credentials"}`);
